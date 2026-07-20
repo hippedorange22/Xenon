@@ -734,6 +734,68 @@
     (document.head || document.documentElement).appendChild(style);
   }
 
+  // ── Native shell: rendering on the weaker of two GPUs, on purpose ────
+  // On a hybrid-GPU machine the shell deliberately renders on the integrated
+  // chip that drives the Xeneon Edge, to avoid a costly cross-adapter frame
+  // copy (see apps/native/src-tauri/src/gpu.rs). That trade removes a CPU
+  // cost but leaves less real-time budget on that weaker chip: measured live
+  // via PresentMon, a busy combination of the ambient aurora/grid plus an
+  // animated theme background can drop the kiosk's real presented frame rate
+  // into single digits, even though the same page renders at 150+ FPS in a
+  // browser on the discrete GPU. The shell's init script reports the fact
+  // (`__XENON_NATIVE_CAPS__.lowPowerGpu`, computed once from the same signal
+  // that picks the WebView2 GPU flag), and `body.low-power-gpu` carries it to
+  // every consumer: backgroundfx.css (aurora/grid), js/custom-bg.js (the
+  // animated background) and js/deck.js (animated key decor).
+  //
+  // Until v4.6.2 this comment claimed the class paused "the decorative ambient
+  // layers only — never the animated background the user actually chose". That
+  // was the intent, but the reverse shipped: no stylesheet ever matched the
+  // class, while custom-bg.js added it to its pause set in v4.6.0. So Xenon's
+  // own aurora kept animating and the background the user wrote was the one
+  // frozen, with nothing on screen explaining why (#118). Both now freeze, and
+  // the settings editor says so when it applies.
+  //
+  // The freeze is not contextual like idle/game mode: it holds for the whole
+  // session, because a frame cap alone did not recover the frame rate in
+  // testing — only stopping the loops did. So it is a real trade, and
+  // `hubSettings.hybridGpuAnimationPause` (default on) lets the user take the
+  // other side of it: dropping the class releases all three consumers at once.
+  let lowPowerGpuAllowed = true;
+
+  // Is this machine actually rendering on the weaker GPU? Independent of the
+  // user's preference — the settings UI needs it to decide whether the toggle
+  // is worth showing at all, since on every other machine it does nothing.
+  function isLowPowerGpu() {
+    const caps = window.__XENON_NATIVE_CAPS__;
+    return !!(isNative && caps && caps.lowPowerGpu === true);
+  }
+
+  function applyLowPowerGpuClass() {
+    if (!isNative) return;
+    document.body.classList.toggle('low-power-gpu', isLowPowerGpu() && lowPowerGpuAllowed);
+  }
+
+  function initNativeLowPowerGpu() {
+    applyLowPowerGpuClass();
+  }
+
+  // Driven from settings.js/applyHubSettings, mirroring window.AmbientIdle.
+  window.NativeGpuPause = {
+    isLowPowerGpu,
+    setEnabled(on) {
+      lowPowerGpuAllowed = on !== false;
+      // Re-assert the class on every apply, not only when the preference itself
+      // moved. This is the ONLY thing that freezes the animated background on
+      // this hardware, and the previous early return made the freeze
+      // unrecoverable for the rest of the session: once anything else dropped
+      // the class from body, every later settings apply carried the same value,
+      // returned early, and never put it back — a reload was the only way out.
+      // classList.toggle is idempotent, so re-asserting costs nothing.
+      applyLowPowerGpuClass();
+    },
+  };
+
   // ── Native shell: don't steal the game's focus ────────────────────────
   // Tapping the kiosk normally activates its window, so a foreground game
   // loses focus (exclusive-fullscreen titles minimize outright). While the
@@ -835,6 +897,7 @@
     initNativeCursorStyle();
     initNativeFocusGuard();
     initNativeZoom();
+    initNativeLowPowerGpu();
   }
 
   if (document.readyState === 'loading') {

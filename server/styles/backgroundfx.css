@@ -183,6 +183,19 @@ body.grid-on #bg-grid { opacity: var(--grid-opacity, 0.4); }
   .grid-plane { animation: none !important; }
 }
 
+/* ── Firefox / Gecko: freeze the ambient motion (GitHub #99). ──────────────
+   The aurora blobs are large (68vw) blurred (blur 72px), screen-blended layers.
+   Chromium/WebView2 — the dashboard's supported host — animates their drift on
+   the compositor for near-free; Firefox re-rasterizes that full-viewport blur on
+   every animation frame, so just opening the dashboard in Firefox maxes the CPU/
+   GPU (fans spin up, the tab crawls) the whole time it's open. Freezing the drift
+   there lets the blurred layers rasterize ONCE and composite from cache — the same
+   calm-static state prefers-reduced-motion ships — instead of redrawing per frame.
+   Gated on body.fx-motion-lite (set for Gecko only in js/ambient-idle.js), so the
+   Chromium experience is unchanged. */
+body.fx-motion-lite .aurora-blob,
+body.fx-motion-lite .grid-plane { animation: none !important; }
+
 /* ── Game mode: fade out and freeze the ambient layers while a game /
    GPU-intensive app is presenting, so the dashboard stops competing for the
    compositor. Re-enabled automatically when the game exits. ──────────── */
@@ -202,6 +215,23 @@ body.game-mode .grid-plane { animation-play-state: paused; }
    softly blurred, through the glass. ──────────────────────────────────── */
 body.overlay-frozen .aurora-blob,
 body.overlay-frozen .grid-plane { animation-play-state: paused; }
+
+/* ── Hybrid GPU: freeze the ambient for the whole session. On an iGPU+dGPU
+   machine the native shell deliberately renders on the chip that drives the
+   target display (apps/native/src-tauri/src/gpu.rs) so composited frames are not
+   copied cross-adapter — ~1.5 idle CPU cores saved, but far less real-time budget
+   on the weaker chip. js/custom-bg.js and js/deck.js already freeze the animated
+   background and the Deck decor on this signal; the aurora/grid were left out by
+   oversight until v4.6.2, which meant the two layers Xenon draws for decoration
+   kept animating while the background the USER chose was the one stopped —
+   exactly backwards, and it sent a theme author debugging their own code (#118).
+   Unlike the freezes above this one is not contextual: it holds for the session,
+   so the ambient is a still image on this hardware. The user can switch it off
+   (hubSettings.hybridGpuAnimationPause → js/native-bridge.js drops the class),
+   accepting the frame-rate cost. No effect on single-GPU machines, dual-discrete
+   rigs, or the browser surface. ─────────────────────────────────────────── */
+body.low-power-gpu .aurora-blob,
+body.low-power-gpu .grid-plane { animation-play-state: paused; }
 
 /* ── Idle / hidden: pause the ambient once the user stops interacting, or when
    the dashboard tab is hidden. The layers stay visible at their current frame

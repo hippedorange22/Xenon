@@ -167,6 +167,23 @@ test('limited: claimed clamps to total; reserveUrl allowlisted to Discord over h
   assert.equal('reserveUrl' in http.limited, false); // http rejected
 });
 
+test('limited: automatic hub fields survive validation without accepting a claim URL', () => {
+  const N = cat.normalizeEntry;
+  const auto = N({
+    id: 'signal-50', kind: 'bundle', name: 'SIGNAL 50',
+    limited: {
+      total: 50, claimed: 4, fulfillment: 'hub', dropId: 'signal-50',
+      channels: 'both', numbered: true, claimUrl: 'https://evil.example/steal',
+    },
+  });
+  assert.deepEqual(auto.limited, {
+    total: 50, claimed: 4, left: 46, soldOut: false,
+    fulfillment: 'hub', dropId: 'signal-50', channels: 'both', numbered: true,
+  });
+  const bad = N({ id: 'bad-auto', kind: 'bundle', name: 'Bad', limited: { total: 2, fulfillment: 'hub', dropId: '../bad' } });
+  assert.equal('fulfillment' in bad.limited, false);
+});
+
 test('limited: junk/zero shapes leave the entry non-limited (and thus code-required)', () => {
   const N = cat.normalizeEntry;
   assert.equal('limited' in N(entry()), false);         // no limited block
@@ -249,4 +266,37 @@ test('catalog: filterVisibleEntries drops hidden/scheduled entries', () => {
   const ids = cat.filterVisibleEntries(list, now).map((e) => e.id);
   assert.deepEqual(ids, ['a', 'e']);
   assert.deepEqual(cat.filterVisibleEntries(null, now), []);
+});
+
+// ── v3: changelog + updatedAt ────────────────────────────────────────────────
+// Both feed the update prompt: `changelog` is the only thing that can tell a
+// user WHAT an update changes, `updatedAt` is the only "last modified" signal
+// (addedAt deliberately stays the first-publish date).
+
+test('perfWarning: boolean-true-only passthrough (the store\'s performance chip)', () => {
+  const N = cat.normalizeEntry;
+  assert.equal(N(entry({ perfWarning: true })).perfWarning, true);
+  assert.equal(N(entry({ perfWarning: 'true' })).perfWarning, undefined);
+  assert.equal(N(entry({ perfWarning: 1 })).perfWarning, undefined);
+  assert.equal(N(entry({ perfWarning: false })).perfWarning, undefined);
+  assert.equal(N(entry()).perfWarning, undefined);
+});
+
+test('v3: changelog is kept, bounded, and dropped when blank', () => {
+  const N = cat.normalizeEntry;
+  assert.equal(N(entry({ changelog: 'Fixes the DST rollover' })).changelog, 'Fixes the DST rollover');
+  assert.equal(N(entry({ changelog: 'x'.repeat(500) })).changelog.length, 300);
+  assert.equal(N(entry({ changelog: '   ' })).changelog, undefined);
+  assert.equal(N(entry({ changelog: 42 })).changelog, undefined);
+  assert.equal(N(entry()).changelog, undefined);
+});
+
+test('v3: updatedAt is date-validated and independent of addedAt', () => {
+  const N = cat.normalizeEntry;
+  const e = N(entry({ addedAt: '2026-01-01', updatedAt: '2026-07-18' }));
+  assert.equal(e.addedAt, '2026-01-01', 'addedAt stays the first-publish date');
+  assert.equal(e.updatedAt, '2026-07-18');
+  assert.equal(N(entry({ updatedAt: 'soon' })).updatedAt, undefined);
+  assert.equal(N(entry({ updatedAt: '2026-13-45' })).updatedAt, undefined, 'a well-shaped but impossible date is rejected');
+  assert.equal(N(entry()).updatedAt, undefined, 'a v1/v2 entry is untouched');
 });

@@ -39,6 +39,13 @@ server/soundvolumeview-x64/*.cfg.bak
 # PresentMon — downloaded by the installer for in-game FPS (not committed)
 server/presentmon/
 
+# CORSAIR iCUE SDK client DLL — downloaded from Corsair's official release by
+# install.ps1. MUST NOT be committed: the SDK EULA grants a nontransferable
+# licence to USE the software and forbids transferring any portion of it to
+# another person, so shipping it in this repo (or as a release asset) is not
+# permitted. Each machine fetches its own copy from Corsair.
+server/icue-sdk/
+
 # Whisper.cpp — local STT binaries + model, downloaded on-demand by the
 # dashboard (Settings → Xenon AI). Large, platform-specific, never committed.
 server/whisper/
@@ -91,8 +98,10 @@ xenonedgehub.icuewidget
 # packages/core, recreated per checkout by `npm run link:shared` (postinstall).
 # Never commit the junctions — packages/core is the single source of truth. The
 # iCUE packaging step copies packages/core/src into the package instead.
-server/shared/
-widget/shared/
+# No trailing slash: on a POSIX checkout the bridge is a symlink, not a directory,
+# so `server/shared/` (directory-only) would miss it and leave it untracked.
+server/shared
+widget/shared
 
 # Supporter-hub content keys emitted by the xenon-creator packager (upload then delete)
 *-cek-secret.json
@@ -102,3 +111,5 @@ widget/shared/
 # Drop them here only as a staging area for the R2 upload, then let this ignore
 # them. See docs/community/README.md and the supporter-hub drop routine.
 docs/community/shots/
+.agents/
+packages/design-system

@@ -22,6 +22,7 @@
   };
   const el = makeEl; // shared DOM factory from utils.js
   const BMC_URL = 'https://www.buymeacoffee.com/marcimastro98';
+  const HUB_BASE = 'https://xenon-supporter-hub.xenonedge.workers.dev';
   // Default reservation target for limited-edition drops (the project Discord
   // invite). A drop may override it via limited.reserveUrl, but only a Discord
   // https URL survives — re-checked here even though the server already
@@ -30,6 +31,10 @@
   // Where supporters send their email/donation screenshot to be registered and
   // receive their personal access code (rendered only as a mailto: link).
   const SUPPORT_EMAIL = 'supportxenon@protonmail.com';
+  // The drop's OWN Discord destination, '' when the entry sets none. The generic
+  // server invite is only an acceptable last resort for a Discord-only drop: put
+  // next to a working "Claim your copy" it lands you on the welcome channel with
+  // nothing about the drop in sight, which reads as a broken button.
   function reserveUrlFor(entry) {
     const u = entry && entry.limited && entry.limited.reserveUrl;
     if (typeof u === 'string') {
@@ -37,9 +42,69 @@
         const p = new URL(u);
         const h = p.hostname.toLowerCase();
         if (p.protocol === 'https:' && (h === 'discord.gg' || h === 'discord.com' || h === 'www.discord.com')) return p.toString();
-      } catch (e) { /* fall through to the default invite */ }
+      } catch (e) { /* not a usable Discord link */ }
     }
-    return DISCORD_URL;
+    return '';
+  }
+
+  function directClaimUrlFor(entry) {
+    const limited = entry && entry.limited;
+    if (!limited || limited.fulfillment !== 'hub' || limited.channels !== 'both') return '';
+    if (typeof limited.dropId !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,60}$/.test(limited.dropId)) return '';
+    return HUB_BASE + '/limited/claim/' + encodeURIComponent(limited.dropId) + '?source=web';
+  }
+
+  function appendLimitedButtons(parent, entry) {
+    const group = el('div', 'cgal-limited-buttons');
+    const claimUrl = directClaimUrlFor(entry);
+    if (claimUrl) {
+      const claim = document.createElement('a');
+      claim.className = 'cgal-btn cgal-claim'; claim.href = claimUrl;
+      claim.target = '_blank'; claim.rel = 'noopener noreferrer';
+      claim.appendChild(icon('limited'));
+      claim.appendChild(el('span', null, t('gallery_claim_copy', 'Claim your copy')));
+      group.appendChild(claim);
+    }
+    const reserve = reserveUrlFor(entry);
+    if (reserve || !claimUrl) {
+      const discord = document.createElement('a');
+      discord.className = 'cgal-btn cgal-discord'; discord.href = reserve || DISCORD_URL;
+      discord.target = '_blank'; discord.rel = 'noopener noreferrer';
+      discord.appendChild(icon('discord'));
+      discord.appendChild(el('span', null, t('gallery_reserve', 'Open Discord')));
+      group.appendChild(discord);
+    }
+    // A claimed copy arrives as a personal file plus a personal code, by DM and
+    // on the claim page — never through the catalog, because each copy is its
+    // own numbered artifact. So the Store, which is where you go looking, had
+    // nowhere to put the code you were just given: the import dialog was reachable
+    // only from Settings, and only if you knew it was the right one. This opens it
+    // directly. It stays visible after claiming (the card cannot know you claimed)
+    // and that is the point — it is the way back in.
+    if (claimUrl) {
+      const have = el('button', 'cgal-btn cgal-havecode'); have.type = 'button';
+      have.appendChild(icon('lock'));
+      have.appendChild(el('span', null, t('gallery_have_code', 'I have a code')));
+      have.addEventListener('click', () => {
+        if (window.PresetShare && window.PresetShare.openImport) window.PresetShare.openImport();
+      });
+      group.appendChild(have);
+    }
+    parent.appendChild(group);
+  }
+
+  async function hydrateLimitedStatus(entries) {
+    const automatic = (entries || []).filter((entry) => entry && entry.limited && entry.limited.fulfillment === 'hub');
+    const ids = [...new Set(automatic.map((entry) => entry.limited.dropId).filter(Boolean))];
+    if (!ids.length) return;
+    try {
+      const out = await api('/api/community/limited-status?ids=' + encodeURIComponent(ids.join(',')));
+      if (!out || !out.ok || !out.drops) return;
+      automatic.forEach((entry) => {
+        const live = out.drops[entry.limited.dropId];
+        if (live) Object.assign(entry.limited, live);
+      });
+    } catch (e) { /* catalog fallback counters remain usable offline */ }
   }
 
   const api = apiJson; // shared fetch-JSON helper from utils.js
@@ -55,16 +120,16 @@
   // is unchanged. Publishing a drop now uploads shots to R2 instead of committing them.
   const SHOTS_BASE = 'https://assets.xenon-app.com/community/shots/';
   // Kind display order for the grouped ("browse all") view.
-  const KIND_ORDER = ['bundle', 'theme', 'bg', 'page', 'widget', 'deck', 'ambient'];
+  const KIND_ORDER = ['bundle', 'theme', 'bg', 'page', 'widget', 'deck', 'ambient', 'icons', 'sounds'];
   const PAGE = 9;              // load-more page size for flat (filtered) views
   const SECTION_PREVIEW = 4;   // cards per kind before "See all"
   // Browse state (kept while the overlay is open).
   let searchQuery = '';
   let activeKind = '';
-  let activeCategory = '';
   let sortBy = 'feat';
   let shown = PAGE;
   let limitedOnly = false;   // dedicated "Limited edition" entry point
+  let activeTab = 'browse';  // 'browse' (the catalog) | 'installed' (this machine)
 
   // ── Inline SVG icon set (STATIC, trusted markup — the ONLY innerHTML use). ──
   // Lucide-style 24px stroke glyphs so the rail and section heads read premium
@@ -91,6 +156,7 @@
     expand: S0 + '<path d="M9 4H5a1 1 0 0 0-1 1v4"/><path d="M15 4h4a1 1 0 0 1 1 1v4"/><path d="M9 20H5a1 1 0 0 1-1-1v-4"/><path d="M15 20h4a1 1 0 0 0 1-1v-4"/></svg>',
     lock: S0 + '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>',
     star: '<svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M12 3l2.5 5.6 6.1.6-4.6 4 1.4 6-5.4-3.2L6.1 19.2l1.4-6-4.6-4 6.1-.6z"/></svg>',
+    discord: S0 + '<path d="M21 12a8 8 0 0 1-8 8H8l-5 2 1.6-4A8 8 0 1 1 21 12z"/><path d="M8.5 12h.01M12 12h.01M15.5 12h.01"/></svg>',
   };
   function icon(name, cls) {
     const s = el('span', 'cgal-ic' + (cls ? ' ' + cls : ''));
@@ -120,10 +186,95 @@
     // just drop its document-level Escape listener and the reference.
     if (detailEl) { document.removeEventListener('keydown', detailEl._onKey); detailEl = null; }
     if (overlayEl) { overlayEl.remove(); overlayEl = null; }
+    if (typeof window.ambientFreeze === 'function') window.ambientFreeze('gallery', false);
   }
 
   function kindLabel(kind) {
     return t('gallery_kind_' + kind, t('preset_kind_' + kind, kind));
+  }
+
+  // ── Anonymous star ratings (proxied: /api/community/ratings|rate) ──────────
+  // Aggregates load once per gallery render (batched ids, TTL-cached by the
+  // local server) and paint into every .cgal-stars slot in the DOM. Averages
+  // show only once an entry reaches the server's minimum vote count, so a
+  // single vote can't dress up as consensus.
+  let ratingsMap = {};
+  let ratingsMin = 3;
+  async function loadRatings(entries) {
+    const ids = (entries || []).map((e) => e && e.id).filter(Boolean);
+    if (!ids.length) return;
+    for (let i = 0; i < ids.length; i += 100) {
+      const out = await api('/api/community/ratings?ids=' + encodeURIComponent(ids.slice(i, i + 100).join(',')));
+      if (!out || !out.ok || !out.ratings) continue;
+      ratingsMin = Number(out.minDisplayCount) || ratingsMin;
+      Object.assign(ratingsMap, out.ratings);
+    }
+    paintStars();
+  }
+  function starsText(r) {
+    if (!r || !Number.isFinite(Number(r.avg)) || (Number(r.count) || 0) < ratingsMin) return '';
+    return '★ ' + Number(r.avg).toFixed(1) + ' · ' + r.count;
+  }
+  function paintStars() {
+    if (!overlayEl) return;
+    overlayEl.querySelectorAll('.cgal-stars[data-id]').forEach((slot) => {
+      slot.textContent = starsText(ratingsMap[slot.dataset.id]);
+    });
+  }
+  // The detail view's interactive vote row: current average + five tap targets.
+  // Fetched with mine=1 (the local server attaches the install id) so the
+  // user's own vote is highlighted; a tap posts and repaints optimistically.
+  function ratingBoxInto(host, entry) {
+    const box = el('div', 'cgal-rate');
+    const avg = el('span', 'cgal-rate-avg');
+    const row = el('div', 'cgal-rate-row');
+    row.setAttribute('role', 'radiogroup');
+    row.setAttribute('aria-label', t('gallery_rate_title', 'Rate this'));
+    box.appendChild(row); box.appendChild(avg);
+    host.appendChild(box);
+    let mine = 0;
+    let voted = false;   // the user has cast a vote in this session
+    const paint = () => {
+      avg.textContent = starsText(ratingsMap[entry.id]) || t('gallery_rate_first', 'Be among the first to rate this');
+      row.querySelectorAll('button').forEach((b, i) => b.classList.toggle('on', i < mine));
+    };
+    for (let n = 1; n <= 5; n++) {
+      const b = el('button', 'cgal-rate-star', '★');
+      b.type = 'button';
+      b.setAttribute('aria-label', n + '/5');
+      b.addEventListener('click', async () => {
+        const prev = mine;
+        mine = n; voted = true; paint();
+        const out = await api('/api/community/rate', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ entryId: entry.id, stars: n }),
+        });
+        if (out && out.ok) {
+          if (window.XenonToast) XenonToast.show({ type: 'success', title: t('gallery_rating_saved', 'Thanks — rating saved!') });
+          // Refresh the aggregate so the average reflects the new vote.
+          const fresh = await api('/api/community/ratings?ids=' + encodeURIComponent(entry.id) + '&mine=1');
+          if (fresh && fresh.ok && fresh.ratings) { Object.assign(ratingsMap, fresh.ratings); paintStars(); }
+          paint();
+        } else {
+          mine = prev; paint();
+          if (window.XenonToast) XenonToast.show({ type: 'error', title: t('gallery_rating_error', 'Couldn’t save the rating — try again later.') });
+        }
+      });
+      row.appendChild(b);
+    }
+    paint();
+    api('/api/community/ratings?ids=' + encodeURIComponent(entry.id) + '&mine=1').then((out) => {
+      if (out && out.ok && out.ratings) {
+        Object.assign(ratingsMap, out.ratings);
+        // Don't let this late-resolving read stomp a vote the user already cast
+        // (a slow hub + a fast tap would otherwise "undo" the saved vote).
+        if (!voted) {
+          const r = ratingsMap[entry.id];
+          if (r && Number.isFinite(Number(r.mine))) mine = Number(r.mine);
+        }
+        paint();
+      }
+    }).catch(() => { /* offline — the control still works for a later tap */ });
   }
 
   // Lazy live preview for 'bg' entries: mount the sandboxed iframe only while
@@ -141,7 +292,7 @@
               frame.className = 'cgal-preview-frame';
               frame.setAttribute('sandbox', 'allow-scripts');
               frame.setAttribute('referrerpolicy', 'no-referrer');
-              frame.srcdoc = CustomBg.buildSrcdoc(box._cgCode, box._cgAssets);
+              frame.srcdoc = CustomBg.buildSrcdoc(box._cgCode, box._cgAssets, box._cgFps);
               box.appendChild(frame);
             }
           } else {
@@ -156,6 +307,9 @@
     // Bundled images ride the envelope — the preview must show them, or an
     // image-based background would look broken here yet fine on import.
     host._cgAssets = CustomBg.sanitizeBgAssets ? CustomBg.sanitizeBgAssets(env.data.assets) : null;
+    // Preview at the background's own frame cap, so the smoothness (and cost)
+    // the user judges is what an install would actually run at.
+    host._cgFps = env.data.fps;
     previewObserver.observe(host);
   }
 
@@ -263,12 +417,35 @@
     if (entry.authorSupporter) { host.appendChild(document.createTextNode(' ')); const st = icon('star', 'cgal-authorstar'); st.title = t('gallery_supporter_badge', 'Xenon supporter'); host.appendChild(st); }
   }
 
+  // Amber "may use more resources" chip — stamped by the catalog's audit
+  // (entry.perfWarning). Informational, never blocking: the user still installs
+  // with the normal preview, and the import dialog repeats the note.
+  function perfChip(entry) {
+    if (entry.perfWarning !== true) return null;
+    const chip = el('span', 'cgal-perfchip', t('gallery_perf_warning', 'May use more resources'));
+    chip.title = t('gallery_perf_warning_long', 'This item runs heavier animations or frequent updates. On small devices it can use noticeable CPU or GPU.');
+    return chip;
+  }
+
   // The import button — normal + supporter (locked) both funnel through the one
-  // import boundary; version gating is a server-computed verdict we just render.
+  // import boundary. It also renders the install state: already installed and up
+  // to date shows a settled "Installed" chip (no re-import — importing something
+  // you already have only risks clobbering your tweaks); an older install turns
+  // the CTA into "Update…", which is a normal re-import (full preview + permission
+  // re-approval, and for a locked drop, re-unlock with the code).
   function importButton(entry, cls, label, iconName) {
+    const state = entryInstallState(entry);
+    if (state === 'current') {
+      const chip = el('span', (cls ? cls + ' ' : '') + 'cgal-installed');
+      chip.appendChild(icon('check'));
+      chip.appendChild(el('span', null, t('gallery_installed', 'Installed')));
+      return chip;
+    }
+    const isUpdate = state === 'update';
     const b = el('button', cls); b.type = 'button';
-    if (iconName) b.appendChild(icon(iconName));
-    b.appendChild(el('span', null, label));
+    const glyph = isUpdate ? 'update' : iconName;
+    if (glyph) b.appendChild(icon(glyph));
+    b.appendChild(el('span', null, isUpdate ? t('gallery_update', 'Update…') : label));
     if (entry.needsNewerApp) b.disabled = true;
     b.addEventListener('click', async () => {
       b.disabled = true;
@@ -279,9 +456,21 @@
         return;
       }
       close();
-      if (window.PresetShare) PresetShare.openImport(code);
+      if (window.PresetShare) PresetShare.openImport(code, { source: 'catalog', sourceId: entry.id, sourceVersion: entry.version || '', perfWarning: entry.perfWarning === true });
     });
     return b;
+  }
+
+  // "Become a supporter" — the warm heart CTA shown next to a locked entry's
+  // "Unlock with a code", for someone who doesn't have a code yet. Same button as
+  // the Supporters "how it works" panel; links straight to Buy Me a Coffee.
+  function becomeSupporterButton() {
+    const a = document.createElement('a');
+    a.className = 'cgal-btn cgal-info-bmc cgal-support-cta';
+    a.href = BMC_URL; a.target = '_blank'; a.rel = 'noopener noreferrer';
+    a.appendChild(icon('supporters'));
+    a.appendChild(el('span', null, t('gallery_supporters_join', 'Become a supporter')));
+    return a;
   }
 
   // ── Fullscreen screenshot zoom (opened from the detail gallery) ─────────────
@@ -375,7 +564,7 @@
         frame.setAttribute('sandbox', 'allow-scripts');
         frame.setAttribute('referrerpolicy', 'no-referrer');
         const assets = CustomBg.sanitizeBgAssets ? CustomBg.sanitizeBgAssets(env.data.assets) : null;
-        frame.srcdoc = CustomBg.buildSrcdoc(env.data.code, assets);
+        frame.srcdoc = CustomBg.buildSrcdoc(env.data.code, assets, env.data.fps);
         stage.appendChild(frame);
         gal.appendChild(stage);
         return gal;
@@ -422,7 +611,31 @@
     const meta = el('div', 'cgal-detail-meta');
     if (entry.version) meta.appendChild(el('span', 'cgal-metachip', 'v' + entry.version));
     if (entry.category) meta.appendChild(el('span', 'cgal-metachip', t('gallery_cat_' + entry.category.replace('-', '_'), entry.category)));
+    const detPerf = perfChip(entry); if (detPerf) meta.appendChild(detPerf);
     if (meta.childElementCount) info.appendChild(meta);
+    // The detail view has room for the full sentence, not just the chip.
+    if (entry.perfWarning === true) {
+      info.appendChild(el('p', 'cgal-detail-perfnote',
+        t('gallery_perf_warning_long', 'This item runs heavier animations or frequent updates. On small devices it can use noticeable CPU or GPU.')));
+    }
+
+    // What the current version changed. Shown to everyone, but it earns its
+    // place hardest for someone looking at an "Update…" button and deciding
+    // whether a permission re-approval is worth it.
+    if (entry.changelog) {
+      const cl = el('div', 'cgal-detail-changelog');
+      cl.appendChild(el('span', 'cgal-changelog-label',
+        t('gallery_changelog', 'Novità in v{ver}').replace('{ver}', entry.version || '')));
+      cl.appendChild(el('span', 'cgal-changelog-text', entry.changelog));
+      info.appendChild(cl);
+    }
+
+    // Star rating: live average + this install's own vote (five tap targets).
+    // Only for content the user can actually have installed — a locked
+    // supporter drop or a limited/sold-out entry can't be tried without
+    // unlocking, so rating it would be a non-owner vote; those show no control
+    // (their cards still display the aggregate where one exists).
+    if (!locked && !limited) ratingBoxInto(info, entry);
 
     if (entry.description) info.appendChild(el('p', 'cgal-detail-desc', entry.description));
 
@@ -455,13 +668,12 @@
         fill.style.width = Math.round(((total - left) / total) * 100) + '%'; bar.appendChild(fill); meterWrap.appendChild(bar);
         meterWrap.appendChild(el('span', 'cgal-hero-left', t('gallery_limited_left', '{n} of {t} left').replace('{n}', String(lim.left)).replace('{t}', String(lim.total))));
         cta.appendChild(meterWrap);
-        const reserve = document.createElement('a'); reserve.className = 'cgal-btn cgal-btn-hero cgal-reserve';
-        reserve.href = reserveUrlFor(entry); reserve.target = '_blank'; reserve.rel = 'noopener noreferrer';
-        reserve.textContent = t('gallery_reserve', 'Reserve on Discord →');
-        cta.appendChild(reserve);
+        appendLimitedButtons(cta, entry);
       }
     } else if (locked) {
       cta.appendChild(importButton(entry, 'cgal-btn cgal-btn-hero cgal-unlock', t('gallery_unlock', 'Unlock with a code'), 'lock'));
+      // No code yet? Offer the way to get one, right by the unlock button.
+      cta.appendChild(becomeSupporterButton());
     } else {
       cta.appendChild(importButton(entry, 'cgal-btn cgal-btn-hero primary', t('gallery_import', 'Import…')));
     }
@@ -560,7 +772,9 @@
     info.appendChild(eyebrow);
 
     info.appendChild(el('h4', 'cgal-hero-title', entry.name));
-    const by = el('div', 'cgal-hero-by'); bylineInto(by, entry); info.appendChild(by);
+    const by = el('div', 'cgal-hero-by'); bylineInto(by, entry);
+    const heroPerf = perfChip(entry); if (heroPerf) by.appendChild(heroPerf);
+    info.appendChild(by);
     if (entry.description) info.appendChild(el('p', 'cgal-hero-desc', entry.description));
 
     if (Array.isArray(entry.tags) && entry.tags.length) {
@@ -582,14 +796,11 @@
         fill.style.width = Math.round(((total - left) / total) * 100) + '%'; bar.appendChild(fill); meter.appendChild(bar);
         meter.appendChild(el('span', 'cgal-hero-left', t('gallery_limited_left', '{n} of {t} left').replace('{n}', String(lim.left)).replace('{t}', String(lim.total))));
         info.appendChild(meter);
-        const reserve = document.createElement('a');
-        reserve.className = 'cgal-btn cgal-btn-hero cgal-reserve';
-        reserve.href = reserveUrlFor(entry); reserve.target = '_blank'; reserve.rel = 'noopener noreferrer';
-        reserve.textContent = t('gallery_reserve', 'Reserve on Discord →');
-        cta.appendChild(reserve);
+        appendLimitedButtons(cta, entry);
       }
     } else if (locked) {
       cta.appendChild(importButton(entry, 'cgal-btn cgal-btn-hero cgal-unlock', t('gallery_unlock', 'Unlock with a code'), 'lock'));
+      cta.appendChild(becomeSupporterButton());
     } else {
       cta.appendChild(importButton(entry, 'cgal-btn cgal-btn-hero primary', t('gallery_import', 'Import…')));
     }
@@ -630,6 +841,12 @@
     body.appendChild(nameRow);
     const by = el('div', 'cgal-author'); bylineInto(by, entry);
     if (entry.category) { by.appendChild(document.createTextNode(' · ')); by.appendChild(el('span', 'cgal-catlabel', t('gallery_cat_' + entry.category.replace('-', '_'), entry.category))); }
+    // Async-filled star slot (paintStars) — empty until the aggregates land,
+    // and stays empty below the minimum vote count.
+    const stars = el('span', 'cgal-stars', starsText(ratingsMap[entry.id]));
+    stars.dataset.id = entry.id;
+    by.appendChild(stars);
+    const cardPerf = perfChip(entry); if (cardPerf) by.appendChild(cardPerf);
     body.appendChild(by);
     if (entry.description) body.appendChild(el('div', 'cgal-desc', entry.description));
     if (Array.isArray(entry.tags) && entry.tags.length) {
@@ -644,12 +861,7 @@
       if (lim.soldOut) {
         row.appendChild(el('span', 'cgal-soldout', t('gallery_limited_soldout', 'Sold out')));
       } else {
-        const reserve = document.createElement('a');
-        reserve.className = 'cgal-btn cgal-reserve';
-        reserve.href = reserveUrlFor(entry);
-        reserve.target = '_blank'; reserve.rel = 'noopener noreferrer';
-        reserve.textContent = t('gallery_reserve', 'Reserve on Discord →');
-        row.appendChild(reserve);
+        appendLimitedButtons(row, entry);
         row.appendChild(el('span', 'cgal-limcount',
           t('gallery_limited_left', '{n} of {t} left').replace('{n}', String(lim.left)).replace('{t}', String(lim.total))));
       }
@@ -663,38 +875,138 @@
     return card;
   }
 
-  // Available updates for installed SDK packages: catalog entries whose pkgId
-  // matches an installed manifest with an older version. Best-effort (empty
-  // when the SDK is off / nothing installed / offline). THE single update-join
-  // implementation — Settings' installed-packages manager and the daily check
-  // consume it via window.CommunityGallery.findUpdates, so the two surfaces can
-  // never disagree about whether an update exists. Locked entries are excluded:
-  // they can't be one-click updated (the code needs an access code).
-  async function findUpdates(entries) {
+  // Available updates for INSTALLED catalog content. Two joins, one verdict:
+  //   - SDK packages: entries whose pkgId matches an installed manifest with an
+  //     older version (the original join);
+  //   - every other kind (themes, decks, pages, icon/sound packs, bundles…):
+  //     entries whose id matches a contentInstalls receipt recorded with an
+  //     older sourceVersion (receipts carry {sourceId, sourceVersion} since
+  //     v4.5.3 — older receipts lack the field and are fail-closed skipped).
+  // Best-effort (empty when nothing installed / offline). THE single
+  // update-join implementation — Settings' installed-packages manager and the
+  // daily check consume it via window.CommunityGallery.findUpdates, so the
+  // surfaces can never disagree about whether an update exists. Locked entries
+  // are excluded: they can't be one-click updated (the code needs an access
+  // code). "Update" is always a normal re-import: full preview + permission
+  // re-approval by construction, never a silent swap.
+  // Fail-CLOSED semver parse (mirrors server/semver.js, which is server-only):
+  // coercing junk to 0.0.0 would show a false "update available" badge inviting a
+  // downgrade-reinstall. A malformed side must never produce an update hint — nor
+  // mark an entry "installed" against a junk version.
+  //
+  // The accepted shape has to match what actually gets INSTALLED, not what the
+  // catalog accepts. sdk-widgets.js normalizeManifest allows [0-9A-Za-z._-], so
+  // 'v1.2.3' and '2.0.0-beta' are real installed versions — and the old
+  // numeric-dotted-only test parsed them as null, which fail-closed into "never
+  // updatable". A prerelease package was stuck on its beta forever, silently:
+  // no badge, no toast, no error. So parse the numeric core plus an optional
+  // -prerelease / +build, and keep returning null for genuine junk.
+  const verParse = (v) => {
+    const m = /^v?([0-9]+(?:\.[0-9]+)*)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(String(v == null ? '' : v).trim());
+    return m ? { core: m[1].split('.').map(Number), pre: m[2] || '' } : null;
+  };
+  const verLess = (a, b) => {
+    const pa = verParse(a), pb = verParse(b);
+    if (!pa || !pb) return false;
+    for (let i = 0; i < Math.max(pa.core.length, pb.core.length); i++) {
+      if ((pa.core[i] || 0) !== (pb.core[i] || 0)) return (pa.core[i] || 0) < (pb.core[i] || 0);
+    }
+    // Same numeric core: a prerelease precedes its release (2.0.0-beta < 2.0.0),
+    // which is the case that matters — it lets a beta tester land on the stable
+    // build. Two prereleases of the same core fall back to a plain string
+    // compare (beta.1 < beta.2); that is not full semver precedence and does not
+    // pretend to be, it just has to be a stable ordering that never regresses.
+    if (!pa.pre !== !pb.pre) return !!pa.pre;
+    return pa.pre < pb.pre;
+  };
+
+  // What this machine has installed, joined two ways (same joins findUpdates
+  // uses): SDK packages by pkgId, everything else by contentInstalls receipt id.
+  // Cached per render() so card/detail buttons can read install state
+  // synchronously; refreshed whenever the update join runs.
+  let installIndex = null;   // { pkg: Map<pkgId,ver>, receipts: Map<entryId,ver> } | null
+  async function refreshInstallIndex() {
+    let pkg = new Map();
+    // catalogVersion is what the CATALOG called the install; version is what the
+    // package's own manifest says. They are set by different people and routinely
+    // differ ('0.1.2' vs '0.1.2-sdk3e'), and comparing a catalog number against a
+    // manifest number made a permanent phantom update: offered on every open,
+    // installed fine, offered again. Prefer the catalog stamp when the server has
+    // one, fall back to the manifest for packages installed before it existed.
     try {
       const inst = await api('/sdk/widgets');
-      const installed = new Map(((inst && inst.packages) || []).map((p) => [p.id, String(p.version || '0.0.0')]));
-      if (!installed.size) return [];
-      // Fail-CLOSED parse (mirrors server/semver.js, which is server-only):
-      // installed manifest versions are loosely validated ('v1.2.3',
-      // '2.0.0-beta' survive install), and coercing junk to 0.0.0 would show a
-      // false "update available" badge inviting a downgrade-reinstall. A
-      // malformed side must never produce an update hint.
-      const parse = (v) => (/^[0-9]+(\.[0-9]+)*$/.test(String(v)) ? String(v).split('.').map(Number) : null);
-      const less = (a, b) => {
-        const pa = parse(a), pb = parse(b);
-        if (!pa || !pb) return false;
-        for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-          if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) < (pb[i] || 0);
+      pkg = new Map(((inst && inst.packages) || []).map((p) => [p.id, {
+        manifest: String(p.version || '0.0.0'),
+        catalog: typeof p.catalogVersion === 'string' ? p.catalogVersion : '',
+      }]));
+    } catch { /* SDK off / offline → pkg join contributes nothing */ }
+    // Newest receipt per catalog entry id. Receipts are appended chronologically,
+    // so a forward walk leaves the latest version in the map — an update re-import
+    // "wins" and clears the badge. hubSettings is a shared-script-scope global
+    // from settings.js (bare name, guarded — same access pattern preset-share uses).
+    const receipts = new Map();
+    // Numbered limited copies install under their COPY id ('vanguard-50-01')
+    // while the catalog publishes one entry per edition ('vanguard-50'), so a
+    // copy receipt never matches an entry id directly. Index the base id too
+    // (copy id minus its trailing -digits); consulted ONLY for entries that are
+    // limited drops, so a plain entry can never be joined by accident.
+    const dropReceipts = new Map();
+    try {
+      const list = (typeof hubSettings !== 'undefined' && hubSettings && Array.isArray(hubSettings.contentInstalls))
+        ? hubSettings.contentInstalls : [];
+      for (const rec of list) {
+        if (rec && typeof rec.sourceId === 'string' && rec.sourceId && typeof rec.sourceVersion === 'string' && rec.sourceVersion) {
+          receipts.set(rec.sourceId, rec.sourceVersion);
+          const m = /^(.+)-(\d{1,4})$/.exec(rec.sourceId);
+          if (m) dropReceipts.set(m[1], rec.sourceVersion);
         }
-        return false;
-      };
-      return entries.filter((e) => e && e.pkgId && e.version && !e.locked && installed.has(e.pkgId) && less(installed.get(e.pkgId), e.version));
-    } catch { return []; }
+      }
+    } catch { /* settings unavailable → receipts join contributes nothing */ }
+    installIndex = { pkg, receipts, dropReceipts };
+    return installIndex;
+  }
+
+  // Install state of a single entry, read from the cached index (null → 'none',
+  // the safe default that preserves the plain Import button). Unlike findUpdates,
+  // this INCLUDES locked entries: a supporter drop you already unlocked should
+  // read as installed too, and offer Update (re-unlock) only when a newer version
+  // ships. 'none' = not installed · 'current' = installed & up to date ·
+  // 'update' = installed at an older version than the catalog now lists.
+  // The version to compare an installed PACKAGE against the catalog with. The
+  // catalog stamp wins when present: it is the only one written in the same
+  // numbering as entry.version.
+  function installedPkgVersion(rec) {
+    if (!rec) return null;
+    return rec.catalog || rec.manifest || null;
+  }
+
+  function entryInstallState(entry) {
+    if (!entry || !installIndex) return 'none';
+    let have = null;
+    if (entry.pkgId && installIndex.pkg.has(entry.pkgId)) have = installedPkgVersion(installIndex.pkg.get(entry.pkgId));
+    else if (installIndex.receipts.has(entry.id)) have = installIndex.receipts.get(entry.id);
+    else if (entry.limited && installIndex.dropReceipts && installIndex.dropReceipts.has(entry.id)) have = installIndex.dropReceipts.get(entry.id);
+    if (have == null) return 'none';
+    if (entry.version && verLess(have, entry.version)) return 'update';
+    return 'current';
+  }
+
+  async function findUpdates(entries) {
+    const idx = await refreshInstallIndex();
+    if (!idx.pkg.size && !idx.receipts.size) return [];
+    return entries.filter((e) => {
+      if (!e || !e.version || e.locked) return false;
+      if (e.pkgId) return idx.pkg.has(e.pkgId) && verLess(installedPkgVersion(idx.pkg.get(e.pkgId)), e.version);
+      // Owned numbered copies join through the drop-id index (see
+      // refreshInstallIndex) — without it a numbered edition's owner never saw
+      // an update offer, because the copy receipt never matches the entry id.
+      const have = idx.receipts.has(e.id) ? idx.receipts.get(e.id)
+        : (e.limited && idx.dropReceipts && idx.dropReceipts.has(e.id)) ? idx.dropReceipts.get(e.id) : null;
+      return have != null && verLess(have, e.version);
+    });
   }
 
   function matchesBrowse(entry) {
-    if (activeCategory && entry.category !== activeCategory) return false;
     if (searchQuery) {
       const hay = [entry.name, entry.author, entry.description,
         entry.publisher && entry.publisher.handle, ...(entry.tags || [])].filter(Boolean).join(' ').toLowerCase();
@@ -704,7 +1016,11 @@
   }
   function sortList(list) {
     if (sortBy === 'name') return list.slice().sort((a, b) => a.name.localeCompare(b.name));
-    if (sortBy === 'new') return list.slice().sort((a, b) => (b._i || 0) - (a._i || 0));
+    // 'new' reads the date, NOT the file position: sorting on `_i` descending
+    // assumes new entries are appended at the BOTTOM of catalog.json, but they
+    // go on top — so "Newest" listed the oldest first. ISO dates compare
+    // correctly as strings; no addedAt sorts last, ties keep catalog order.
+    if (sortBy === 'new') return list.slice().sort((a, b) => String(b.addedAt || '').localeCompare(String(a.addedAt || '')) || ((a._i || 0) - (b._i || 0)));
     return list.slice().sort((a, b) => (a._i || 0) - (b._i || 0));   // 'feat' = catalog order
   }
 
@@ -736,6 +1052,8 @@
       return;
     }
     const all = Array.isArray(out.entries) ? out.entries : [];
+    await hydrateLimitedStatus(all);
+    if (!overlayEl) return;
     all.forEach((e, i) => { if (e) e._i = i; });
     // Two special tiers get their own treatment; everything else is the browse set.
     const limited = all.filter((e) => e && e.limited);
@@ -756,7 +1074,12 @@
     const updates = await findUpdates(browse);
     if (!overlayEl) return;
 
-    // ── Toolbar: search + category rail + category & sort selects ──
+    // ── Toolbar: search + sort select + kind rail ──
+    // No category filter: `category` says what a creation is ABOUT, `kind` says
+    // what it IS, and the two taxonomies collided on "Deck" — the same single
+    // entry answered both, so the dropdown read as a duplicate of the rail. It
+    // earned little else: most entries carry `style` and some carry nothing.
+    // The category survives as a label on the card; only the filter is gone.
     const bar = el('div', 'cgal-toolbar');
     const searchRow = el('div', 'cgal-searchrow');
     const searchBox = el('div', 'cgal-searchbox');
@@ -775,21 +1098,6 @@
     searchBox.appendChild(search);
     searchRow.appendChild(searchBox);
 
-    const cats = Array.from(new Set(browse.map((e) => e.category).filter(Boolean)));
-    let selCat = null;
-    if (cats.length) {
-      const wrap = el('div', 'cgal-select');
-      selCat = document.createElement('select'); selCat.className = 'cgal-select-el'; selCat.setAttribute('data-cs-fixed', '');
-      const o0 = document.createElement('option'); o0.value = ''; o0.textContent = t('gallery_all_cats', 'All categories'); selCat.appendChild(o0);
-      cats.forEach((c) => { const o = document.createElement('option'); o.value = c; o.textContent = t('gallery_cat_' + c.replace('-', '_'), c); selCat.appendChild(o); });
-      selCat.value = activeCategory;
-      selCat.addEventListener('change', () => { activeCategory = selCat.value; shown = PAGE; paintGrid(); });
-      // Native <select> upgraded to the app's styled dropdown (the OS popup is
-      // the "tendine fanno pena" complaint); data-cs-fixed keeps its panel from
-      // being clipped by the scrollable modal body.
-      wrap.appendChild(selCat); searchRow.appendChild(wrap);
-      if (window.initCustomSelect) initCustomSelect(selCat);
-    }
     const sortWrap = el('div', 'cgal-select');
     const selSort = document.createElement('select'); selSort.className = 'cgal-select-el'; selSort.setAttribute('data-cs-fixed', '');
     [['feat', t('gallery_sort_feat', 'Featured')], ['new', t('gallery_sort_new', 'Newest')], ['name', t('gallery_sort_name', 'Name A–Z')]]
@@ -818,7 +1126,6 @@
 
     function syncControls() {
       seg.querySelectorAll('.cgal-railbtn').forEach((b) => b.classList.toggle('active', b.dataset.k === (activeKind || 'all')));
-      if (selCat) selCat.value = activeCategory;
       selSort.value = sortBy;
     }
 
@@ -826,6 +1133,17 @@
     const stale = out.stale ? el('div', 'cgal-status cgal-stale', t('gallery_stale', 'Offline — showing the last saved copy.')) : null;
 
     // ── View builders ──
+    // The one place a card grid is built. A section holding a SINGLE entry gets
+    // `.is-solo`, which lays that card out wide (media left, details right) the
+    // way the website catalog does. Without it the lone 232px card sat at the
+    // left edge of a full-width shelf with the rest of the row empty, and its
+    // description stayed clipped to two lines while there was room to spare.
+    function cardGrid(items, limit) {
+      const list = typeof limit === 'number' ? items.slice(0, limit) : items;
+      const grid = el('div', 'cgal-grid' + (list.length === 1 ? ' is-solo' : ''));
+      list.forEach((e) => grid.appendChild(renderCard(e)));
+      return grid;
+    }
     function section(k, items, iconName, titleText) {
       const wrap = el('div', 'cgal-kblock');
       const head = el('div', 'cgal-khead');
@@ -841,9 +1159,7 @@
         head.appendChild(sa);
       }
       wrap.appendChild(head);
-      const grid = el('div', 'cgal-grid');
-      items.slice(0, k === '__updates' ? items.length : SECTION_PREVIEW).forEach((e) => grid.appendChild(renderCard(e)));
-      wrap.appendChild(grid);
+      wrap.appendChild(cardGrid(items, k === '__updates' ? items.length : SECTION_PREVIEW));
       return wrap;
     }
     // A premium "shelf" for the two exclusive tiers (Limited and Supporters) —
@@ -882,17 +1198,13 @@
       if (actions.childElementCount) head.appendChild(actions);
       wrap.appendChild(head);
       if (opts.lead) wrap.appendChild(el('p', 'cgal-feat-lead', opts.lead));
-      const grid = el('div', 'cgal-grid');
-      opts.items.slice(0, SECTION_PREVIEW).forEach((e) => grid.appendChild(renderCard(e)));
-      wrap.appendChild(grid);
+      wrap.appendChild(cardGrid(opts.items, SECTION_PREVIEW));
       return wrap;
     }
     function flatInto(frag, list) {
       list = sortList(list);
       if (!list.length) { frag.appendChild(el('div', 'cgal-status', t('gallery_empty', 'Nothing here yet — new community creations will appear as they are published.'))); return; }
-      const grid = el('div', 'cgal-grid');
-      list.slice(0, shown).forEach((e) => grid.appendChild(renderCard(e)));
-      frag.appendChild(grid);
+      frag.appendChild(cardGrid(list, shown));
       if (list.length > shown) {
         const lm = el('div', 'cgal-loadmore');
         const b = el('button', 'cgal-btn cgal-loadmore-btn', t('gallery_loadmore', 'Show more ({n})').replace('{n}', String(list.length - shown))); b.type = 'button';
@@ -906,7 +1218,7 @@
       const frag = document.createDocumentFragment();
       if (activeKind === '__limited') {
         const lim = sortList(limited.filter(matchesBrowse));
-        if (lim.length) { frag.appendChild(heroBanner(lim[0])); if (lim.length > 1) { const g = el('div', 'cgal-grid'); lim.slice(1).forEach((e) => g.appendChild(renderCard(e))); frag.appendChild(g); } }
+        if (lim.length) { frag.appendChild(heroBanner(lim[0])); if (lim.length > 1) frag.appendChild(cardGrid(lim.slice(1))); }
         else frag.appendChild(el('div', 'cgal-status', t('gallery_limited_empty', 'No limited drops right now — check back soon.')));
         host.replaceChildren(frag); return;
       }
@@ -915,9 +1227,9 @@
       let pool = browse.filter(matchesBrowse);
       if (activeKind) pool = pool.filter((e) => e.kind === activeKind);
 
-      const browsingAll = !activeKind && !activeCategory && !searchQuery;
+      const browsingAll = !activeKind && !searchQuery;
       // Filtered views must keep the exclusive tiers findable: a search or a
-      // category/kind filter includes matching limited + supporters entries in
+      // kind filter includes matching limited + supporters entries in
       // the results (each card carries its own tier badge and CTA). Without
       // this, searching a locked theme's name says "Nothing here yet" even
       // though the entry exists — the tier shelves render only in browse-all.
@@ -938,9 +1250,21 @@
           || (pool.length ? sortList(pool)[0] : (limited.length ? sortList(limited)[0] : null));
         const heroId = heroEntry ? heroEntry.id : null;
         if (heroEntry) frag.appendChild(heroBanner(heroEntry));
-        if (updates.length) frag.appendChild(section('__updates', updates, 'update', t('gallery_updates', 'Updates for your widgets')));
+        // Not "for your widgets" any more: the join covers themes, decks, pages
+        // and packs through install receipts, so the heading has to as well.
+        if (updates.length) frag.appendChild(section('__updates', updates, 'update', t('gallery_updates', 'Aggiornamenti per i tuoi contenuti')));
         // Two exclusive shelves, on par with each other: Limited then Supporters.
-        const restLimited = sortList(limited).filter((e) => e.id !== heroId);
+        // A sold-out drop holds the shelf only when nothing in the tier can still
+        // be claimed — otherwise the section sat next to a claimable hero showing
+        // one nobody can get. The test is over the WHOLE tier, not over what is
+        // left after the hero: with one live drop leading and one sold out, the
+        // remainder is all sold out, and testing only the remainder would put it
+        // straight back. Sold-out drops stay reachable through search and the
+        // Limited tab, where the history is the point. Same rule as the website
+        // catalog's limited strip.
+        const anyClaimable = limited.some((e) => !(e.limited && e.limited.soldOut));
+        const restLimited = sortList(limited)
+          .filter((e) => e.id !== heroId && !(anyClaimable && e.limited && e.limited.soldOut));
         if (restLimited.length) frag.appendChild(featureSection({
           items: restLimited, iconName: 'limited', cls: 'is-limited', seeAllKind: '__limited',
           title: t('gallery_limited_section', 'Limited edition'),
@@ -967,12 +1291,26 @@
     body.replaceChildren(shell);
     syncControls();
     paintGrid();
+    // Star aggregates: best-effort async fill (a hub hiccup just leaves the
+    // slots empty — the gallery never waits on it). paintGrid rebuilds cards
+    // from the already-loaded map, so one load per render is enough.
+    loadRatings(all).catch(() => { /* offline — slots stay empty */ });
   }
 
+  // filterKind doubles as a deep-link: a real kind ('widget', 'ambient', …)
+  // preselects the browse rail, while '__limited' / '__installed' open a whole
+  // view. Keep the pseudo-kinds out of the rail — they are not catalog kinds.
   function open(filterKind) {
     close();
-    searchQuery = ''; activeKind = ''; activeCategory = ''; sortBy = 'feat'; shown = PAGE;
+    // Same freeze the Settings/update overlays use: the store is a full-viewport
+    // frosted overlay, so stop the dashboard animating (and re-blurring) under it.
+    // Shared token is safe — close() above runs synchronously before this refreeze.
+    if (typeof window.ambientFreeze === 'function') window.ambientFreeze('gallery', true);
+    searchQuery = ''; activeKind = ''; sortBy = 'feat'; shown = PAGE;
     limitedOnly = (filterKind === '__limited');
+    activeTab = (filterKind === '__installed') ? 'installed' : 'browse';
+    const browseKind = (filterKind === '__limited' || filterKind === '__installed') ? undefined : filterKind;
+    if (window.InstalledManager) InstalledManager.reset();
     const bd = el('div', 'preset-modal-overlay cgal-overlay');
     const modal = el('div', 'preset-modal cgal-modal');
 
@@ -1000,15 +1338,52 @@
     head.appendChild(controls);
     modal.appendChild(head);
 
+    // Two tabs: the catalog, and what this machine already has. The limited-only
+    // deep link stays a single dedicated view — it has no "installed" half.
+    let tabsEl = null;
+    if (!limitedOnly) {
+      tabsEl = el('div', 'cgal-tabs');
+      const mkTab = (id, label, iconName) => {
+        const b = el('button', 'cgal-tab'); b.type = 'button'; b.dataset.tab = id;
+        b.appendChild(icon(iconName));
+        b.appendChild(el('span', 'cgal-tab-txt', label));
+        b.addEventListener('click', () => { if (activeTab === id) return; activeTab = id; syncTabs(); paintTab(false); });
+        return b;
+      };
+      tabsEl.appendChild(mkTab('browse', t('gallery_tab_browse', 'Browse'), 'store'));
+      tabsEl.appendChild(mkTab('installed', t('gallery_tab_installed', 'Installed'), 'check'));
+      modal.appendChild(tabsEl);
+    }
+    function syncTabs() {
+      if (!tabsEl) return;
+      tabsEl.querySelectorAll('.cgal-tab').forEach((b) => {
+        const on = b.dataset.tab === activeTab;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-selected', on ? 'true' : 'false');
+      });
+    }
+    function paintTab(force) {
+      if (activeTab === 'installed') {
+        // Leaving the catalog: drop the lazy bg-preview observer so the browse
+        // grid's sandboxed preview frames stop running behind the tab.
+        if (previewObserver) { previewObserver.disconnect(); previewObserver = null; }
+        if (window.InstalledManager) InstalledManager.render(body, force);
+        else body.replaceChildren(el('div', 'cgal-status', t('gallery_error', 'Could not load the gallery. Check your connection and retry.')));
+        return;
+      }
+      render(body, browseKind, force);
+    }
+
     const body = el('div', 'cgal-scroll');
     modal.appendChild(body);
     bd.appendChild(modal);
     bd.addEventListener('click', (ev) => { if (ev.target === bd) close(); });
-    refresh.addEventListener('click', () => render(body, filterKind, true));
+    refresh.addEventListener('click', () => paintTab(true));
     document.body.appendChild(bd);
     overlayEl = bd;
     window.addEventListener('resize', onResize);
-    render(body, filterKind, false);
+    syncTabs();
+    paintTab(false);
   }
 
   // Open the Store straight onto one entry's detail view — used by the "new
@@ -1023,5 +1398,10 @@
   // donate/convert path for the supporter drop modal.
   function openSupporters() { open(); openSupporterInfo(); }
 
-  window.CommunityGallery = { open, close, findUpdates, openEntry, openSupporters };
+  // kindIcon + SHOTS_BASE are shared with the Installed tab
+  // (js/installed-manager.js) so both surfaces draw from ONE icon set and ONE
+  // sidecar path rule. shotUrl derives from the entry id the server already
+  // charset-pinned — never from catalog-supplied text.
+  const shotUrl = (entryId, i, ext) => SHOTS_BASE + encodeURIComponent(entryId) + (i === 1 ? '' : '-' + i) + '.' + ext;
+  window.CommunityGallery = { open, close, findUpdates, openEntry, openSupporters, kindIcon, shotUrl };
 })();

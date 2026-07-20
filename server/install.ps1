@@ -1,4 +1,4 @@
-# -Mode native|icue skips the interactive surface prompt (used by the native
+﻿# -Mode native|icue skips the interactive surface prompt (used by the native
 # setup.exe bootstrap, where env vars don't survive the -Verb RunAs elevation).
 param([ValidateSet('native', 'icue', '')][string]$Mode = '')
 
@@ -588,6 +588,25 @@ function Install-PresentMonIfNeeded {
   }
 }
 
+function Install-ICueSdkIfNeeded {
+  # The download, the pinned version/hash and the licence rationale live in
+  # icue-sdk-update.ps1, the single source of truth shared with the in-app fetch
+  # button on the lighting page. Invoke it as a CHILD process (never dot-source)
+  # so its exit code can't abort the installer.
+  $script = Join-Path $filesDir 'icue-sdk-update.ps1'
+  if (-not (Test-Path $script)) {
+    Write-Host 'icue-sdk-update.ps1 not found; skipping the iCUE SDK component (CORSAIR RGB stays unavailable).' -ForegroundColor Yellow
+    return
+  }
+  Write-Step 'Setting up the CORSAIR iCUE SDK component for RGB lighting...'
+  $psExe = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
+  try {
+    & $psExe -NoProfile -ExecutionPolicy Bypass -File $script -SdkDir (Join-Path $filesDir 'icue-sdk')
+  } catch {
+    Write-Host "The iCUE SDK component could not be installed automatically ($($_.Exception.Message)). Everything else works normally; CORSAIR RGB control stays unavailable until it is fetched from the lighting page." -ForegroundColor Yellow
+  }
+}
+
 function Install-XenonHelperIfNeeded {
   # The helper download + required-version gate live in helper-update.ps1, the
   # single source of truth shared with the in-app self-update (server.js runs the
@@ -1019,6 +1038,7 @@ Install-LibreHardwareMonitorIfNeeded | Out-Null
 Install-PawnIoIfNeeded | Out-Null
 Install-PresentMonIfNeeded
 Install-XenonHelperIfNeeded
+Install-ICueSdkIfNeeded
 # Anything that failed above gets ONE automatic second pass before the backend
 # starts (the dashboard libraries are required for it to even boot).
 Invoke-ComponentRetryPass

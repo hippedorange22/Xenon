@@ -232,6 +232,28 @@ test('run openStoreApp validates the AUMID and launches via deps.openStoreApp', 
   assert.deepEqual(calls, ['A.B_hash!App']);
 });
 
+test('isSteamAppId accepts digit-only ids and rejects anything else', () => {
+  assert.equal(reg.isSteamAppId('1086940'), true);
+  assert.equal(reg.isSteamAppId('730'), true);
+  assert.equal(reg.isSteamAppId(' 400 '), true);              // trimmed
+  assert.equal(reg.isSteamAppId(''), false);
+  assert.equal(reg.isSteamAppId('12a'), false);
+  assert.equal(reg.isSteamAppId('123456789012345'), false);  // over 12 digits
+  assert.equal(reg.isSteamAppId('-1'), false);
+  assert.equal(reg.isSteamAppId('1; calc'), false);
+});
+
+test('run launchSteamGame validates the AppID and launches via the steam:// deep link', async () => {
+  const calls = [];
+  const deps = { openExternal: (u) => { calls.push(u); return Promise.resolve(); } };
+  // A non-numeric AppID is rejected before any launch (no injection reaches openExternal).
+  assert.deepEqual(await reg.createRegistry(deps).run({ type: 'launchSteamGame', gameId: 'x"; calc' }), { ok: false, error: 'bad_app_id' });
+  assert.deepEqual(await reg.createRegistry(deps).run({ type: 'launchSteamGame', gameId: '' }), { ok: false, error: 'bad_app_id' });
+  // A valid AppID builds the canonical rungameid URL.
+  assert.deepEqual(await reg.createRegistry(deps).run({ type: 'launchSteamGame', gameId: '1086940' }), { ok: true });
+  assert.deepEqual(calls, ['steam://rungameid/1086940']);
+});
+
 test('run sdkMacro: resolves steps via deps, runs them in order, skips nested macros', async () => {
   const calls = [];
   const deps = {
@@ -346,4 +368,49 @@ test('run volume/appVolume set: an EMPTY value rejects loud instead of coercing 
   assert.deepEqual(await r.run({ type: 'volume', mode: 'set' }), { ok: false, error: 'bad_value' });        // optional param omitted
   assert.deepEqual(await r.run({ type: 'appVolume', app: 'x.exe', mode: 'set', value: '  ' }), { ok: false, error: 'bad_value' });
   assert.equal(calls.length, 0);
+});
+
+// ── Claude Code keys ─────────────────────────────────────────────────────────
+
+test('claudeAsk passes the key config to the runner and reports its refusal', async () => {
+  const seen = [];
+  const deps = { claudeRun: (o) => { seen.push(o); return Promise.resolve({ ok: true }); } };
+  const r = reg.createRegistry(deps);
+  assert.deepEqual(await r.run({ type: 'claudeAsk', projectId: 'p1', prompt: 'run the tests', model: 'opus' }), { ok: true });
+  assert.deepEqual(seen[0], { projectId: 'p1', prompt: 'run the tests', model: 'opus' });
+
+  // The runner is the authority on whether the project still exists; the key
+  // must surface that refusal rather than swallow it.
+  const no = reg.createRegistry({ claudeRun: () => Promise.resolve({ ok: false, error: 'unknown_project' }) });
+  assert.deepEqual(await no.run({ type: 'claudeAsk', projectId: 'gone', prompt: 'hi' }), { ok: false, error: 'unknown_project' });
+});
+
+test('claudeAsk refuses an empty prompt and a missing runner', async () => {
+  const r = reg.createRegistry({ claudeRun: () => Promise.resolve({ ok: true }) });
+  assert.deepEqual(await r.run({ type: 'claudeAsk', projectId: 'p1', prompt: '   ' }), { ok: false, error: 'empty_prompt' });
+  const bare = reg.createRegistry({});
+  assert.deepEqual(await bare.run({ type: 'claudeAsk', projectId: 'p1', prompt: 'x' }), { ok: false, error: 'claude_unavailable' });
+});
+
+test('claudeStop reports honestly when there was nothing to stop', async () => {
+  assert.deepEqual(await reg.createRegistry({ claudeStop: () => true }).run({ type: 'claudeStop' }), { ok: true });
+  assert.deepEqual(await reg.createRegistry({ claudeStop: () => false }).run({ type: 'claudeStop' }),
+    { ok: false, error: 'nothing_running' });
+  assert.deepEqual(await reg.createRegistry({}).run({ type: 'claudeStop' }), { ok: false, error: 'claude_unavailable' });
+});
+
+test('a Claude key can never carry a folder path, only a project id', async () => {
+  const seen = [];
+  const r = reg.createRegistry({ claudeRun: (o) => { seen.push(o); return Promise.resolve({ ok: true }); } });
+  // Extra fields a hand-edited or imported key might smuggle in are dropped by
+  // the shared validator before the registry ever sees them.
+  await r.run({ type: 'claudeAsk', projectId: 'p1', prompt: 'x', cwd: 'C:/Windows', path: 'C:/secrets' });
+  assert.equal('cwd' in seen[0], false);
+  assert.equal('path' in seen[0], false);
+});
+
+test('there is no Deck action that answers a pending permission', () => {
+  const { ACTION_CATALOG } = require('../js/deck-actions.js');
+  const claude = ACTION_CATALOG.filter(a => a.group === 'claude').map(a => a.type);
+  assert.deepEqual(claude.sort(), ['claudeAsk', 'claudeStop']);
 });

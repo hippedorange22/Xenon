@@ -26,12 +26,17 @@ const MAX_BODY_BYTES = 5 * 1024 * 1024;   // catalog JSON — generous, rejects 
 const MAX_CODE_BYTES = 2 * 1024 * 1024;   // one shared code file
 const CATALOG_TTL_MS = 45 * 60 * 1000;
 const REFRESH_MIN_INTERVAL_MS = 60 * 1000; // ?refresh=1 can't hammer the site
+const CODE_REVALIDATE_MS = 60 * 1000;      // serve a cached code blind for this long, then revalidate (etag) every request
 const MAX_ENTRIES = 200;
 const CODE_CACHE_MAX = 10;
 const CODE_INLINE_MAX = 8000;   // longer codes must ship as codes/<id>.txt
 
 // Kinds the gallery may list — the import pipeline's PRESET_KINDS.
-const CATALOG_KINDS = new Set(['theme', 'page', 'deck', 'bundle', 'bg', 'widget', 'ambient']);
+// Keep in step with PRESET_KINDS (js/preset-share.js), the hub admin's KINDS
+// (xenon-supporter-hub src/catalog-admin.js), the issue-template dropdown and
+// the website gallery's KINDS (docs/catalog/index.html). 'ambient-layout' is
+// deliberately not catalog-listable.
+const CATALOG_KINDS = new Set(['theme', 'page', 'deck', 'bundle', 'bg', 'widget', 'ambient', 'icons', 'sounds']);
 
 // Entry/code ids become URL path segments (codes/<id>.txt) and DOM anchors —
 // conservative charset, no traversal by construction.
@@ -58,20 +63,23 @@ function cleanStr(value, max) {
   return typeof value === 'string' ? value.trim().slice(0, max) : '';
 }
 
-// Limited-edition drop metadata (optional, additive). A limited entry is a
-// curated pack sold in a fixed number of copies and RESERVED via Discord, not
-// imported directly — so it may legitimately carry no share code. total/claimed
-// are bounded integer counts; `left`/`soldOut` are derived server-side so the
-// client never computes availability itself. `reserveUrl` renders as an href
-// only under an https + Discord-host allowlist (same shape as the publisher.url
-// github guard) — anything else is dropped and the client falls back to the
-// project Discord invite.
+// Limited-edition metadata. Legacy entries use the catalog's claimed fallback
+// and a Discord reserveUrl. Automatic entries add fulfillment:'hub' + dropId;
+// the gallery then overlays live D1 stock through /api/community/limited-status.
+// Claim URLs are always derived from the fixed Hub base, never accepted here.
 function normalizeLimited(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const total = Number.isInteger(raw.total) ? Math.max(0, Math.min(99999, raw.total)) : 0;
   if (total <= 0) return null;
   const claimed = Number.isInteger(raw.claimed) ? Math.max(0, Math.min(total, raw.claimed)) : 0;
   const lim = { total, claimed, left: total - claimed, soldOut: claimed >= total };
+  const dropId = cleanStr(raw.dropId, 61);
+  if (raw.fulfillment === 'hub' && ENTRY_ID_RE.test(dropId)) {
+    lim.fulfillment = 'hub';
+    lim.dropId = dropId;
+    lim.channels = raw.channels === 'both' ? 'both' : 'discord';
+    lim.numbered = raw.numbered === true;
+  }
   const url = cleanStr(raw.reserveUrl, 200);
   try {
     const u = new URL(url);
@@ -130,10 +138,23 @@ function normalizeEntry(raw) {
   // ── v2 fields (all optional; a v1 entry is untouched) ──
   const version = cleanStr(raw.version, 20);
   if (VERSION_RE.test(version)) entry.version = version;
+  // What changed in this version, shown on the update prompt. Plain text only —
+  // it is rendered with textContent, never as markup.
+  const changelog = cleanStr(raw.changelog, 300);
+  if (changelog) entry.changelog = changelog;
+  // Last-modified date, stamped by the hub only when a save really changes the
+  // entry. addedAt stays the first-publish date, so the two together let the
+  // gallery sort by "recently updated" without lying about a debut.
+  const updatedAt = cleanStr(raw.updatedAt, 20);
+  if (ISO_DATE_RE.test(updatedAt) && Number.isFinite(Date.parse(updatedAt))) entry.updatedAt = updatedAt;
   // The installed-package id a widget/ambient entry updates (join key for the
   // in-app update check). Only meaningful for code-carrying kinds.
   const pkgId = cleanStr(raw.pkgId, 41);
   if ((kind === 'widget' || kind === 'ambient') && PKG_ID_RE.test(pkgId)) entry.pkgId = pkgId;
+  // Performance note stamped by the hub's audit at approve time (admin can
+  // override). Boolean-true-only, like the other v2 flags — the gallery shows a
+  // "may use more resources" chip and the import dialog repeats it.
+  if (raw.perfWarning === true) entry.perfWarning = true;
   const category = cleanStr(raw.category, 20);
   if (CATALOG_CATEGORIES.has(category)) entry.category = category;
   if (Array.isArray(raw.tags)) {
@@ -328,7 +349,13 @@ async function fetchCode(id) {
   if (!safeId) return { ok: false, error: 'bad_id' };
   const now = Date.now();
   const hit = _codeCache.get(safeId);
-  if (hit && (now - hit.fetchedAt) < CATALOG_TTL_MS) {
+  // Only the first CODE_REVALIDATE_MS are served blind, to absorb rapid reopens.
+  // After that we revalidate with a conditional GET (etag) on every request: a
+  // 304 keeps the cached copy cheaply, a changed file replaces it. A bundle can
+  // be re-published (e.g. re-encrypted with a new key) and be live within ~a
+  // minute, not 45 — the earlier CATALOG_TTL_MS window meant a supporter who had
+  // opened the entry once kept the stale, undecryptable bundle for that long.
+  if (hit && (now - hit.fetchedAt) < CODE_REVALIDATE_MS) {
     _codeCache.delete(safeId); _codeCache.set(safeId, hit);   // refresh LRU order
     return { ok: true, code: hit.text };
   }
