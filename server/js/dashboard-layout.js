@@ -1972,6 +1972,7 @@ function applyDashboardLayout() {
   step('ytRender', () => { if (window.YouTubeWidget && typeof window.YouTubeWidget.renderWidgets === 'function') window.YouTubeWidget.renderWidgets(); });
   step('discordRender', () => { if (window.DiscordWidget && typeof window.DiscordWidget.renderWidgets === 'function') window.DiscordWidget.renderWidgets(); });
   step('spotifyRender', () => { if (window.SpotifyWidget && typeof window.SpotifyWidget.renderWidgets === 'function') window.SpotifyWidget.renderWidgets(); });
+  step('ytmusicRender', () => { if (window.YouTubeMusicWidget && typeof window.YouTubeMusicWidget.renderWidgets === 'function') window.YouTubeMusicWidget.renderWidgets(); });
   step('sbRender', () => { if (window.StreamerbotWidget && typeof window.StreamerbotWidget.renderWidgets === 'function') window.StreamerbotWidget.renderWidgets(); });
   step('wavelinkRender', () => { if (window.WaveLinkWidget && typeof window.WaveLinkWidget.renderWidgets === 'function') window.WaveLinkWidget.renderWidgets(); });
   step('lightingRender', () => { if (window.LightingWidget && typeof window.LightingWidget.renderWidgets === 'function') window.LightingWidget.renderWidgets(); });

@@ -2148,6 +2148,7 @@ const i18n = {
     'remote.widget_disabled': 'Controllo remoto non attivo — abilitalo in Impostazioni',
   },
   en: {
+    "layout_widget_youtubemusic": "YouTube Music",
     settings_idle_anim_pause: 'Pause animations when idle', settings_idle_anim_pause_hint: 'after a minute without input, pauses the aurora, grid and small looping animations to lower GPU use; they resume on the next touch',
     settings_hybrid_gpu_pause: 'Reduce animations on hybrid GPU', settings_hybrid_gpu_pause_hint: 'this PC has two graphics cards and Xenon draws on the integrated one, which has less headroom: the aurora, grid, animated background and key decorations stay still for the whole session. Switch it off to keep everything moving, at the cost of some frames',
     settings_bg_code_frozen_gpu: 'On this PC the background stops after a few seconds: it has two graphics cards and Xenon draws on the integrated one. This is not your code. You can change it with "Reduce animations on hybrid GPU", under Appearance, Surface.',
