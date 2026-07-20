@@ -5583,7 +5583,7 @@ async function transcodeMp4BackgroundToWebm(sourcePath, targetPath) {
 
 const DashboardInstances = require('./js/dashboard-instances.js');
 
-const DASHBOARD_WIDGET_IDS = Object.freeze(['media', 'agenda', 'mic', 'audio', 'system', 'notes', 'tasks', 'calendar', 'timer', 'chat', 'deck', 'remote', 'twitch', 'obs', 'youtube', 'discord', 'spotify', 'browser', 'secondscreen', 'weather', 'smarthome', 'streamerbot', 'wavelink', 'lighting', 'notifications', 'stocks', 'football', 'news', 'claude', 'vitals', 'unifi', 'custom', 'digitalclock']);
+const DASHBOARD_WIDGET_IDS = Object.freeze(['media', 'agenda', 'mic', 'audio', 'system', 'notes', 'tasks', 'calendar', 'timer', 'chat', 'deck', 'remote', 'twitch', 'obs', 'youtube', 'discord', 'spotify', 'browser', 'secondscreen', 'weather', 'smarthome', 'streamerbot', 'wavelink', 'lighting', 'notifications', 'stocks', 'football', 'news', 'claude', 'vitals', 'unifi', 'custom', 'digitalclock', 'youtubemusic']);
 const DASHBOARD_PAGE_IDS = Object.freeze(['dashboard']);
 const DASHBOARD_TAB_IDS = Object.freeze(['main', 'net']);
 const CALENDAR_TAB_IDS = Object.freeze(['calendar', 'tasks', 'timer']);
@@ -13559,6 +13559,7 @@ function _handleEmbeddedClient(client) {
         case 'reload':    browserSync.markInput(localId, connId, Date.now()); await embeddedBrowser.reload(tid); break;
         case 'clearData': browserSync.markInput(localId, connId, Date.now()); await embeddedBrowser.clearData(tid); send({ type: 'cleared', tile: localId }); break;
         case 'history':   browserSync.markUserNav(localId, connId, Date.now()); await embeddedBrowser.navHistory(tid, m.dir < 0 ? -1 : 1); break;
+        case 'exec':      await embeddedBrowser.exec(tid, m.script); break;
         case 'close':     myTiles.delete(tid); myLocalIds.delete(localId); browserSync.close(localId, connId); await embeddedBrowser.closeTile(tid); break;
         default: break;
       }

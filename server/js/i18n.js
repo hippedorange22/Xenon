@@ -1858,6 +1858,7 @@ const i18n = {
     'remote.widget_disabled': 'Controllo remoto non attivo — abilitalo in Impostazioni',
   },
   en: {
+    "layout_widget_youtubemusic": "YouTube Music",
     // v4.4.0 i18n completeness fill (deck task actions, topbar minimal, gallery/preset/share-card/ambient).
     deck_act_taskAdd: 'Add task',
     deck_act_taskToggle: 'Toggle task done',

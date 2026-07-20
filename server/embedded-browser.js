@@ -845,6 +845,15 @@ function createEmbeddedBrowser(opts) {
     }
     await send('Page.reload', { ignoreCache: true }, session).catch(() => {});
   }
+  async function exec(tileId, expression) {
+    const tile = tiles.get(tileId);
+    if (!tile) return null;
+    try {
+      const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, activeSession(tile));
+      if (r && r.exceptionDetails) return { error: r.exceptionDetails };
+      return (r && r.result && r.result.value) || null;
+    } catch (e) { return { error: e.message }; }
+  }
 
   async function closeTile(tileId) {
     const tile = tiles.get(tileId);
@@ -868,7 +877,7 @@ function createEmbeddedBrowser(opts) {
 
   return {
     open, navigate, setSize, startScreencast, stopScreencast, input,
-    navHistory, reload, clearData, closeTile, available, shutdown,
+    navHistory, reload, clearData, exec, closeTile, available, shutdown,
     _tiles: tiles, _sweepOrphanTargets: sweepOrphanTargets, // exposed for tests
   };
 }
