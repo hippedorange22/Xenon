@@ -205,6 +205,13 @@ function createRegistry(deps) {
           const r = await d.typeText(text);
           return r && r.ok === false ? { ok: false, error: r.error || 'type_failed' } : { ok: true };
         }
+        case 'pasteText': {
+          if (typeof d.pasteText !== 'function') return { ok: false, error: 'unavailable' };
+          const text = String(action.text || '').replace(/\r/g, '');
+          if (!text.trim()) return { ok: false, error: 'empty_text' };
+          const r = await d.pasteText(text);
+          return r && r.ok === false ? { ok: false, error: r.error || 'paste_failed' } : { ok: true };
+        }
         case 'lockWorkstation': {
           if (typeof d.lockWorkstation !== 'function') return { ok: false, error: 'unavailable' };
           const r = await d.lockWorkstation();
