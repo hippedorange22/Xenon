@@ -21,6 +21,7 @@ const sdkProxy = require('./sdk-proxy');
 // presenter as a hint — when it matches the focused window, that's a game.
 gameDetect.setGameHint(() => fpsMonitor.getGamingProcess());
 const lighting = require('./lighting');
+const lockMonitor = require('./lock-monitor');
 const deckStore = require('./js/deck-store'); // pure per-instance Deck merge helpers (shared with the client + tests)
 const vitalsPetCore = require('./js/vitals-pet-core'); // Bit's pure core: durable pet-state merge helpers (shared with the client + tests)
 const { sanitizeBgAssets } = require('./js/custom-bg'); // single owner of the bg image-asset rules (shared with the client + sandbox)
@@ -5741,7 +5742,7 @@ const DEFAULT_HUB_SETTINGS = Object.freeze({
   uiFont: null,
   lockWidgets: Object.freeze({ clock: true, weather: true, media: true, calendar: true }),
   // Ambient / Screensaver mode (client mirror in js/settings.js — keep in step).
-  ambientMode: Object.freeze({ enabled: true, idleMinutes: 0, sceneId: 'builtin' }),
+  ambientMode: Object.freeze({ enabled: true, onLock: false, idleMinutes: 0, sceneId: 'builtin' }),
   // Native canvas Ambient scenes (client-owned, like customThemes).
   ambientScenes: Object.freeze([]),
   weather: Object.freeze({ mode: 'auto', city: '', provider: 'auto', refreshMin: 30, forecastDays: 3, tile: Object.freeze({ metrics: true, hourly: true, forecast: true, fields: WEATHER_FIELDS_ALL_ON }) }),
@@ -5992,6 +5993,7 @@ function normalizeAmbientMode(value) {
     ? raw : defaults.sceneId;
   return {
     enabled: source.enabled !== undefined ? !!source.enabled : defaults.enabled,
+    onLock: source.onLock !== undefined ? !!source.onLock : !!defaults.onLock,
     idleMinutes: AMBIENT_IDLE_MINUTES.has(idle) ? idle : defaults.idleMinutes,
     sceneId,
   };
@@ -14031,6 +14033,21 @@ function broadcastStatusNow() {
 
 setInterval(broadcastStatusNow, 3000).unref();
 
+// Start lock monitor to trigger screensaver when locked
+lockMonitor.start(2000);
+lockMonitor.on('lock', () => {
+  if (hubSettings && hubSettings.ambientMode && hubSettings.ambientMode.onLock === true) {
+    try {
+      const WTSapi = require('koffi').load('user32.dll');
+      const SendMessage = WTSapi.func('__stdcall', 'SendMessageW', 'int', ['int', 'int', 'int', 'int']);
+      // HWND_BROADCAST = 0xFFFF, WM_SYSCOMMAND = 0x0112, SC_SCREENSAVE = 0xF140
+      SendMessage(0xFFFF, 0x0112, 0xF140, 0);
+    } catch (e) {
+      console.error('Failed to trigger screensaver:', e);
+    }
+  }
+});
+
 // Game-mode flips ride the foreground probe's instant push lines: broadcast
 // right away so entering/leaving a game doesn't wait for the next 3s tick.
 try { gameDetect.onGamingChange(() => broadcastStatusNow()); } catch {}
@@ -14160,6 +14177,7 @@ function _gracefulShutdown() {
   // Stop the UniFi Protect camera-notifications watch (clears its reconnect timer)
   // then close the updates WebSocket — a long-lived socket with no job object.
   try { if (unifiEventsStopWatch) { unifiEventsStopWatch(); unifiEventsStopWatch = null; } } catch {}
+  try { lockMonitor.stop(); } catch {}
   try { deckUnifiEvents.close(); } catch {}
   try { deckChroma.close(); } catch {}
   // Resolve any parked sdk_handler calls so their /actions/run responses flush

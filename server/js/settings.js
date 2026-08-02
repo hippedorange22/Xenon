@@ -5402,9 +5402,11 @@ function syncLockWidgetSettings() {
 // ── Ambient / Screensaver settings panel ─────────────────────────────
 function syncAmbientSettings() {
   const cfg = normalizeAmbientMode(hubSettings.ambientMode);
-  const enabled = $('settings-ambient-enabled');
+  const enabled = settings-ambient-enabled;
   if (enabled) enabled.checked = cfg.enabled;
-  const idle = $('settings-ambient-idle');
+  const onLock = settings-ambient-onlock;
+  if (onLock) onLock.checked = cfg.onLock;
+  const idle = settings-ambient-idle;
   if (idle) {
     const want = String(cfg.idleMinutes);
     if (idle.value !== want) {
@@ -5488,16 +5490,17 @@ window.addEventListener('xenon:sdk-packages', () => {
 });
 
 function updateAmbientSetting(key, value) {
-  if (!['enabled', 'idleMinutes', 'sceneId'].includes(key)) return;
+  if (!['enabled', 'onLock', 'idleMinutes', 'sceneId'].includes(key)) return;
   const cur = normalizeAmbientMode(hubSettings.ambientMode);
   const next = { ...cur };
   if (key === 'enabled') next.enabled = !!value;
+  else if (key === 'onLock') next.onLock = !!value;
   else if (key === 'idleMinutes') next.idleMinutes = Number(value);
   else next.sceneId = String(value || 'builtin');
   // Guarded: syncAmbientSettings dispatches 'change' on the idle custom-select to
-  // re-sync its visible label — an unchanged value must be a no-op, not a save
+  // re-sync its visible label ?" an unchanged value must be a no-op, not a save
   // (and must not re-fire the scene grant prompt below).
-  if (next.enabled === cur.enabled && next.idleMinutes === cur.idleMinutes && next.sceneId === cur.sceneId) return;
+  if (next.enabled === cur.enabled && next.onLock === cur.onLock && next.idleMinutes === cur.idleMinutes && next.sceneId === cur.sceneId) return;
   hubSettings = normalizeSettings({ ...hubSettings, ambientMode: next });
   saveHubSettings();
   syncAmbientSettings();
