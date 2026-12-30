@@ -6,10 +6,8 @@
 // This module is loaded on EVERY surface (browser, iCUE iframe, native app),
 // but it only does something surface-specific:
 //   • Inside the native shell (the shell's init script sets
-//     `window.__XENON_NATIVE__`), it shows the "update available — tap to
-//     install" toast when the shell reports a newer signed release. The tap
-//     navigates to `xenon-update:install`, which the shell's navigation hook
-//     turns into a download-and-relaunch (see apps/native/src-tauri/src/lib.rs).
+//     `window.__XENON_NATIVE__`), it relays gestures and display settings to the
+//     shell's navigation hook (see apps/native/src-tauri/src/lib.rs).
 //   • On the browser / iCUE surfaces, it powers the "install the native app"
 //     promo in Settings → General: it asks the backend whether the native app
 //     is already installed and, if not, reveals the promo and wires its button.
@@ -37,70 +35,12 @@
     return fallback;
   }
 
-  // ── Native shell: update events from the Rust updater ────────────────
-  // The shell's spawn_update_install evals XenonNative.onShellUpdateEvent for
-  // EVERY outcome (checking/downloading/installing/restarting/uptodate/error),
-  // so a failed shell update can never again die silently. During an
-  // orchestrated update (update.js → runShellPhase) a listener consumes the
-  // events to drive the progress overlay; outside one, only an error is worth
-  // surfacing — as a toast.
-  let shellUpdateListener = null;
-  function setShellUpdateListener(fn) {
-    shellUpdateListener = (typeof fn === 'function') ? fn : null;
-  }
-  function onShellUpdateEvent(evt) {
-    if (shellUpdateListener) {
-      try { shellUpdateListener(evt); } catch (e) { /* listener bug must not kill the bridge */ }
-      return;
-    }
-    if (evt && evt.phase === 'error' && window.XenonToast && typeof window.XenonToast.show === 'function') {
-      window.XenonToast.show({
-        type: 'error',
-        duration: 12000,
-        title: tr('update_failed_title', 'Update failed'),
-        message: tr('update_native_shell_error', 'The app could not finish its own update. It will retry at the next launch.'),
-      });
-    }
-  }
-
-  // ── Native shell: "update available" toast ───────────────────────────
-  let updatePromptShown = false;
-  function showUpdatePrompt(version) {
-    if (!isNative || updatePromptShown) return;
-    if (!window.XenonToast || typeof window.XenonToast.show !== 'function') return;
-    updatePromptShown = true;
-    const ver = version ? String(version) : '';
-    const msg = tr('native_update_tap', 'Tap to install the latest version.') + (ver ? ' (v' + ver + ')' : '');
-    window.XenonToast.show({
-      type: 'info',
-      duration: 0, // stays until tapped or dismissed
-      title: tr('native_update_title', 'Update available'),
-      message: msg,
-      onClick: function () {
-        // Prefer the full orchestrated flow (backend first, then the shell —
-        // with progress and errors on screen). The raw scheme navigation stays
-        // as the fallback for a cached old update.js without the orchestrator.
-        const upd = window.XenonUpdate;
-        const legacyInstall = function () {
-          try { window.location.href = 'xenon-update:install'; } catch (e) { /* not native */ }
-          try {
-            window.XenonToast.show({
-              type: 'info',
-              title: tr('native_update_installing', 'Updating Xenon…'),
-              message: tr('native_update_installing_hint', 'The app will restart when it is done.'),
-            });
-          } catch (e) { /* best effort */ }
-        };
-        if (upd && typeof upd.nativeOrchestrate === 'function' && typeof upd.check === 'function') {
-          upd.check(true)
-            .then(function (info) { if (info) upd.nativeOrchestrate(info); else legacyInstall(); })
-            .catch(legacyInstall);
-        } else {
-          legacyInstall();
-        }
-      },
-    });
-  }
+  // ── Native shell: update signals ─────────────────────────────────────
+  // The original desktop shell still calls these when it sees a newer release.
+  // Updates are switched off in this build, so both are deliberate no-ops.
+  function showUpdatePrompt() {}
+  function onShellUpdateEvent() {}
+  function setShellUpdateListener() {}
 
   // ── Browser / iCUE: "install the native app" promo ───────────────────
   // Reveals the compact #native-promo-chip in the settings header (hidden in
@@ -164,7 +104,7 @@
     // they stay diagnosable.
     function reasonText(code) {
       const map = {
-        no_installer: tr('native_promo_err_no_installer', 'the installer is not on the latest release yet'),
+        no_installer: tr('native_promo_err_no_installer', 'no installer has been built yet — run npm run native:build first'),
         download_failed: tr('native_promo_err_download', 'the download failed — check your connection'),
         launch_missing: tr('native_promo_err_launch', 'installed, but the app could not be started'),
       };

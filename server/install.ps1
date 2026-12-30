@@ -600,10 +600,9 @@ function Install-PresentMonIfNeeded {
 }
 
 function Install-XenonHelperIfNeeded {
-  # The helper download + required-version gate live in helper-update.ps1, the
-  # single source of truth shared with the in-app self-update (server.js runs the
-  # same script at boot to refresh an outdated exe). Invoke it as a CHILD process
-  # (never dot-source it) so its exit code can't abort the installer.
+  # helper-update.ps1 checks the helper version and says how to build a newer one
+  # when needed; it never downloads anything. Invoke it as a CHILD process (never
+  # dot-source it) so its exit code can't abort the installer.
   $script = Join-Path $filesDir 'helper-update.ps1'
   if (-not (Test-Path $script)) {
     Write-Host 'helper-update.ps1 not found; skipping the Xenon Helper (the PowerShell fallback path is used).' -ForegroundColor Yellow
@@ -811,22 +810,13 @@ function Disable-WindowsEdgeSwipe {
 # WebView2 runtime and sets its own login autostart. Entirely optional: the
 # browser and iCUE iframe surfaces work from the service without it.
 function Install-NativeAppIfPresent {
-  # An exe already on disk does NOT short-circuit outright: re-running the
-  # installer over an old or broken shell must keep repairing/upgrading it
-  # (README promises exactly that). The version-aware skip lives in the
-  # download branch below, once the latest release version is known — the
-  # bootstrap-launched case (fresh shell just installed by the setup) lands
-  # there as "already current" and skips the pointless re-download. Recursion
-  # is broken by /NOBOOTSTRAP on every silent install plus the scheduled-task
-  # marker the setup's post-install hook checks.
-  $installedExe = Get-NativeAppExe
+  # Only an installer built from THIS fork is ever used: nothing is downloaded
+  # from the original project.
   $root = Split-Path -Parent $PSScriptRoot
   $dirs = @(
     (Join-Path $root 'installers'),
     (Join-Path $root 'apps\native\src-tauri\target\release\bundle\nsis')
   )
-  # 1) A locally-built bundle — only present on a dev machine that ran
-  # `npm run native:build`. A downloaded release source zip has neither dir.
   foreach ($dir in $dirs) {
     if (-not (Test-Path $dir)) { continue }
     $exe = Get-ChildItem -Path $dir -Filter '*-setup.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -841,66 +831,19 @@ function Install-NativeAppIfPresent {
       }
     }
   }
-  # 2) The normal case: no local bundle. Download the signed *-setup.exe from the
-  # latest GitHub release — the SAME asset the dashboard's install button uses
-  # (install-native.ps1). Without this, a normal user who picked "Native app"
-  # got no app and the installer fell back to opening the browser.
-  $maxAttempts = 2
-  for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
-    if ($attempt -gt 1) {
-      Write-Host "  Retrying the native app download (attempt $attempt of $maxAttempts)..." -ForegroundColor Yellow
-      Start-Sleep -Seconds 5
-    }
-    try {
-      Write-Step 'Downloading the native Xenon app installer...'
-      [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-      $headers = @{ 'User-Agent' = 'XenonEdgeHub'; 'Accept' = 'application/vnd.github+json' }
-      $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/marcimastro98/Xenon/releases/latest' -Headers $headers -TimeoutSec 25
-      $asset = $release.assets | Where-Object { $_.name -like '*-setup.exe' } | Select-Object -First 1
-      if (-not $asset) {
-        Write-Host 'The native app installer is not attached to the latest release yet — you can install it later from the dashboard: Settings -> General.' -ForegroundColor Gray
-        return $false
-      }
-      # Version-aware skip: an installed shell that already matches the latest
-      # release needs no re-download (the setup.exe bootstrap path always lands
-      # here — the shell it just installed IS the latest). An unreadable version
-      # falls through to a reinstall, which doubles as the repair path.
-      if ($installedExe) {
-        $installedVer = ''
-        try { $installedVer = ('' + (Get-Item $installedExe).VersionInfo.ProductVersion).Trim() -replace '^[vV]', '' } catch { }
-        $latestVer = ('' + $release.tag_name).Trim() -replace '^[vV]', ''
-        if ($installedVer -and $latestVer -and $installedVer -eq $latestVer) {
-          Write-Step "Native app already up to date (v$installedVer)."
-          return $true
-        }
-      }
-      $dlDir = Join-Path $PSScriptRoot 'data\native-installer'
-      New-Item -ItemType Directory -Path $dlDir -Force | Out-Null
-      $exe = Join-Path $dlDir $asset.name
-      Invoke-DownloadWithSpinner -Uri $asset.browser_download_url -OutFile $exe -Headers @{ 'User-Agent' = 'XenonEdgeHub' } -TimeoutSec 180 -Activity 'Downloading the native app installer'
-      if (-not (Test-Path $exe)) { throw 'the download did not produce the installer' }
-      Write-Step "Installing the native Xenon app ($($asset.name))..."
-      Invoke-ProcessWithSpinner -FilePath $exe -ArgumentList '/S', '/NOBOOTSTRAP' -Activity 'Installing the native app' | Out-Null
-      return $true
-    } catch {
-      if ($attempt -eq $maxAttempts) {
-        Write-Host "Could not download the native app installer: $($_.Exception.Message). You can install it later from the dashboard: Settings -> General." -ForegroundColor Yellow
-        return $false
-      }
-    }
-  }
+  Write-Host 'No locally built app installer was found. Build it with "npm run native:build", then run INSTALL.bat again.' -ForegroundColor Yellow
   return $false
 }
 
 # Resolve the installed native app exe. The Tauri NSIS bundle installs per-user
-# (installMode currentUser) into %LOCALAPPDATA%\Xenon; the binary keeps the
+# (installMode currentUser) into %LOCALAPPDATA%\Xenon Personal Build; the binary keeps the
 # cargo name (xenon-native.exe), not the product name. Fall back to the NSIS
 # uninstall registry key in case a future bundle changes the location — note
 # its InstallLocation value is stored WITH literal quotes.
 function Get-NativeAppExe {
-  $dirs = @((Join-Path $env:LOCALAPPDATA 'Xenon'))
+  $dirs = @((Join-Path $env:LOCALAPPDATA 'Xenon Personal Build'))
   try {
-    $reg = Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Xenon' -ErrorAction Stop
+    $reg = Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Xenon Personal Build' -ErrorAction Stop
     if ($reg.InstallLocation) { $dirs += $reg.InstallLocation.Trim('"') }
   } catch { }
   foreach ($dir in ($dirs | Select-Object -Unique)) {

@@ -11,7 +11,7 @@ Xenon is a **local-only** Node.js web app for Windows. The server is a single HT
 There is no build step for the web widget — the browser loads the ES modules in `server/js/` directly.
 
 - **Runtime:** Node.js ≥ 18.15, Windows x64 only
-- **Server:** `http://127.0.0.1:3030` (loopback only)
+- **Server:** `http://127.0.0.1:3030` (loopback only; set `XENON_PORT` to run a second copy on another port)
 - **Dependencies:** `koffi` (FFI for the iCUE RGB bridge), `msedge-tts` (local Edge TTS). Do not add more without agreement.
 
 ---
@@ -111,7 +111,7 @@ A **Tauri 2** kiosk shell (Rust in `src-tauri/`). The only bundled page is `spla
 | `second-screen.js` | Virtual-display driver lifecycle (install/create/remove) for the Second-screen widget |
 | `screen-capture.js` | Second-screen capture host manager — spawns the Xenon Helper `screen-serve` mode, relays JPEG frames over `/second-screen/ws`, forwards input, idle-retires the process |
 | `stream-creds.js` | Server-only stream secret handling — preserve-on-save + redact-on-wire for `obsPassword` / `streamerbotPassword` |
-| `self-update.js` / `semver.js` | Verified in-app self-update — Ed25519-signed `SHA256SUMS` checked against a pinned key **before** extraction (fail-closed); `update-apply.ps1` applies with snapshot/rollback |
+| `semver.js` | Version compare for the community catalog. This fork has no self-update: `/update/*` and `/whatsnew` return inert answers |
 | `actions/registry.js` | The single allowlist gate for every Deck/AI action (`openApp`, `openFile`, hotkeys, URLs/webhooks, Home Assistant, OBS, Streamer.bot…) — `run()` never throws |
 | `deck-actions.ps1` | Allowlisted Deck action runner (open app/file/url, media, mute…) |
 
@@ -129,7 +129,7 @@ Optional native companion process (C#, .NET 10, self-contained single-file trimm
 | `notifications` | *(PowerShell fallback)* | Reads Windows Action Center notifications (WinRT `UserNotificationListener`) and pushes them for the Notifications tile; `winnotif.js` falls back to PowerShell when the exe is absent. Helper is **v0.4.0**. |
 
 - Build: `dotnet publish helper -c Release -o server/helper` (requires the .NET 10 SDK, dev machine only)
-- Distribution: `.github/workflows/release.yml` (the atomic release pipeline, triggered by pushing the version tag) builds the exe and stages it as the `xenon-helper.exe` asset on the draft release before publish — alongside the setup exe, its stable-named copy `Xenon-Setup-x64.exe`, `latest.json` and the signed `SHA256SUMS`; `helper.yml` remains as a manual recovery tool. `server/install.ps1` (`Install-XenonHelperIfNeeded`) downloads it from the latest release and refreshes it when outdated — bump `$minVersion` there together with the csproj `<Version>` whenever the stdio protocols change
+- Distribution: `.github/workflows/release.yml` (the atomic release pipeline, triggered by pushing the version tag) builds the exe and stages it as the `xenon-helper.exe` asset on the draft release before publish — alongside the setup exe, its stable-named copy `Xenon-Setup-x64.exe`, `latest.json` and the signed `SHA256SUMS`; `helper.yml` remains as a manual recovery tool. `server/install.ps1` (`Install-XenonHelperIfNeeded`) only checks its version and never downloads it — bump `$minVersion` there together with the csproj `<Version>` whenever the stdio protocols change
 - `server.js` / `gamedetect.js` spawn the exe when present, else the PowerShell host — the helper is optional by design, every module keeps its PS fallback, and an exe that dies young gets pinned out in favour of PS
 - Protocols are byte-compatible with the PS hosts (`XEMED ` base64 frames for media; bare JSON lines for foreground); retire the **media** host gracefully via stdin close, never hard-kill first (it holds WinRT/SMTC broker handles)
 - Trimmed build: JSON output is written with the hand-rolled `JsonOut` (reflection-based `JsonSerializer.Serialize` throws in trimmed builds)
@@ -370,7 +370,7 @@ Tool binaries are **not** user data and stay in their own folders: `whisper/` (d
 - Secrets (Gemini key, stream tokens, Tailscale auth) stay on the local machine and are never sent to the browser or logged.
 - Uploads are constrained by extension, MIME type, size (200 MB), and safe local paths.
 - The RGB bridge must **never call the iCUE SDK synchronously on the event loop** — a sync FFI call inside the SDK callback can deadlock and freeze the whole server. Run SDK calls off-thread (`.async`) with a hard timeout, and never re-enter the SDK from its own callback.
-- **Self-update is verified, fail-closed, before extraction** — `self-update.js` refuses to unzip a download unless the release's Ed25519-signed `SHA256SUMS` verifies against the pinned public key and the zip hash matches. Never make the signature optional or move verification after extraction.
+- **No self-update** — this fork never checks for, downloads or applies releases of the original project. `server/test/isolation.test.mjs` guards that
 - **Widget SDK isolation** — community widgets get no network and no DOM/data access; every data stream and action goes through the versioned bridge in `sdk-widgets.js`, gated by the user's approved permissions and re-checked server-side per action. See [WIDGET_SDK.md](docs/WIDGET_SDK.md).
 - **Server-only secrets** — `obsPassword`/`streamerbotPassword` (via `stream-creds.js`), the Home Assistant token, and remote-control credentials are preserved on save and redacted on the wire; never send them to the browser or a backup export.
 

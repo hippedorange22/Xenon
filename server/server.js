@@ -62,8 +62,6 @@ const claudeUsage = require('./claude-usage');
 const communityCatalog = require('./community-catalog');
 const supporterRedeem = require('./supporter-redeem');
 const { createRemoteControl } = require('./remote-control');
-const { createSelfUpdate } = require('./self-update');
-const { createHelperUpdate } = require('./helper-update');
 const { createTwitchProvider } = require('./stream-twitch');
 const { createDiscordProvider } = require('./discord-rpc');
 const { createYouTubeProvider } = require('./stream-youtube');
@@ -72,178 +70,23 @@ const { createSpotifyProvider } = require('./stream-spotify');
 // App version — read once from package.json so the in-app indicator always
 // matches the shipped build. Falls back gracefully if the file is unreadable.
 let APP_VERSION = '';
-// Normalize away a stray leading "v" so the reported version is always plain
-// semver (e.g. "3.2.6"). A "v"-prefixed package.json version once shipped and
-// broke self-update: the staged build's "v3.2.6" never equalled the normalized
-// release tag "3.2.6", so prepare failed with version_mismatch (and the modal
-// showed "from vv3.2.4"). Stripping here keeps /version and /update/check clean
-// regardless of what package.json holds.
+// Normalize away a stray leading "v" so /version is always plain semver.
 try { APP_VERSION = String(require('../package.json').version || '').trim().replace(/^v/i, ''); } catch {}
 
-// ── Update check ──────────────────────────────────────────────────────────────
-// Soft probe of the latest GitHub release so the dashboard can show a discreet
-// "update available" hint in Settings. No token, never auto-downloads, and
-// fail-silent: any network/API problem just means "no hint" until the next
-// probe window. One probe serves every open dashboard.
-const UPDATE_REPO = 'marcimastro98/Xenon';
-const UPDATE_CHECK_TTL = 24 * 60 * 60 * 1000;   // reuse a successful probe for a day
-const UPDATE_CHECK_RETRY = 60 * 60 * 1000;      // a failed probe retries after an hour
-const UPDATE_NOTES_MAX = 8000;                  // cap the release-notes body we keep/serve
-const UPDATE_MEDIA_MAX = 6;                     // at most this many bare URLs get a content-type probe
-let _updateCache = { at: 0, ok: false, latest: '', tag: '', url: '', notes: '', name: '', publishedAt: '', mediaTypes: {} };
-const { parseSemver, semverNewer } = require('./semver');
+// Loopback port. XENON_PORT lets a second copy run beside the live one (the desktop
+// app reads the same variable); anything invalid falls back to the default.
+const DEFAULT_PORT = 3030;
+const PORT = (() => {
+  const raw = String(process.env.XENON_PORT || '').trim();
+  const n = /^\d{1,5}$/.test(raw) ? Number(raw) : 0;
+  return n >= 1024 && n <= 65535 ? n : DEFAULT_PORT;
+})();
 
-// ── Release-notes media (screenshots + videos) ──────────────────────────────
-// The modal renders images/videos embedded in the GitHub release body. Because
-// that body is untrusted text, media is restricted to GitHub-hosted URLs only
-// (no arbitrary hosts → no tracking-pixel / IP-leak on open). Markdown images
-// `![](url)` are unambiguously images; GitHub embeds *videos* as a bare URL on
-// their own line (a UUID with no extension), so those are classified by a
-// bounded content-type probe. Result: a `{ url: 'image' | 'video' }` map the
-// client uses to pick <img> vs <video>. All of this rides the daily update-check
-// cache — it runs at most once a day, never on a request hot path.
-function isAllowedMediaUrl(u) {
-  try {
-    const url = new URL(String(u));
-    if (url.protocol !== 'https:') return false;
-    const h = url.hostname.toLowerCase();
-    if (h === 'github.com') return url.pathname.startsWith('/user-attachments/assets/');
-    return h === 'githubusercontent.com' || h.endsWith('.githubusercontent.com');
-  } catch { return false; }
-}
-
-// Probe a bare media URL's content-type. Tries HEAD, then a 2-byte ranged GET
-// (some GitHub asset redirects only surface the type on GET). Fail-silent.
-async function classifyMediaContentType(url) {
-  const read = async (method, extra) => {
-    const res = await fetch(url, {
-      method,
-      headers: { 'User-Agent': 'XenonEdgeHub', ...(extra || {}) },
-      redirect: 'follow',
-      signal: AbortSignal.timeout(4000),
-    });
-    const ct = String(res.headers.get('content-type') || '').toLowerCase();
-    try { if (res.body && typeof res.body.cancel === 'function') await res.body.cancel(); } catch {}
-    if (!res.ok && res.status !== 206) return '';
-    return ct;
-  };
-  let ct = '';
-  try { ct = await read('HEAD'); } catch {}
-  if (!ct) { try { ct = await read('GET', { Range: 'bytes=0-1' }); } catch {} }
-  if (ct.startsWith('video/')) return 'video';
-  if (ct.startsWith('image/')) return 'image';
-  return '';
-}
-
-async function resolveReleaseMedia(body) {
-  const md = String(body || '');
-  const types = {};
-  // Markdown images — trust the syntax, just enforce the host allowlist (no probe).
-  const imgRe = /!\[[^\]]*\]\((https?:\/\/[^\s)]+)\)/g;
-  let m;
-  while ((m = imgRe.exec(md)) !== null) {
-    if (isAllowedMediaUrl(m[1])) types[m[1]] = 'image';
-  }
-  // Bare URLs alone on a line — GitHub's video-embed shape (also occasionally an
-  // image). Classify by content-type, bounded and in parallel so the daily probe
-  // never stalls on a slow host.
-  const bare = [];
-  for (const raw of md.replace(/\r\n/g, '\n').split('\n')) {
-    const line = raw.trim();
-    if (/^https?:\/\/\S+$/.test(line) && isAllowedMediaUrl(line) && !types[line] && !bare.includes(line)) {
-      bare.push(line);
-    }
-  }
-  const probed = await Promise.all(
-    bare.slice(0, UPDATE_MEDIA_MAX).map(async (url) => [url, await classifyMediaContentType(url).catch(() => '')])
-  );
-  for (const [url, t] of probed) if (t) types[url] = t;
-  return types;
-}
-
-// Probe the latest GitHub release. `force` bypasses the cache (the manual
-// "check now" button); otherwise a successful probe is reused for a day.
-async function checkLatestRelease(force) {
-  const now = Date.now();
-  const ttl = _updateCache.ok ? UPDATE_CHECK_TTL : UPDATE_CHECK_RETRY;
-  if (!force && _updateCache.at && now - _updateCache.at < ttl) return _updateCache;
-  _updateCache = { at: now, ok: false, latest: '', tag: '', url: '', notes: '', name: '', publishedAt: '', mediaTypes: {} };
-  try {
-    const res = await fetch(`https://api.github.com/repos/${UPDATE_REPO}/releases/latest`, {
-      headers: { 'User-Agent': 'XenonEdgeHub', Accept: 'application/vnd.github+json' },
-      signal: AbortSignal.timeout(6000),
-    });
-    if (res.ok) {
-      const rel = await res.json();
-      const tag = String((rel && rel.tag_name) || '');
-      if (parseSemver(tag)) {
-        _updateCache = {
-          at: now, ok: true, latest: tag.replace(/^v/i, ''), tag,
-          url: String((rel && rel.html_url) || `https://github.com/${UPDATE_REPO}/releases/latest`),
-          notes: String((rel && rel.body) || '').slice(0, UPDATE_NOTES_MAX),
-          name: String((rel && rel.name) || tag),
-          publishedAt: String((rel && rel.published_at) || ''),
-          mediaTypes: {},
-        };
-        // Resolve embedded screenshots/videos (GitHub-hosted only). Best-effort —
-        // a failed probe simply means those items render as links in the modal.
-        try { _updateCache.mediaTypes = await resolveReleaseMedia(_updateCache.notes); } catch { /* keep {} */ }
-      }
-    }
-  } catch { /* offline / rate-limited — retry next window */ }
-  return _updateCache;
-}
-
-// ── What's New (curated highlights for the RUNNING version) ─────────────────
-// Distinct from the update-available modal (which nags users who are BEHIND with
-// the remote release notes). This announces the headline features of the version
-// the user is ALREADY on. Content is authored by hand in server/whatsnew.json and
-// shipped with the build, so it always matches the running version and works
-// offline. The client shows it at every startup until the user dismisses its
-// `id`, and it only reappears when a later build ships a NEW `id` — a pure bugfix
-// release keeps the previous `id` (or empties it) and so never re-nags. Text
-// fields may be a plain string OR a { <lang>: string } map; the client picks the
-// UI language with an English fallback. Media is GitHub-hosted only (same
-// allowlist as the release-notes media).
-const WHATSNEW_FILE = path.join(__dirname, 'whatsnew.json');
-const WHATSNEW_TEXT_MAX = 2000;
-let _whatsNewCache = null;   // { at, data } — re-read from disk at most once a minute
-
-function normalizeWhatsNewText(v) {
-  if (typeof v === 'string') return v.slice(0, WHATSNEW_TEXT_MAX);
-  if (v && typeof v === 'object' && !Array.isArray(v)) {
-    const out = {};
-    for (const [k, s] of Object.entries(v)) {
-      if (/^[a-z]{2}$/i.test(k) && typeof s === 'string') out[k.toLowerCase()] = s.slice(0, WHATSNEW_TEXT_MAX);
-    }
-    return Object.keys(out).length ? out : '';
-  }
-  return '';
-}
-
-// Rebuild from known keys only (never spread untrusted input — prototype-pollution
-// safe, and drops anything unrecognised like the "_note" author comment).
-function normalizeWhatsNew(raw) {
-  if (!raw || typeof raw !== 'object') return { id: '', title: '', url: '', footer: '', highlights: [] };
-  const highlights = (Array.isArray(raw.highlights) ? raw.highlights : []).slice(0, 20).map((h) => {
-    const media = (h && typeof h.media === 'string' && isAllowedMediaUrl(h.media)) ? h.media : '';
-    let mediaType = String((h && h.mediaType) || '').toLowerCase();
-    if (mediaType !== 'image' && mediaType !== 'video') mediaType = media ? 'image' : '';
-    return {
-      title: normalizeWhatsNewText(h && h.title),
-      body: normalizeWhatsNewText(h && h.body),
-      media,
-      mediaType: media ? mediaType : '',
-    };
-  }).filter((h) => h.title || h.body || h.media);
-  return {
-    id: String(raw.id || '').slice(0, 64),
-    title: normalizeWhatsNewText(raw.title),
-    url: (typeof raw.url === 'string' && /^https:\/\//i.test(raw.url)) ? raw.url : '',
-    footer: normalizeWhatsNewText(raw.footer),
-    highlights,
-  };
-}
+// This is a personal build: it never checks for, downloads or applies releases of
+// the original project. New versions come only from this fork's own git history.
+// The /update/* and /whatsnew routes below stay as inert answers so an older open
+// page, or the original desktop shell, gets a clean "nothing to do".
+const { semverNewer } = require('./semver'); // community catalog: minimum app version
 
 // Read + parse a JSON marker file written by a PowerShell script, stripping the
 // UTF-8 BOM Windows PowerShell's `-Encoding UTF8` prepends (JSON.parse rejects
@@ -254,17 +97,6 @@ async function readPwshJson(filePath) {
     const raw = await fs.promises.readFile(filePath, 'utf8');
     return JSON.parse(raw.charCodeAt(0) === 0xFEFF ? raw.slice(1) : raw);
   } catch { return null; }
-}
-
-async function loadWhatsNew() {
-  const now = Date.now();
-  if (_whatsNewCache && now - _whatsNewCache.at < 60 * 1000) return _whatsNewCache.data;
-  let data = { id: '', title: '', url: '', footer: '', highlights: [] };
-  try {
-    data = normalizeWhatsNew(JSON.parse(await fs.promises.readFile(WHATSNEW_FILE, 'utf8')));
-  } catch { /* missing/invalid → empty: the modal simply won't show */ }
-  _whatsNewCache = { at: now, data };
-  return data;
 }
 
 let isMuted = false;
@@ -573,7 +405,7 @@ function openDeckPopupWindow(instanceRaw, topmost) {
     'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe']
     .find((p) => { try { return fs.existsSync(p); } catch { return false; } });
   if (!edge) return { ok: false, error: 'edge_not_found' };
-  const url = 'http://127.0.0.1:3030/deck-popup' + (instance ? '?instance=' + encodeURIComponent(instance) : '');
+  const url = 'http://127.0.0.1:' + PORT + '/deck-popup' + (instance ? '?instance=' + encodeURIComponent(instance) : '');
   const args = [
     '--app=' + url,
     '--user-data-dir=' + path.join(DATA_DIR, 'deck-popup-profile'),
@@ -940,7 +772,7 @@ async function installWidgetPayload(payload, origin) {
 // Shared-code bridge: expose packages/core to the browser under server/shared so
 // the existing static handler can serve /shared/* without reaching outside
 // __dirname. Normally created by `npm run link:shared` (postinstall); we re-create
-// it here best-effort so a fresh checkout or a self-update that skipped postinstall
+// it here best-effort so a fresh checkout that skipped postinstall
 // still serves the shared modules. The client also keeps inline fallbacks, so a
 // failure here never breaks the dashboard.
 (function ensureSharedLink() {
@@ -7474,11 +7306,6 @@ const remoteControl = createRemoteControl({
 // assignment is immediately visible to subsequent deckRegistry.run() calls.
 deckRegistryDeps.remote = remoteControl;
 
-// Self-update (safe two-step): prepare downloads+validates a new release into
-// DATA_DIR without touching the live install; apply hands off to an external
-// elevated applier. Disabled on a git checkout.
-const selfUpdate = createSelfUpdate({ root: path.join(__dirname, '..'), dataDir: DATA_DIR });
-
 // Guardian — opt-in hardware-health history. The interval only does real work
 // while the user has enabled the feature in Settings → Funzioni AI; collection
 // is local and free, the AI reads the digest via the guardian_report tool.
@@ -7746,7 +7573,7 @@ async function refreshDiscordWatch() {
 // on the default port: http://127.0.0.1:3030/stream/spotify/callback.
 function spotifyRedirectUri(req) {
   const host = String((req && req.headers && req.headers.host) || '').trim();
-  const port = (host.match(/:(\d+)$/) || [])[1] || '3030';
+  const port = (host.match(/:(\d+)$/) || [])[1] || String(PORT);
   return 'http://127.0.0.1:' + port + '/stream/spotify/callback';
 }
 
@@ -8435,7 +8262,7 @@ setInterval(() => {
 // level, so DNS-rebinding / Host-spoofing attacks from non-loopback IPs are blocked.
 const LOOPBACK_IPS = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const ALLOWED_HOSTS = new Set([
-  '127.0.0.1:3030', 'localhost:3030', '[::1]:3030',
+  `127.0.0.1:${PORT}`, `localhost:${PORT}`, `[::1]:${PORT}`,
   '127.0.0.1', 'localhost', '[::1]',
 ]);
 
@@ -10158,72 +9985,21 @@ const server = http.createServer(async (req, res) => {
     json({ version: APP_VERSION });
 
   } else if (reqPath === '/whatsnew' && req.method === 'GET') {
-    // Curated highlights for the running version (see loadWhatsNew). Static and
-    // shipped with the build; the client gates display on the `id`.
-    try { json(await loadWhatsNew()); } catch (e) { err500(e.message); }
+    json({ id: '', title: '', url: '', footer: '', highlights: [] });
 
   } else if (reqPath === '/update/check' && req.method === 'GET') {
-    // Latest released version vs the running one (probed at most daily,
-    // fail-silent — offline simply reports no update). `?force=1` bypasses the
-    // cache for the manual "check now" button.
-    try {
-      const u = await checkLatestRelease(urlObj.searchParams.get('force') === '1');
-      json({
-        current: APP_VERSION,
-        latest: u.ok ? u.latest : '',
-        url: u.ok ? u.url : '',
-        notes: u.ok ? u.notes : '',
-        name: u.ok ? u.name : '',
-        publishedAt: u.ok ? u.publishedAt : '',
-        mediaTypes: u.ok ? (u.mediaTypes || {}) : {},
-        updateAvailable: !!(u.ok && semverNewer(u.latest, APP_VERSION)),
-      });
-    } catch (e) { err500(e.message); }
+    json({
+      current: APP_VERSION, latest: '', url: '', notes: '', name: '', publishedAt: '',
+      mediaTypes: {}, updateAvailable: false,
+    });
 
   } else if (reqPath === '/update/self-status' && req.method === 'GET') {
-    // Whether one-click self-update is possible here (not a git checkout, applier
-    // present), and whether a validated build is already staged and ready to apply.
-    // `lastResult` is the machine-readable outcome update-apply.ps1 persists to
-    // DATA_DIR/update-result.json (success or rollback + reason), so the dashboard
-    // can explain a failed apply instead of spinning to a blind timeout. Read
-    // fresh per request — the applier writes it while we are down.
-    try {
-      let lastResult = null;
-      // Absent (old applier or no update yet) → null; readPwshJson also strips
-      // the PS5 UTF-8 BOM older applier builds wrote.
-      const m = await readPwshJson(path.join(DATA_DIR, 'update-result.json'));
-      if (m && typeof m.ok === 'boolean') {
-        lastResult = {
-          ok: m.ok,
-          reason: String(m.reason || ''),
-          rolledBack: m.rolledBack !== false,
-          rollbackVerified: m.rollbackVerified !== false,
-          from: String(m.from || ''),
-          to: String(m.to || ''),
-          at: String(m.at || ''),
-        };
-      }
-      json({ supported: selfUpdate.supported(), staged: selfUpdate.staged(), lastResult });
-    } catch (e) { err500(e.message); }
+    json({ supported: false, staged: null, lastResult: null });
 
-  } else if (reqPath === '/update/prepare' && req.method === 'POST') {
-    // Non-destructive: download + extract + validate the latest release into
-    // DATA_DIR. The live install is never touched here.
+  } else if ((reqPath === '/update/prepare' || reqPath === '/update/apply') && req.method === 'POST') {
     try {
       await readBody(req);
-      if (!selfUpdate.supported()) { json({ ok: false, error: 'unsupported' }); return; }
-      const u = await checkLatestRelease(true);
-      if (!u.ok || !semverNewer(u.latest, APP_VERSION)) { json({ ok: false, error: 'no_update' }); return; }
-      const r = await selfUpdate.prepare({ tag: u.tag, version: u.latest });
-      json(r);
-    } catch (e) { json({ ok: false, error: String(e && e.message || e) }); }
-
-  } else if (reqPath === '/update/apply' && req.method === 'POST') {
-    // Hand off to the external applier (elevated, detached). Only valid once a
-    // build is staged; from here the swap happens outside this process.
-    try {
-      await readBody(req);
-      json(selfUpdate.apply());
+      json({ ok: false, error: 'updates_disabled' });
     } catch (e) { err500(e.message); }
 
   } else if (reqPath === '/api/native/status' && req.method === 'GET') {
@@ -10240,21 +10016,24 @@ const server = http.createServer(async (req, res) => {
       // 'installed' must reflect the app actually on disk, NOT just the chosen-
       // surface marker: uninstalling the native app leaves the marker as 'native',
       // so keying the promo off the marker alone kept it hidden after an uninstall.
-      // The kiosk installs per-user to %LOCALAPPDATA%\Xenon\xenon-native.exe.
+      // Installs are per-user: this fork's own app, or the original one.
       let installed = false;
       if (process.platform === 'win32' && process.env.LOCALAPPDATA) {
-        try {
-          await fs.promises.access(path.join(process.env.LOCALAPPDATA, 'Xenon', 'xenon-native.exe'));
-          installed = true;
-        } catch { /* exe absent -> not installed */ }
+        for (const dir of ['Xenon Personal Build', 'Xenon']) {
+          try {
+            await fs.promises.access(path.join(process.env.LOCALAPPDATA, dir, 'xenon-native.exe'));
+            installed = true;
+            break;
+          } catch { /* exe absent -> try the next one */ }
+        }
       }
       json({ mode, installed });
     } catch (e) { err500(e.message); }
 
   } else if (reqPath === '/api/native/install' && req.method === 'POST') {
     // One-click install of the native kiosk app from the dashboard (offered to
-    // iCUE/browser users). Hands off to install-native.ps1, which downloads the
-    // latest signed installer from the GitHub release and launches it in the
+    // iCUE/browser users). Hands off to install-native.ps1, which runs the
+    // installer built locally from this fork (it never downloads one) in the
     // interactive user session (needed when we run as the LocalSystem service).
     // Fire-and-forget + fail-soft: the helper does the heavy lifting on its own.
     // Do NOT pass detached:true here — Windows PowerShell (powershell.exe) fails to
@@ -13786,51 +13565,9 @@ function _handleLiveClient(client) {
   client.on('error', onGone);
 }
 
-// After a self-update, the in-app updater cannot ship the native helper: it applies
-// only the signed source zip, and xenon-helper.exe isn't in it (it's a separate
-// release asset attached by CI). A freshly updated install would keep running a stale
-// exe until the user re-ran INSTALL. Heal it here — once per new app version, and only
-// when a helper is already present — via helper-update.js, which downloads the exe
-// ONLY when its SHA-256 matches the release's Ed25519-SIGNED SHA256SUMS (same pinned
-// key and fail-closed rule as the app self-update). Because the server then executes
-// this exe, verifying it keeps this auto path from ever running a swapped/MITM'd
-// binary. Best-effort and off the boot hot path; the PowerShell fallback covers the
-// gap until the next restart, and a machine with no helper is left alone.
-const HELPER_CHECK_MARKER = path.join(DATA_DIR, 'helper-checked.txt');
-const HELPER_REFRESH_MAX_TRIES = 6;             // in-session retries before falling back to next boot
-const HELPER_REFRESH_RETRY_MS = 3 * 60 * 1000;  // 3 min apart → ~15 min of coverage after the first try
-function ensureHelperUpToDate(attempt = 1) {
-  if (process.platform !== 'win32' || !APP_VERSION) return;
-  try {
-    if (!fs.existsSync(HELPER_EXE)) return; // PS-only install by choice: never surprise-download
-    let marked = '';
-    try { marked = fs.readFileSync(HELPER_CHECK_MARKER, 'utf8').trim(); } catch { /* first run */ }
-    if (marked && marked === APP_VERSION) return; // already ensured for this version
-    createHelperUpdate({ helperExe: HELPER_EXE, appVersion: APP_VERSION }).refresh().then(status => {
-      // Terminal for this app version → record it so we don't re-check until the next
-      // update. 'skip-not-latest' = the app isn't on the latest release, so pulling
-      // latest's helper could pair a newer helper with an older server; leave it.
-      const done = status === 'up-to-date' || status === 'installed'
-        || status === 'skip-not-latest' || status === 'no-helper';
-      if (done) { writeFileAtomic(HELPER_CHECK_MARKER, APP_VERSION).catch(() => {}); return; }
-      // Transient (the signed assets aren't attached yet — CI does that a few minutes
-      // after a release is published — or a network hiccup / hash mismatch). Retry a
-      // few times THIS session so someone who updates the instant a release goes out
-      // still lands the verified helper without waiting for a restart; after the cap it
-      // falls back to the next-boot retry (the marker stays unwritten).
-      if (attempt < HELPER_REFRESH_MAX_TRIES) {
-        setTimeout(() => { try { ensureHelperUpToDate(attempt + 1); } catch { /* ignore */ } }, HELPER_REFRESH_RETRY_MS).unref();
-      }
-    }).catch(() => { /* best-effort */ });
-  } catch { /* best-effort */ }
-}
-
 function _startListen(host) {
-  server.listen(3030, host, () => {
-    console.log('Widget server running on http://' + host + ':3030');
-    // Refresh an outdated native helper left behind by an in-app self-update. Delayed
-    // and fire-and-forget so it never competes with boot; runs at most once per version.
-    setTimeout(() => { try { ensureHelperUpToDate(); } catch { /* ignore */ } }, 8000);
+  server.listen(PORT, host, () => {
+    console.log('Widget server running on http://' + host + ':' + PORT);
     getAudioInfo().then(info => {
       if (info && info.mic && typeof info.mic.muted === 'boolean') isMuted = info.mic.muted;
       console.log('Speaker cache:', cachedSpeakerId);
@@ -13888,7 +13625,7 @@ function _startListen(host) {
 
 server.on('error', err => {
   if (err.code === 'EADDRINUSE') {
-    console.error('Port 3030 is already in use. Close the other node process before restarting.');
+    console.error('Port ' + PORT + ' is already in use. Close the other node process before restarting.');
     process.exit(1);
   } else if ((err.code === 'EAFNOSUPPORT' || err.code === 'EADDRNOTAVAIL') && server.listening === false) {
     // IPv6 not available on this system — fall back to IPv4 loopback

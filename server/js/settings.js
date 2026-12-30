@@ -6506,9 +6506,6 @@ async function initSettingsVersion() {
     const { version } = await (await fetch('/version')).json();
     if (version) out.textContent = `Xenon v${version}`;
   } catch { /* leave blank — no version indicator is better than a broken one */ }
-  // The update pill, the red notification dots and the "Check for updates"
-  // button visibility are all driven by js/update.js (XenonUpdate.refresh()),
-  // so there is a single source of truth for "is an update available".
 }
 document.addEventListener('DOMContentLoaded', initSettingsVersion, { once: true });
 
