@@ -576,11 +576,6 @@ function _aiExecuteClientAction(action, args) {
       // DeckActions.validateAction inside applyAiDeck before anything persists.
       if (window.Deck && window.Deck.applyAiDeck) window.Deck.applyAiDeck(args || {});
       break;
-    case 'marketplace_open_import':
-      // A catalog entry the AI resolved — the NORMAL import review dialog opens;
-      // the user confirms (or cancels) exactly like a hand-pasted code.
-      if (window.PresetShare && window.PresetShare.openImport && args && args.code) window.PresetShare.openImport(String(args.code));
-      break;
   }
 }
 

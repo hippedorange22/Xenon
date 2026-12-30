@@ -4,7 +4,7 @@
 // Export a THEME (your colours/appearance), a PAGE LAYOUT (a page's widgets +
 // geometry) or a DECK PROFILE (a full key layout) as a portable, versioned,
 // self-contained code — a copyable link or a downloadable .json file — and
-// import one back. The website gallery (docs/) hands out the same codes.
+// import one back. 
 //
 // Security: theme and page presets carry ONLY value fields — colours, and base
 // widget ids + geometry — re-validated on import through the app's own
@@ -83,13 +83,6 @@
   // payload is unrecoverable (not merely gated by a bypassable UI check). The
   // codes are the only secret — the bundle itself is public/shareable.
   const LOCK_FORMAT = 1;
-  // v2 "remote-locked": the bundle carries ONLY the ciphertext (no wrapped-key
-  // list) plus a redeem target. The content key lives on the supporter hub and
-  // is handed out per one-time supporter code via POST /api/community/redeem —
-  // so there is no offline unlock path and codes can't be reused once spent.
-  // v1 offline codes remain fully supported (giveaways, friends).
-  const LOCK_FORMAT_REMOTE = 2;
-  const REDEEM_ENTRY_ID_RE = /^[a-z0-9][a-z0-9_-]{0,60}$/; // catalog entry id shape
   const PBKDF2_ITER = 210000;      // stretch a short human code against offline attack
   const LOCK_MAX_KEYS = 200;       // ceiling on codes per export (and on entries we'll try on import)
   const LOCK_MAX_ITER = 5000000;   // reject a crafted bundle asking for absurd KDF work
@@ -459,23 +452,6 @@
     let env;
     try { env = JSON.parse(json); } catch { return null; }
     if (!env || typeof env !== 'object') return null;
-    // v2 remote-locked: ciphertext + redeem target only. The supporter code is
-    // validated by the hub (one-time, device-capped), never against the bundle.
-    if (env.xenonLocked === LOCK_FORMAT_REMOTE) {
-      if (!PRESET_KINDS.includes(env.kind)) return null;
-      const rEnc = env.enc;
-      if (!rEnc || typeof rEnc.iv !== 'string' || typeof rEnc.ct !== 'string') return null;
-      const entryId = env.redeem && typeof env.redeem.entryId === 'string' ? env.redeem.entryId : '';
-      if (!REDEEM_ENTRY_ID_RE.test(entryId)) return null;
-      return {
-        remote: true,
-        entryId,
-        kind: env.kind,
-        name: typeof env.name === 'string' ? env.name.slice(0, 60) : '',
-        appVersion: typeof env.appVersion === 'string' ? env.appVersion : '',
-        enc: { iv: rEnc.iv, ct: rEnc.ct },
-      };
-    }
     if (env.xenonLocked !== LOCK_FORMAT) return null;
     if (!PRESET_KINDS.includes(env.kind)) return null;
     const enc = env.enc;
@@ -514,21 +490,6 @@
     }
     if (!cek) return null;
     try {
-      const plain = await subtle.decrypt({ name: 'AES-GCM', iv: base64ToBytes(locked.enc.iv) }, cek, base64ToBytes(locked.enc.ct));
-      return new TextDecoder().decode(plain);
-    } catch { return null; }
-  }
-
-  // v2 companion of unlockPreset: the raw content key arrives from the
-  // supporter hub after a successful redemption; decrypt the payload with it.
-  // `locked` is a peekLocked() result with remote:true. Bad key/data → null.
-  async function unlockWithCek(locked, cekB64) {
-    const subtle = subtleCrypto();
-    if (!subtle || !locked || !locked.enc || typeof cekB64 !== 'string' || !cekB64) return null;
-    try {
-      const rawCek = base64ToBytes(cekB64);
-      if (rawCek.length !== 32) return null;
-      const cek = await subtle.importKey('raw', rawCek, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
       const plain = await subtle.decrypt({ name: 'AES-GCM', iv: base64ToBytes(locked.enc.iv) }, cek, base64ToBytes(locked.enc.ct));
       return new TextDecoder().decode(plain);
     } catch { return null; }
@@ -1777,41 +1738,6 @@
         });
         row.appendChild(noImg);
       }
-      // "Publish to the community catalog" — copies the code to the clipboard
-      // and opens a prefilled GitHub submission (the code itself is far too big
-      // for a URL, hence the paste step). The maintainer reviews and merges;
-      // there is no self-publishing backend, by design.
-      const pubBtn = document.createElement('button');
-      pubBtn.type = 'button'; pubBtn.className = 'settings-btn subtle';
-      pubBtn.textContent = tr('preset_publish', '✨ Publish to the catalog');
-      pubBtn.addEventListener('click', async () => {
-        await copy(code);
-        // Prefill only fields whose id + value match the issue form exactly.
-        // `kind` is a dropdown: its value must equal the option string VERBATIM
-        // ("bg (animated background)" …) or GitHub silently ignores it — this map
-        // mirrors .github/ISSUE_TEMPLATE/community-submission.yml, so what you
-        // export lands pre-selected on the matching catalog kind/filter. NB:
-        // GitHub resolves ?template= against the DEFAULT branch; the template
-        // must be on `main` or the link falls back to a blank issue.
-        const KIND_OPTIONS = {
-          theme: 'theme',
-          bg: 'bg (animated background)',
-          page: 'page (dashboard page)',
-          deck: 'deck (Deck profile)',
-          widget: 'widget (community widget)',
-          ambient: 'ambient (Ambient scene)',
-          bundle: 'bundle (full package)',
-        };
-        const params = new URLSearchParams({
-          template: 'community-submission.yml',
-          title: '[Community] ' + String(name || kind).slice(0, 60),
-          name: String(name || '').slice(0, 60),
-        });
-        if (KIND_OPTIONS[kind]) params.set('kind', KIND_OPTIONS[kind]);
-        window.open('https://github.com/marcimastro98/Xenon/issues/new?' + params.toString(), '_blank', 'noopener');
-        toast(tr('preset_publish_hint', 'Code copied — paste it into the "Share code" field of the GitHub form.'), '', 'info');
-      });
-      row.appendChild(pubBtn);
       body.appendChild(row);
 
       // ANY export can additionally be protected with a set of access codes: the
@@ -2037,29 +1963,7 @@
       unlockField.placeholder = tr('preset_unlock_placeholder', 'Enter your code…');
       unlockLabel.appendChild(unlockText); unlockLabel.appendChild(unlockField);
       unlockWrap.appendChild(unlockLabel);
-      // Hub codes are nominative — say so right where they get typed.
-      const unlockNote = document.createElement('div');
-      unlockNote.className = 'preset-unlock-note';
-      unlockNote.hidden = true;
-      unlockNote.textContent = tr('preset_redeem_note',
-        'Your code is personal and works on up to 3 of your devices. Don’t share it — codes used beyond that are detected and blocked.');
-      unlockWrap.appendChild(unlockNote);
-
-      // Remote-locked (v2) bundles take a hub code redeemed via the local
-      // server instead of an offline unlock code — same field, clearer label.
-      // XS = supporter pass, XL = per-drop code (limited/purchased).
-      const syncUnlockVisibility = () => {
-        const locked = peekLocked(field.value);
-        unlockWrap.hidden = !locked;
-        unlockNote.hidden = !(locked && locked.remote);
-        if (locked && locked.remote) {
-          unlockText.textContent = tr('preset_redeem_label2', 'Unlock code (XS-… or XL-…)');
-          unlockField.placeholder = tr('preset_redeem_placeholder2', 'XS-XXXX-XXXX-XXXX / XL-XXXX-XXXX-XXXX');
-        } else {
-          unlockText.textContent = tr('preset_unlock_label', 'Unlock code');
-          unlockField.placeholder = tr('preset_unlock_placeholder', 'Enter your code…');
-        }
-      };
+      const syncUnlockVisibility = () => { unlockWrap.hidden = !peekLocked(field.value); };
       field.addEventListener('input', syncUnlockVisibility);
       if (prefill) { field.value = prefill; syncUnlockVisibility(); }
       body.appendChild(unlockWrap);
@@ -2093,47 +1997,11 @@
         if (locked) {
           if (unlockWrap.hidden) {
             syncUnlockVisibility(); unlockField.focus();
-            toast(tr(locked.remote ? 'preset_redeem_needed2' : 'preset_unlock_needed',
-              locked.remote
-                ? 'This drop is protected. Enter your personal code (XS-… or XL-…) to unlock it.'
-                : 'This preset is protected. Enter the access code to import it.'), '', 'info');
+            toast(tr('preset_unlock_needed', 'This preset is protected. Enter the access code to import it.'), '', 'info');
             return;
           }
           if (!canonCode(unlockField.value)) { unlockField.focus(); return; }
-          let inner;
-          if (locked.remote) {
-            // One-time supporter code: the local server attaches the install id
-            // and forwards to the hub, which returns the content key on success.
-            importBtn.disabled = true;
-            let r = null;
-            try {
-              const res = await fetch('/api/community/redeem', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ entryId: locked.entryId, code: unlockField.value }),
-              });
-              r = await res.json();
-            } catch { r = null; }
-            importBtn.disabled = false;
-            if (!r || !r.ok) {
-              const err = r && r.error;
-              if (err === 'expired') {
-                toast(tr('preset_redeem_expired', 'Your supporter period has ended — renew it to unlock new drops. Anything you already unlocked stays yours.'), '', 'error');
-              } else if (err === 'limit') {
-                toast(tr('preset_redeem_limit', 'This code has reached its 3-device limit. Contact support to reset it.'), '', 'error');
-              } else if (err === 'wrong_code') {
-                toast(tr('preset_redeem_wrong', 'This code doesn’t unlock this drop. Supporter codes open supporter drops only; limited or purchased drops need their own code.'), '', 'error');
-              } else if (err === 'bad_code' || err === 'bad_entry' || err === 'bad_request') {
-                toast(tr('preset_redeem_bad', 'Wrong or unknown code.'), '', 'error');
-              } else {
-                toast(tr('preset_redeem_offline', 'Couldn’t reach the unlock service — check your connection and try again.'), '', 'error');
-              }
-              return;
-            }
-            inner = await unlockWithCek(locked, r.cek);
-          } else {
-            inner = await unlockPreset(locked, unlockField.value);
-          }
+          const inner = await unlockPreset(locked, unlockField.value);
           if (!inner) { toast(tr('preset_unlock_bad', 'Wrong or invalid code.'), '', 'error'); return; }
           env = decodePreset(inner);
         } else {
@@ -2863,6 +2731,6 @@
   }
 
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { encodePreset, decodePreset, sanitizeDeckProfile, profileActionSummary, stripProfileImages, countProfileKeys, lockPreset, unlockPreset, unlockWithCek, peekLocked, canonCode, LOCK_FORMAT_REMOTE };
+    module.exports = { encodePreset, decodePreset, sanitizeDeckProfile, profileActionSummary, stripProfileImages, countProfileKeys, lockPreset, unlockPreset, peekLocked, canonCode };
   }
 })();

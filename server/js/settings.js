@@ -4312,35 +4312,10 @@ function syncSdkWidgetsControls() {
 
 // ── Installed-packages manager (Settings → Widget) ─────────────────────────
 // One row per installed package: name/version/author + grant chips, with
-// Update (when the community catalog lists a newer build), Export and Remove.
-// All text is untrusted manifest content → textContent only. The update JOIN
-// itself lives in community-gallery.js (CommunityGallery.findUpdates) — ONE
-// implementation for the gallery, this manager and the daily toast, so the
-// surfaces can never disagree about whether an update exists.
-let _sdkUpdatesCache = null;   // pkgId → catalog entry with a newer version
-let _sdkUpdatesInflight = null;   // shared promise so concurrent cold calls fetch the catalog once
-async function _sdkCatalogUpdates(force) {
-  if (_sdkUpdatesCache && !force) return _sdkUpdatesCache;
-  if (!_sdkUpdatesInflight || force) {
-    _sdkUpdatesInflight = (async () => {
-      const out = new Map();
-      try {
-        const cat = await fetch('/api/community/catalog').then((r) => r.json());
-        const updates = (window.CommunityGallery && window.CommunityGallery.findUpdates)
-          ? await window.CommunityGallery.findUpdates((cat && cat.entries) || [])
-          : [];
-        for (const entry of updates) out.set(entry.pkgId, entry);
-      } catch { /* offline → no update hints */ }
-      _sdkUpdatesCache = out;
-      _sdkUpdatesInflight = null;
-      return out;
-    })();
-  }
-  return _sdkUpdatesInflight;
-}
+// Export and Remove. All text is untrusted manifest content → textContent only.
 // Generation fence: the paint is triggered from both settingsSetCategory and
 // every settings sync (two fire in the SAME tick when Settings opens on this
-// pane), and it awaits network twice — without the fence the interleaved calls
+// pane), and it awaits the network — without the fence the interleaved calls
 // each append their rows and the list renders doubled.
 let _sdkPaintGen = 0;
 async function paintInstalledSdkPackages() {
@@ -4358,7 +4333,6 @@ async function paintInstalledSdkPackages() {
     const d = await fetch('/sdk/widgets').then((r) => r.json());
     packages = (d && d.packages) || [];
   } catch { /* server unreachable → leave empty */ }
-  const updates = packages.length ? await _sdkCatalogUpdates() : new Map();
   if (gen !== _sdkPaintGen) return;   // superseded by a newer paint — let it own the DOM
   host.replaceChildren();
   // Show the count on the section label so a long list reads at a glance (and
@@ -4422,34 +4396,6 @@ async function paintInstalledSdkPackages() {
     row.appendChild(info);
     const btns = document.createElement('div');
     btns.className = 'settings-sdk-pkg-btns';
-    const upd = updates.get(pkg.id);
-    if (upd) {
-      const b = document.createElement('button');
-      b.type = 'button'; b.className = 'settings-btn primary';
-      b.textContent = t('settings_sdk_update', 'Aggiorna') + ' → v' + upd.version;
-      b.addEventListener('click', async () => {
-        b.disabled = true;
-        try {
-          // The catalog code is a widget-kind envelope → its payload re-installs
-          // through the normal /sdk/install boundary. A widened manifest re-prompts
-          // via grantNeedsReview on next mount — never silently re-granted.
-          const codeRes = upd.code ? { ok: true, code: upd.code } : await fetch('/api/community/code?id=' + encodeURIComponent(upd.id)).then((r) => r.json());
-          const env = codeRes && codeRes.ok && window.PresetShare ? window.PresetShare.decodePreset(codeRes.code) : null;
-          const payload = env && (env.kind === 'widget' || env.kind === 'ambient') ? (env.data && env.data.payload) || env.data : null;
-          if (!payload) throw new Error('bad_code');
-          // origin:'import' — a catalog update stays community-installed (and the
-          // server's sticky merge keeps the user's OWN published widget theirs).
-          const r = await fetch('/sdk/install', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...payload, origin: 'import' }) });
-          const d = await r.json().catch(() => ({}));
-          if (!r.ok || !d.ok) throw new Error(d.error || 'install_failed');
-          if (window.CustomWidget && window.CustomWidget.refreshPackages) window.CustomWidget.refreshPackages();
-          _sdkUpdatesCache = null;
-          paintInstalledSdkPackages();
-          setSettingsStatus('settings_saved', 'ok');
-        } catch { b.disabled = false; setSettingsStatus('settings_sdk_update_failed', 'error'); }
-      });
-      btns.appendChild(b);
-    }
     // Export THIS package (not a generic picker) — only when it's the user's
     // own work (creator build or a claimed folder). Community installs aren't
     // redistributable (the server refuses them anyway), so the row has no export
@@ -4511,32 +4457,6 @@ async function paintInstalledSdkPackages() {
   // Give the scrollbar room only when the list actually overflows its box.
   host.classList.toggle('is-scrolling', host.scrollHeight > host.clientHeight + 1);
 }
-
-// Once-a-day update check, client-driven (no server timer): on load, when the
-// SDK is enabled and something is installed, one catalog GET (absorbed by the
-// server's 45-min TTL cache) surfaces available updates as a gentle toast.
-async function checkSdkUpdatesDaily() {
-  try {
-    if (!(hubSettings.sdkWidgets && hubSettings.sdkWidgets.enabled === true)) return;
-    const KEY = 'xeneonedge.sdkUpdateCheck';
-    const last = Number(localStorage.getItem(KEY) || 0);
-    if (Date.now() - last < 24 * 3600 * 1000) return;
-    const inst = await fetch('/sdk/widgets').then((r) => r.json()).catch(() => null);
-    if (!inst || !Array.isArray(inst.packages) || !inst.packages.length) return;
-    localStorage.setItem(KEY, String(Date.now()));
-    const updates = await _sdkCatalogUpdates(true);
-    if (updates.size && window.XenonToast) {
-      window.XenonToast.show({
-        type: 'notification',
-        kicker: t('settings_sdk_title', 'Widget della community'),
-        title: t('settings_sdk_updates_toast', '{n} widget hanno un aggiornamento').replace('{n}', String(updates.size)),
-        message: t('settings_sdk_updates_toast_sub', 'Aggiorna da Impostazioni → Widget e condivisione'),
-        duration: 7000,
-      });
-    }
-  } catch { /* best-effort */ }
-}
-setTimeout(checkSdkUpdatesDaily, 15000);
 
 // ── Master notifications switch (Settings → Notifiche) ──────────────────────
 // `enabled` off silences every source and stops the background watchers (server
@@ -6590,7 +6510,7 @@ function showPendingBackupSummary() {
     .map((k) => BACKUP_SERVICE_LABELS[k] || k);
   const failed = Array.isArray(summary.failed) ? summary.failed : [];
   // Community widget / Ambient-scene packages the backup couldn't carry and that
-  // aren't installed here — the user re-adds them from their gallery/share codes.
+  // aren't installed here — the user re-adds them from their share codes.
   const widgets = (Array.isArray(summary.needsWidgets) ? summary.needsWidgets : [])
     .map((w) => (w && typeof w === 'object') ? (w.name || w.id || '') : String(w || ''))
     .filter(Boolean);

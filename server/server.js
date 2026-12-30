@@ -59,8 +59,6 @@ const { preserveFootballCreds, redactFootballCreds } = require('./football-creds
 const news = require('./news');
 const { preserveNewsCreds, redactNewsCreds } = require('./news-creds');
 const claudeUsage = require('./claude-usage');
-const communityCatalog = require('./community-catalog');
-const supporterRedeem = require('./supporter-redeem');
 const { createRemoteControl } = require('./remote-control');
 const { createTwitchProvider } = require('./stream-twitch');
 const { createDiscordProvider } = require('./discord-rpc');
@@ -86,7 +84,6 @@ const PORT = (() => {
 // the original project. New versions come only from this fork's own git history.
 // The /update/* and /whatsnew routes below stay as inert answers so an older open
 // page, or the original desktop shell, gets a clean "nothing to do".
-const { semverNewer } = require('./semver'); // community catalog: minimum app version
 
 // Read + parse a JSON marker file written by a PowerShell script, stripping the
 // UTF-8 BOM Windows PowerShell's `-Encoding UTF8` prepends (JSON.parse rejects
@@ -330,13 +327,6 @@ function buildCoreAiFunctions() {
             content: { type: 'STRING', description: 'The file\'s full text content' },
           }, required: ['path', 'content'] } },
         }, required: ['id', 'files'] } },
-        { name: 'marketplace_search', description: 'Search the Xenon community catalog (themes, backgrounds, pages, Deck profiles, widgets, Ambient scenes, bundles) by text and/or kind. Use when the user asks what is available, e.g. "c\'è un tema cyberpunk?".', parameters: { type: 'OBJECT', properties: {
-          query: { type: 'STRING', description: 'Free-text search (name, author, tags)' },
-          kind: { type: 'STRING', description: 'Optional filter: theme|bg|page|deck|widget|ambient|bundle' },
-        } } },
-        { name: 'marketplace_install', description: 'Start installing a community catalog entry by its id (from marketplace_search). This OPENS THE IMPORT REVIEW DIALOG — the user always confirms there; nothing is applied silently. Locked (supporter) entries cannot be installed this way.', parameters: { type: 'OBJECT', properties: {
-          id: { type: 'STRING', description: 'The catalog entry id' },
-        }, required: ['id'] } },
         { name: 'open_virtual_deck', description: 'Open the Deck as its own always-on-top window on the user\'s main monitor (Virtual Deck). Use for "apri il deck sul PC", "voglio i tasti sullo schermo principale".', parameters: { type: 'OBJECT', properties: {
           instance: { type: 'STRING', description: 'Optional deck instance id (default: the primary deck)' },
         } } },
@@ -2026,7 +2016,7 @@ function normalizeWeather(raw, lang) {
 const WEATHER_PROVIDERS = new Set(['auto', 'open-meteo', 'metno', 'wttr']);
 
 // The met.no terms of service require an identifying User-Agent with contact.
-const METNO_HEADERS = { 'User-Agent': 'XenonEdgeHub/3.3 (github.com/marcimastro98/Xenon)' };
+const METNO_HEADERS = { 'User-Agent': 'XenonPersonalBuild/4.5' };
 
 // Canonical condition buckets → a representative wttr (WWO) code the client's
 // classifier already understands, plus a localized label. Providers map their
@@ -4580,39 +4570,6 @@ async function executeAiTool(fnName, fnArgs, deps) {
         .map(a => ({ type: a.type, params: a.params.map(p => p.kind === 'select' ? { name: p.name, options: p.options } : { name: p.name }) }));
       const dm = require('./js/deck-model.js');
       fnResult = { ok: true, actions: catalog, stateSources: dm.DECK_STATE_SOURCES, liveSources: dm.DECK_LIVE_SOURCES, sliderTargets: dm.SLIDER_TARGETS };
-    } else if (fnName === 'marketplace_search') {
-      const out = await communityCatalog.fetchVisibleCatalog(false);
-      if (!out.ok) {
-        fnResult = { ok: false, error: 'catalog_unreachable' };
-      } else {
-        const q = String(fnArgs.query || '').toLowerCase();
-        const kind = String(fnArgs.kind || '');
-        const list = out.entries
-          .filter(e => (!kind || e.kind === kind))
-          .filter(e => !q || [e.name, e.author, e.description, e.publisher && e.publisher.handle, ...(e.tags || [])].filter(Boolean).join(' ').toLowerCase().includes(q))
-          .slice(0, 20)
-          .map(e => ({ id: e.id, kind: e.kind, name: e.name, author: (e.publisher && e.publisher.handle) || e.author || '', version: e.version || '', description: e.description || '', locked: !!e.locked }));
-        fnResult = { ok: true, results: list };
-      }
-    } else if (fnName === 'marketplace_install') {
-      // Resolve the entry's share code, then hand it to the CLIENT import flow:
-      // the user always sees the normal per-kind review dialog — never a silent
-      // apply, exactly like pasting the code by hand.
-      const out = await communityCatalog.fetchVisibleCatalog(false);
-      const entry = out.ok ? out.entries.find(e => e.id === String(fnArgs.id || '')) : null;
-      if (!entry) {
-        fnResult = { ok: false, error: 'not_found' };
-      } else if (entry.locked) {
-        fnResult = { ok: false, error: 'locked', hint: 'This entry is protected with access codes — the user needs one (usually a supporter perk) and can import it from the community gallery.' };
-      } else {
-        const code = entry.code ? { ok: true, code: entry.code } : await communityCatalog.fetchCode(entry.id);
-        if (!code.ok) {
-          fnResult = { ok: false, error: 'code_unreachable' };
-        } else {
-          clientActions.push({ action: 'marketplace_open_import', args: { code: code.code } });
-          fnResult = { ok: true, note: 'The import review dialog is now open — the user confirms what gets applied/installed there.' };
-        }
-      }
     } else if (fnName === 'open_virtual_deck') {
       fnResult = await openDeckPopupWindow(String(fnArgs.instance || ''), fnArgs.topmost !== false);
     } else if (fnName === 'guardian_report') {
@@ -8293,19 +8250,6 @@ const CSRF_MUTATION_PATHS = new Set([
   // with one note — so it must be Sec-Fetch-Site-guarded like the other controls.
   '/notes',
   '/media/source', '/media/playpause', '/media/next', '/media/previous',
-  // GET but not purely read-only: ?refresh=1 busts the catalog TTL cache and
-  // forces an outbound fetch (throttled to 1/min). Guarded here so a cross-site
-  // <img>/<script> drive-by can't make the local server hit the network.
-  '/api/community/catalog',
-  // Same property, worse economics: every cache-missed id is an outbound HTTPS
-  // request for codes/<id>.txt with no refresh throttle — a cross-site <img>
-  // loop over ids would turn the local server into a request pump without this.
-  '/api/community/code',
-  // POST-only, but it triggers an outbound request to the supporter hub AND a
-  // successful call consumes one of the code's device activations — a cross-site
-  // drive-by (or a sandboxed iframe posting with Origin: null) must not be able
-  // to burn a user's activations or pump the hub.
-  '/api/community/redeem',
 ]);
 
 async function scanSignalRgbEffects() {
@@ -10311,42 +10255,6 @@ const server = http.createServer(async (req, res) => {
       // the event when the rev isn't newer than their local one (their own save).
       broadcastSSE('settings', { rev: settings.rev });
       json({ ok: true, settings: redactSettingsSecrets(settings), savedAt: Date.now(), lightingApplied });
-    } catch (e) { err500(e.message); }
-
-  } else if (reqPath === '/api/community/catalog' && req.method === 'GET') {
-    // Community gallery catalog — proxied from the project site with a TTL
-    // cache + ETag revalidation (see server/community-catalog.js). Read-only
-    // GET: not a CSRF_MUTATION_PATHS candidate, NEVER a JSONP candidate.
-    try {
-      const out = await communityCatalog.fetchVisibleCatalog(urlObj.searchParams.has('refresh'));
-      // Annotate version gating server-side with the same semver helpers the
-      // update checker uses, so the client never grows its own comparator.
-      if (out && Array.isArray(out.entries)) {
-        out.entries = out.entries.map(e => (e && e.appVersionMin)
-          ? { ...e, needsNewerApp: semverNewer(e.appVersionMin, APP_VERSION) } : e);
-      }
-      json(out);
-    } catch (e) { err500(e.message); }
-
-  } else if (reqPath === '/api/community/code' && req.method === 'GET') {
-    // One entry's share code (codes/<id>.txt on the site). The id is validated
-    // against a strict charset before it ever reaches the URL. The code itself
-    // stays untrusted — the client feeds it to the normal import pipeline.
-    try {
-      const out = await communityCatalog.fetchCode(urlObj.searchParams.get('id'));
-      json(out);
-    } catch (e) { err500(e.message); }
-
-  } else if (reqPath === '/api/community/redeem' && req.method === 'POST') {
-    // Supporter-code redemption for v2 remote-locked drops. This server only
-    // validates shape, attaches the persisted install id and forwards to the
-    // author-owned hub (see server/supporter-redeem.js) — the one-time /
-    // 3-device policy is enforced hub-side. In CSRF_MUTATION_PATHS.
-    try {
-      const body = JSON.parse(await readBody(req) || '{}');
-      json(await supporterRedeem.redeem({
-        entryId: body.entryId, code: body.code, dataDir: DATA_DIR,
-      }));
     } catch (e) { err500(e.message); }
 
   } else if (reqPath === '/api/stocks' && req.method === 'GET') {

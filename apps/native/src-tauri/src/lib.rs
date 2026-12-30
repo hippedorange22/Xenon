@@ -118,7 +118,7 @@ pub fn run() {
                 let _ = window.set_focus();
             }
         }))
-        // Open external links (Support, Community Discord, Report a bug, …) in
+        // Open external links (setup guides, sign-in pages, the author credit) in
         // the user's default browser instead of trapping them in the kiosk.
         .plugin(tauri_plugin_opener::init());
 

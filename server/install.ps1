@@ -218,7 +218,7 @@ function Show-Banner {
   Write-Host '    Version   ' -NoNewline -ForegroundColor Gray;      Write-Host "v$Version" -ForegroundColor White
   Write-Host '    Display   ' -NoNewline -ForegroundColor Gray;      Write-Host 'CORSAIR Xeneon Edge 14.5" LCD' -ForegroundColor White
   Write-Host '    Dashboard ' -NoNewline -ForegroundColor Gray;      Write-Host $url -ForegroundColor White
-  Write-Host '    Project   ' -NoNewline -ForegroundColor Gray;      Write-Host 'https://github.com/marcimastro98/Xenon' -ForegroundColor White
+  Write-Host '    Project   ' -NoNewline -ForegroundColor Gray;      Write-Host 'https://github.com/hippedorange22/Xenon' -ForegroundColor White
   Write-Host '   ---------------------------------------------------' -ForegroundColor DarkGray
   Write-Host ''
   Write-Host '   This one-click setup will, only if needed:' -ForegroundColor Gray
