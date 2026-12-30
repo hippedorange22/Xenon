@@ -1,20 +1,7 @@
 name: Build Xenon Helper
 
-# MANUAL RECOVERY TOOL. Normal releases build the helper inside release.yml
-# (the atomic pipeline triggered by pushing the version tag), which stages
-# every asset on a draft release BEFORE it is published — the old
-# `release: published` trigger here raced the publish and left a window where
-# the release was live without xenon-helper.exe.
-#
-# Run this manually to rebuild the helper for an EXISTING release (pass the
-# tag) or just to get the exe as a workflow artifact (leave the tag empty).
-#
-# KEEP IN SYNC with the `helper` job in release.yml (same build steps,
-# duplicated on purpose so the recovery tool doesn't depend on the pipeline).
-#
-# Building in CI rather than on a dev machine gives the exe verifiable
-# provenance: the binary users download is reproducibly built from the
-# tagged public source by GitHub's infrastructure.
+# Builds xenon-helper.exe on demand. Leave the tag empty to get the exe as a
+# workflow artifact, or pass a tag to attach it to that release.
 
 on:
   workflow_dispatch:

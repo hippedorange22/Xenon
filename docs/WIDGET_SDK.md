@@ -396,8 +396,8 @@ so your widget never half-works.
 
 ## Distribution
 
-A widget is just a folder — zip it and share it (the preset/community channels
-work fine). Users install by unzipping into `server/data/widgets/`. Remind them
+A widget is just a folder — zip it and share it (an exported preset
+works fine). Users install by unzipping into `server/data/widgets/`. Remind them
 they'll be shown your requested permissions on first add.
 
 ### Shared as a code (standalone widget or inside a "package")

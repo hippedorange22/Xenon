@@ -19,7 +19,7 @@ There is no build step for the web widget — the browser loads the ES modules i
 ## Quick start
 
 ```powershell
-git clone https://github.com/marcimastro98/Xenon.git
+git clone https://github.com/hippedorange22/Xenon.git
 cd Xenon
 npm start          # node server/server.js — serves http://127.0.0.1:3030/
 ```
@@ -111,7 +111,6 @@ A **Tauri 2** kiosk shell (Rust in `src-tauri/`). The only bundled page is `spla
 | `second-screen.js` | Virtual-display driver lifecycle (install/create/remove) for the Second-screen widget |
 | `screen-capture.js` | Second-screen capture host manager — spawns the Xenon Helper `screen-serve` mode, relays JPEG frames over `/second-screen/ws`, forwards input, idle-retires the process |
 | `stream-creds.js` | Server-only stream secret handling — preserve-on-save + redact-on-wire for `obsPassword` / `streamerbotPassword` |
-| `semver.js` | Version compare for the community catalog. This fork has no self-update: `/update/*` and `/whatsnew` return inert answers |
 | `actions/registry.js` | The single allowlist gate for every Deck/AI action (`openApp`, `openFile`, hotkeys, URLs/webhooks, Home Assistant, OBS, Streamer.bot…) — `run()` never throws |
 | `deck-actions.ps1` | Allowlisted Deck action runner (open app/file/url, media, mute…) |
 
@@ -129,7 +128,7 @@ Optional native companion process (C#, .NET 10, self-contained single-file trimm
 | `notifications` | *(PowerShell fallback)* | Reads Windows Action Center notifications (WinRT `UserNotificationListener`) and pushes them for the Notifications tile; `winnotif.js` falls back to PowerShell when the exe is absent. Helper is **v0.4.0**. |
 
 - Build: `dotnet publish helper -c Release -o server/helper` (requires the .NET 10 SDK, dev machine only)
-- Distribution: `.github/workflows/release.yml` (the atomic release pipeline, triggered by pushing the version tag) builds the exe and stages it as the `xenon-helper.exe` asset on the draft release before publish — alongside the setup exe, its stable-named copy `Xenon-Setup-x64.exe`, `latest.json` and the signed `SHA256SUMS`; `helper.yml` remains as a manual recovery tool. `server/install.ps1` (`Install-XenonHelperIfNeeded`) only checks its version and never downloads it — bump `$minVersion` there together with the csproj `<Version>` whenever the stdio protocols change
+- Distribution: `.github/workflows/helper.yml` builds the exe on demand. `server/install.ps1` (`Install-XenonHelperIfNeeded`) only checks its version and never downloads it — bump `$minVersion` there together with the csproj `<Version>` whenever the stdio protocols change
 - `server.js` / `gamedetect.js` spawn the exe when present, else the PowerShell host — the helper is optional by design, every module keeps its PS fallback, and an exe that dies young gets pinned out in favour of PS
 - Protocols are byte-compatible with the PS hosts (`XEMED ` base64 frames for media; bare JSON lines for foreground); retire the **media** host gracefully via stdin close, never hard-kill first (it holds WinRT/SMTC broker handles)
 - Trimmed build: JSON output is written with the hand-rolled `JsonOut` (reflection-based `JsonSerializer.Serialize` throws in trimmed builds)
@@ -150,7 +149,6 @@ ES modules loaded directly by the browser. `main.js` is the entry point and owns
 | Browser / Second screen | `browser-tile.js`, `second-screen-tile.js` (canvas render, visibility-gated streaming over their loopback WS, input forwarding) |
 | Widget SDK | `custom-widget.js` (sandboxed iframe host + permission dialog + message bridge client — also hosts fullscreen Ambient scene frames) |
 | Ambient mode | `ambient-mode.js` (screensaver orchestrator: builtin scene = `lockscreen.js`, SDK `surface:'ambient'` scenes, configurable idle auto-start) |
-| Community gallery | `community-gallery.js` (Discover overlay; catalog via `GET /api/community/catalog`, install through `PresetShare.openImport`) |
 | Notifications | `notifications-widget.js`, `discord-widget.js` (Notifications tab) |
 | Streaming widgets | `discord-widget.js`, `spotify-widget.js`, `obs-widget.js`, `youtube-widget.js`, `streamerbot-widget.js` |
 | Sharing | `preset-share.js` (export/import + `sanitizeDeckProfile` for shared Deck profiles; kinds incl. `ambient` scenes) |
@@ -385,7 +383,6 @@ Tool binaries are **not** user data and stay in their own folders: `whisper/` (d
 - Degrade gracefully — keep loading/empty/offline/error states deliberate; don't hide real failures behind silent no-ops.
 - Update `CHANGELOG.md` (and the relevant docs) for every user-visible change.
 - Comments explain **why**, not the obvious mechanics.
-- **Announcing a release to users** — for an *important* release, curate `server/whatsnew.json`: bump `id` (the dismissal key) so the "What's New" card reappears to everyone, and write 4–6 highlights (each `title`/`body` may be a plain string or a `{ it, en, … }` map; `media` must be a GitHub-hosted attachment URL with `mediaType` `"image"`/`"video"`). For a pure bugfix release, **leave `id` unchanged** (or empty) so the card doesn't re-nag. It's served, normalised, at `GET /whatsnew`; the client (`js/update.js`) shows it every startup until dismissed. This is separate from the "update available" nudge (`GET /update/check`).
 
 See **[AGENTS.md](AGENTS.md)** and `.claude/CLAUDE.md` for the full project rules.
 

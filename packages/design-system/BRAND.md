@@ -156,8 +156,7 @@ system font as the wordmark.
 Xenon's unfair advantage is that the product *moves*. Pick one memorable moment
 and show it everywhere (site, Reddit, GitHub header, store) until people
 recognize it with their eyes closed. The candidate: **press ✦ and the Orb comes
-alive** — listen → think → speak. That is the animated logo. The docs site
-already opens with the Orb forming; treat it as the entrance signature.
+alive** — listen → think → speak. That is the animated logo.
 
 ---
 
@@ -188,5 +187,4 @@ already opens with the Orb forming; treat it as the entrance signature.
 | Resonance Orb | `server/components/AIPanel/AIPanel.css` |
 | Colour presets | `server/js/settings.js` — `SETTINGS_PRESETS`, `BUILTIN_THEMES` |
 | Reusable Bit mark | `docs/images/bit.svg` (scalable, derived from the sprite) |
-| Public site | `docs/index.html` (hero, `f9` companion card, i18n dict) |
 | Reusable copy | `README.md`, `FEATURES.md` |

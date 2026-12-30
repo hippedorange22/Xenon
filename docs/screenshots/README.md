@@ -1,7 +1,7 @@
 # Screenshot della documentazione — stato
 
 Le immagini della documentazione vivono in `docs/images/` e sono referenziate da
-`FEATURES.md`, `README.md` e dal sito (`docs/index.html`). Convenzioni: UI in **inglese**,
+`FEATURES.md` e `README.md`. Convenzioni: UI in **inglese**,
 tema scuro, catture a 2560×720 (risoluzione reale dello Xeneon Edge) per le viste piene,
 ritaglio stretto sul tile per i singoli widget.
 
@@ -9,7 +9,7 @@ ritaglio stretto sul tile per i singoli widget.
 
 `overview`, `system-monitor`, `microphone`, `deck`, `calendar`, `xenon-ai-chat`,
 `weather`, `lock-screen`, `dashboard-customize`, `minimal-topbar`, `settings`,
-`lighting`, `ai-local-settings`, `performance-optimization`, `remote`, `support`,
+`lighting`, `ai-local-settings`, `performance-optimization`, `remote`,
 `stocks-widget`, `stocks-chart`, `stocks-ticker`, `football-widget`, `football-detail`,
 `news-widget`, `vitals-widget`.
 

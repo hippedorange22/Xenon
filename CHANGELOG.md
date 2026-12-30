@@ -3,6 +3,17 @@
 All notable changes to Xenon are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Personal build] - 30-12-2026
+### 🧹 Removed
+- All update checks, downloads and prompts, and the What's New popup.
+- The community store and its popups, the supporter-code service, and the donation, Discord invite and bug-report links. Sharing by link or file, and optional access codes on your own exports, still work locally.
+
+### 🐞 Fixes
+- Settings fill in completely again: an error in the Ambient section no longer stops the ones after it.
+
+### ⚙️ Changed
+- The desktop app is now "Xenon Personal Build", with its own identity. `XENON_PORT` runs a second copy on another port.
+
 ## [v4.5.2] - 13-07-2026
 ### 🛍️ Store
 - **Limited editions and individually sold creations now have their own unlock codes.** The Store accepts two kinds of personal codes: the supporter code (`XS-…`) opens supporter drops for as long as your support is active, and the new per-creation code (`XL-…`) — issued when you reserve a limited edition or buy a single theme — opens exactly that creation, forever. A code used on the wrong kind of drop now says so clearly instead of a generic error. All codes remain personal: they work on up to 3 of your devices (so a PC change never locks you out), and the unlock form now reminds you not to share them — codes used beyond their devices are detected and blocked.
