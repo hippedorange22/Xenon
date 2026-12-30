@@ -96,7 +96,7 @@ pub fn build(app: &App) -> tauri::Result<()> {
 
     let mut builder = TrayIconBuilder::new()
         .menu(&menu)
-        .tooltip("Xenon")
+        .tooltip("Xenon Personal Build")
         .on_menu_event(move |app, event| {
             let id = event.id.as_ref();
             match id {

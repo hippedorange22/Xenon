@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Xenon",
+  "productName": "Xenon Personal Build",
   "version": "4.5.2",
-  "identifier": "com.marcimastro98.xenon",
+  "identifier": "com.hippedorange22.xenon.personal",
   "build": {
     "frontendDist": "../splash"
   },
@@ -12,17 +12,9 @@
       "csp": null
     }
   },
-  "plugins": {
-    "updater": {
-      "endpoints": [
-        "https://github.com/marcimastro98/Xenon/releases/latest/download/latest.json"
-      ],
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDM1ODcxMDZBQ0VFNjNEQTMKUldTalBlYk9haENITmFLL1pDNFlVZURiRE5jQmxmSFk2Ti8zQlBJaFhRNzdvZm5zTjVRVmE4MS8K"
-    }
-  },
   "bundle": {
     "active": true,
-    "createUpdaterArtifacts": true,
+    "createUpdaterArtifacts": false,
     "targets": ["nsis"],
     "resources": ["windows/xenon-bootstrap.ps1"],
     "publisher": "Marcello Mastroeni (marcimastro98)",

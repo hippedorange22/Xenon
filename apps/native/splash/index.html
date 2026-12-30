@@ -105,7 +105,7 @@
           // point the user needs to act. Keep retrying regardless: if they install
           // or start it, this page hands over on its own.
           if (attempts === 120) {
-            hintEl.textContent = 'Still no response from the Xenon widget. This app is the display for the Xenon widget — make sure the widget is installed and running (reinstall it anytime with INSTALL.bat from github.com/marcimastro98/Xenon). This screen will continue on its own once it responds.';
+            hintEl.textContent = 'Still no response from the Xenon widget. This app is the display for the Xenon widget — make sure the widget is installed and running (run INSTALL.bat from your Xenon project folder). This screen will continue on its own once it responds.';
           }
           setTimeout(probe, 500);
         });
