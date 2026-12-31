@@ -12,9 +12,11 @@
 }
 .ytm-wrap [hidden] { display: none !important; }
 .ytm-bg {
-  position: absolute; inset: -40px; background: center / cover no-repeat;
-  filter: blur(34px) saturate(1.3) brightness(0.42);
+  position: absolute; inset: 0; border-radius: inherit; overflow: hidden; isolation: isolate;
 }
+.ytm-layer { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+/* Keeps text readable over any cover, and gives the tile some depth. */
+.ytm-bg::after { content: ''; position: absolute; inset: 0; z-index: 1; background: linear-gradient(180deg, rgba(0,0,0,0.05), rgba(0,0,0,0.42)); }
 .ytm-wrap > :not(.ytm-bg) { position: relative; min-width: 0; min-height: 0; }
 .ytm-wrap button { font: inherit; color: inherit; cursor: pointer; touch-action: manipulation; }
 .ytm-wrap button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -29,8 +31,10 @@
 .ytm-art {
   grid-area: art; width: var(--art); height: var(--art); border-radius: 12px;
   display: grid; place-items: center; color: rgba(255,255,255,0.45);
-  background: rgba(255,255,255,0.08) center / cover no-repeat;
+  background: rgba(255,255,255,0.08);
+  position: relative; overflow: hidden; box-shadow: 0 10px 28px rgba(0,0,0,0.42), 0 0 0 1px rgba(255,255,255,0.08);
 }
+.ytm-art .ytm-layer { object-fit: cover; }
 .ytm-art svg { width: 40%; height: 40%; }
 .ytm-art.has-image svg { display: none; }
 .ytm-text { grid-area: text; min-width: 0; }
@@ -50,8 +54,9 @@
 }
 .ytm-range::-webkit-slider-thumb {
   -webkit-appearance: none; appearance: none; width: 22px; height: 22px; margin-top: -7px;
-  border-radius: 50%; background: #fff; box-shadow: 0 1px 6px rgba(0,0,0,0.55);
+  border-radius: 50%; background: #fff; box-shadow: 0 1px 6px rgba(0,0,0,0.55); transition: transform 0.15s ease;
 }
+.ytm-range:active::-webkit-slider-thumb { transform: scale(1.25); }
 .ytm-range:disabled { cursor: default; }
 .ytm-range:disabled::-webkit-slider-thumb { opacity: 0; }
 .ytm-time { font-size: 13px; line-height: 14px; font-weight: 700; color: #d6dfdb; font-variant-numeric: tabular-nums; }
@@ -60,12 +65,14 @@
 .ytm-btn {
   flex: 1 1 0; min-width: 0; height: 60px; padding: 0; border-radius: 18px;
   display: grid; place-items: center;
-  border: 1px solid rgba(255,255,255,0.12); background: rgba(15,20,19,0.55);
+  border: 1px solid rgba(255,255,255,0.1); background: rgba(255,255,255,0.09);
+  transition: transform 0.18s cubic-bezier(.22,.8,.24,1), background-color 0.18s ease;
 }
 .ytm-btn svg { width: 26px; height: 26px; }
 .ytm-btn-play { flex-grow: 1.5; background: #f1f5f3; color: #0d1110 !important; }
 .ytm-btn-play svg { width: 32px; height: 32px; }
-.ytm-btn:active { transform: scale(0.96); }
+.ytm-btn:active { transform: scale(0.93); background-color: rgba(255,255,255,0.2); }
+.ytm-btn-play:active { background-color: #fff; }
 .ytm-btn-vol { flex-grow: 0.8; }
 .ytm-btn-vol.is-active { background: rgba(255,255,255,0.28); }
 .ytm-volume { grid-area: seek; display: none; grid-template-columns: 24px minmax(0, 1fr); column-gap: 12px; align-items: center; color: #d6dfdb; }
@@ -83,13 +90,22 @@
 
 /* ── Tabs and views ─────────────────────────────────────── */
 .ytm-side { display: flex; flex-direction: column; gap: 10px; }
-.ytm-tabs { flex: 0 0 auto; display: flex; gap: 4px; padding: 4px; border-radius: 14px; background: rgba(0,0,0,0.32); }
+.ytm-tabs { position: relative; flex: 0 0 auto; display: flex; gap: 4px; padding: 4px; border-radius: 16px; background: rgba(0,0,0,0.3); box-sizing: border-box; }
+/* The highlight slides between tabs. */
+.ytm-pill {
+  position: absolute; left: 0; top: 4px; bottom: 4px; width: 0; opacity: 0; border-radius: 12px;
+  background: rgba(255,255,255,0.18); transition: transform 0.32s cubic-bezier(.22,.8,.24,1), width 0.32s cubic-bezier(.22,.8,.24,1), opacity 0.2s ease;
+}
 .ytm-tab {
-  flex: 1 1 auto; min-width: 0; height: 44px; padding: 0 6px; border: 0; border-radius: 10px;
+  position: relative; flex: 1 1 auto; min-width: 0; height: 44px; padding: 0 6px; border: 0; border-radius: 12px;
+  transition: color 0.2s ease, opacity 0.2s ease, transform 0.18s ease;
   background: transparent; font-size: 15px !important; font-weight: 700 !important; color: #cbd3d0 !important;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.ytm-tab.is-active { background: rgba(255,255,255,0.16); color: #fff !important; }
+.ytm-tab.is-active { color: #fff !important; }
+.ytm-tab.is-off { opacity: 0.4; }
+.ytm-tab:active { transform: scale(0.95); }
+.ytm-ghost { position: absolute !important; pointer-events: none; flex: none; }
 .ytm-view {
   position: relative; flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
   scrollbar-width: none;
@@ -107,8 +123,10 @@
   display: block; width: 100%; padding: 7px 4px; border: 0; background: none; text-align: left;
   font-size: clamp(19px, 5.2cqh, 28px) !important; line-height: 1.25 !important; font-weight: 700 !important; color: #fff;
 }
-.is-synced .ytm-line { color: rgba(255,255,255,0.5); transition: color 0.2s ease; }
-.is-synced .ytm-line.is-now { color: #fff; }
+.ytm-view-lyrics { -webkit-mask-image: linear-gradient(transparent, #000 26px, #000 calc(100% - 44px), transparent); mask-image: linear-gradient(transparent, #000 26px, #000 calc(100% - 44px), transparent); }
+.ytm-view-lyrics::before { content: ''; display: block; height: 14px; }
+.is-synced .ytm-line { color: rgba(255,255,255,0.45); transform: scale(0.95); transform-origin: 0 50%; transition: color 0.3s ease, transform 0.35s cubic-bezier(.22,.8,.24,1); }
+.is-synced .ytm-line.is-now { color: #fff; transform: none; }
 .is-synced::after { content: ''; display: block; height: 45%; }
 .ytm-source { padding: 12px 4px; font-size: 13px; color: #a6b1ad; }
 
@@ -147,22 +165,35 @@
 
 .ytm-wrap[data-mode="stack"] { grid-template-rows: auto minmax(0, 1fr); }
 .ytm-wrap[data-mode="split"] { grid-template-columns: minmax(240px, 40%) minmax(0, 1fr); gap: 18px; }
-/* Beside the player the first tab is an arrow: it hides the panel. */
-.ytm-tab svg { display: none; width: 22px; height: 22px; }
+/* Beside the player the first tab is an arrow: it closes the panel. */
+.ytm-tab svg { display: none; flex: 0 0 auto; width: 22px; height: 22px; }
 .ytm-wrap[data-mode="split"] .ytm-tab { padding: 0 3px; font-size: 14px !important; }
-.ytm-wrap[data-mode="split"] .ytm-tab:first-child { flex: 0 0 44px; display: grid; place-items: center; }
-.ytm-wrap[data-mode="split"] .ytm-tab:first-child svg { display: block; }
-.ytm-wrap[data-mode="split"] .ytm-tab:first-child span { display: none; }
-/* The panel hidden: large cover, volume always at hand, full-width scrubber and buttons. */
+.ytm-wrap:is([data-mode="split"], [data-mode="stack"]) .ytm-pill + .ytm-tab { flex: 0 0 44px; display: grid; place-items: center; }
+.ytm-wrap:is([data-mode="split"], [data-mode="stack"]) .ytm-pill + .ytm-tab svg { display: block; }
+.ytm-wrap:is([data-mode="split"], [data-mode="stack"]) .ytm-pill + .ytm-tab span { display: none; }
+.ytm-wrap[data-mode="stack"] .ytm-pill + .ytm-tab svg { transform: rotate(90deg); }
+
+/* No panel: large cover, volume at hand, full-width scrubber and buttons, and one
+   button for each panel. */
+.ytm-wrap[data-mode="full"] { padding: 18px; gap: 14px; }
 .ytm-wrap[data-mode="full"] .ytm-player {
-  --art: clamp(56px, calc(100cqh - 262px), 36cqw); gap: 12px 20px;
+  --art: clamp(56px, calc(100cqh - 270px), 36cqw); gap: 12px 20px;
   grid-template-rows: minmax(0, 1fr) auto auto auto;
   grid-template-areas: "art text" "art vol" "seek seek" "ctl ctl";
 }
+.ytm-wrap[data-mode="full"] .ytm-art { border-radius: 16px; }
 .ytm-wrap[data-mode="full"] .ytm-controls { gap: 12px; }
+.ytm-wrap[data-mode="full"] .ytm-btn { border-radius: 999px; }
 .ytm-wrap[data-mode="full"] .ytm-volume:has(+ .ytm-controls > .ytm-btn-vol:not([hidden])) { grid-area: vol; display: grid; }
 .ytm-wrap[data-mode="full"] .ytm-seek { visibility: visible; }
-.ytm-wrap[data-mode="full"] .ytm-btn-vol { display: none; }
+.ytm-wrap[data-mode="full"] .ytm-btn-vol,
+.ytm-wrap[data-mode="full"] .ytm-pill + .ytm-tab { display: none; }
+.ytm-wrap[data-mode="full"] .ytm-tabs { padding: 0; gap: 10px; background: none; }
+.ytm-wrap[data-mode="full"] .ytm-tab {
+  flex: 1 1 0; height: 46px; display: flex; align-items: center; justify-content: center; gap: 9px;
+  border-radius: 14px; background: rgba(0,0,0,0.28);
+}
+.ytm-wrap[data-mode="full"] .ytm-tab svg { display: block; width: 19px; height: 19px; opacity: 0.85; }
 .ytm-wrap[data-mode="triple"] { grid-template-columns: minmax(280px, 28%) minmax(0, 1fr); gap: 24px; }
 .ytm-wrap[data-mode="triple"] .ytm-side {
   display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; gap: 10px 24px;
@@ -170,8 +201,8 @@
 .ytm-wrap[data-mode="triple"] .ytm-view-lyrics { grid-area: 1 / 1 / 3 / 2; }
 .ytm-wrap[data-mode="triple"] :is(.ytm-view-queue, .ytm-view-related) { grid-area: 1 / 2; }
 .ytm-wrap[data-mode="triple"] .ytm-tabs { grid-area: 2 / 2; }
-.ytm-wrap:is([data-mode="stack"], [data-mode="triple"]) .ytm-tab:first-child,
-.ytm-wrap[data-mode="triple"] .ytm-tab:nth-child(2) { display: none; }
+.ytm-wrap[data-mode="triple"] .ytm-pill + .ytm-tab,
+.ytm-wrap[data-mode="triple"] .ytm-tab:nth-child(3) { display: none; }
 
 /* Beside the tabs there is height to spare: cover on top, text under it. */
 @container (min-height: 360px) {
@@ -186,6 +217,16 @@
   .ytm-wrap[data-mode="full"] .ytm-title { font-size: 26px; -webkit-line-clamp: 3; line-clamp: 3; }
   .ytm-wrap[data-mode="full"] .ytm-artist { font-size: 18px; }
   .ytm-wrap[data-mode="full"] .ytm-btn { height: 68px; }
+}
+
+/* The same in a tall tile: one column. */
+@container (max-aspect-ratio: 1/1) {
+  .ytm-wrap[data-mode="full"] .ytm-player {
+    --art: min(calc(100cqw - 36px), calc(100cqh - 380px));
+    grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; justify-items: center;
+    grid-template-areas: "art" "text" "vol" "seek" "ctl";
+  }
+  .ytm-wrap[data-mode="full"] .ytm-player > :not(.ytm-art) { justify-self: stretch; }
 }
 
 /* Short tiles that still have tabs: a tighter player, without the time labels. */

@@ -11,9 +11,10 @@
 // Pure: which arrangement fits a tile of w x h pixels.
 //   mini   player only
 //   tabs   one view at a time, the player being one of the tabs
-//   stack  player on top, tabs below        (tall)
-//   split  player left, tabs right          (wide); on the Player tab, the player
-//          has the whole tile and the rest is hidden (drawn as "full")
+//   stack  player on top, panel below       (tall)
+//   split  player left, panel right         (wide)
+// Those two open without the panel (drawn as "full"): the player has the whole tile
+// until a tab is picked, and gets it back when the panel is closed.
 //   triple player, lyrics, and tabs for the rest   (very wide)
 function ytmLayoutFor(w, h) {
   if (w < 250 || h < 230) return 'mini';
@@ -44,10 +45,14 @@ if (typeof window !== 'undefined') (function () {
     prev: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M18 5l-9 7 9 7zM5.6 5H8v14H5.6z"/></svg>',
     volume: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 9v6h4l5 5V4L7 9H3Zm13.5 3A4.5 4.5 0 0 0 14 7.97v8.05c1.48-.73 2.5-2.25 2.5-4.02ZM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77Z"/></svg>',
     expand: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5v14M20 12H9M15 7l5 5-5 5"/></svg>',
+    lyrics: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 6h16M4 11h10M4 16h13M4 21h7"/></svg>',
+    queue: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h9M4 18h9"/><path d="M17 11.5v7l5-3.5z" fill="currentColor"/></svg>',
+    related: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/></svg>',
     note: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>',
   };
   const TABS = ['player', 'lyrics', 'queue', 'related'];
-  const TAB_KEY = 'xeneonedge.ytmTab.v1';
+  const FRESH_START_MS = 60000;   // away for longer than this counts as a new session
+  const EASE = 'cubic-bezier(.22,.8,.24,1)';
   const SCROLL_HOLD_MS = 5000;
 
   let on = false;        // YouTube Music is what is playing
@@ -59,12 +64,77 @@ if (typeof window !== 'undefined') (function () {
   let related;           // same three states, a list of sections when loaded
   let line = -1;
   let ticker = null;
-  let tab = TABS.includes(localStorage.getItem(TAB_KEY)) ? localStorage.getItem(TAB_KEY) : 'player';
+  let tab = 'player';    // a panel opens only when it is asked for
+  let offAt = 0;         // when YouTube Music last stopped being what plays
 
   const tiles = () => Array.from(document.querySelectorAll('[data-dashboard-widget="media"]')).filter(x => x.closest('.pager-page'));
   const isShown = (x) => !document.hidden && onVisiblePage(x) && x.getClientRects().length > 0;
   const mounts = () => tiles().map(x => x.querySelector('.ytm-mount')).filter(m => m && m._ui);
   const each = (fn) => mounts().forEach(m => fn(m._ui, m));
+
+  // ── Motion ──────────────────────────────────────────────────────────────
+  // Everything here runs once, on a tap or a song change, and then stops: nothing
+  // animates while the tile just sits there.
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  const canMove = (ui) => !reduced.matches && !document.body.classList.contains('perf-mode') && isShown(ui.wrap);
+
+  // Run `change` (which rearranges the tile) and glide the parts from where they were.
+  // Moves and the cover's size are transforms. The rows of controls get a real width,
+  // so buttons and the scrubber's thumb do not look squashed on the way.
+  function glide(ui, change) {
+    if (!canMove(ui)) { change(); return; }
+    const parts = [[ui.art, 'scale'], [ui.text, 'fade'], [ui.volRow, 'width'], [ui.seek, 'width'], [ui.controls, 'width'], [ui.tabBar, 'width']];
+    const zoom = ui.wrap.getBoundingClientRect().width / ui.wrap.offsetWidth || 1;
+    const rects = () => parts.map(([n]) => n.getBoundingClientRect());
+    const from = rects();
+    const leaving = TABS.map(id => ui.views[id]).find(v => v !== ui.views.player && !v.hidden);
+    const ghost = leaving && ghostOf(ui, leaving, zoom);
+    parts.forEach(([n]) => { if (n._glide) n._glide.cancel(); });
+    change();
+    const to = rects();
+    if (ghost) {
+      if (leaving.hidden) {
+        ui.wrap.appendChild(ghost); ghost.scrollTop = leaving._top;
+        ghost.animate([{ opacity: 1 }, { opacity: 0, transform: 'translateX(28px)' }], { duration: 180, easing: 'ease-in', fill: 'forwards' }).onfinish = () => ghost.remove();
+      }
+    }
+    parts.forEach(([n, kind], i) => {
+      const a = from[i], b = to[i];
+      // The text changes sides of the cover: it would slide across it, so it fades.
+      if (kind === 'fade') {
+        n._glide = n.animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 280, delay: 110, easing: EASE, fill: 'backwards' });
+        return;
+      }
+      if (!a.width || !b.width) {
+        if (b.width) n.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 260, easing: 'ease-out' });
+        return;
+      }
+      const move = 'translate(' + (a.left - b.left) / zoom + 'px,' + (a.top - b.top) / zoom + 'px)';
+      const start = { transform: move, transformOrigin: '0 0' }, end = { transform: 'none', transformOrigin: '0 0' };
+      if (kind === 'scale') start.transform += ' scale(' + a.width / b.width + ')';
+      if (kind === 'width') { start.width = a.width / zoom + 'px'; end.width = b.width / zoom + 'px'; }
+      n._glide = n.animate([start, end], { duration: 380, easing: EASE });
+    });
+  }
+  // A still copy of the panel being closed, to fade while the player takes its place.
+  function ghostOf(ui, view, zoom) {
+    const w = ui.wrap.getBoundingClientRect(), r = view.getBoundingClientRect();
+    const g = view.cloneNode(true);
+    view._top = view.scrollTop;
+    g.classList.add('ytm-ghost'); g.setAttribute('aria-hidden', 'true');
+    Object.assign(g.style, { left: (r.left - w.left) / zoom + 'px', top: (r.top - w.top) / zoom + 'px', width: r.width / zoom + 'px', height: r.height / zoom + 'px' });
+    return g;
+  }
+  function enter(ui, view, dx, delay) {
+    if (!canMove(ui) || view.hidden) return;
+    view.animate([{ opacity: 0, transform: 'translateX(' + dx + 'px)' }, { opacity: 1, transform: 'none' }], { duration: 340, delay, easing: EASE, fill: 'backwards' });
+  }
+  function slidePill(ui) {
+    const b = ui.tabs[tabIn(ui.mode)];
+    const on = b && b.offsetWidth > 0 && ui.wrap.dataset.mode !== 'full';
+    ui.pill.style.opacity = on ? '1' : '0';
+    if (on) { ui.pill.style.width = b.offsetWidth + 'px'; ui.pill.style.transform = 'translateX(' + b.offsetLeft + 'px)'; }
+  }
 
   // ── Clock ───────────────────────────────────────────────────────────────
   // Windows reports whole seconds, rounded down, every 2 s. Following that directly
@@ -93,10 +163,10 @@ if (typeof window !== 'undefined') (function () {
 
     const player = el('div', 'ytm-player');
     ui.art = el('div', 'ytm-art'); ui.art.innerHTML = ICONS.note;   // static, trusted SVG
-    const text = el('div', 'ytm-text');
+    const text = ui.text = el('div', 'ytm-text');
     ui.title = el('div', 'ytm-title'); ui.artist = el('div', 'ytm-artist');
     text.append(ui.title, ui.artist);
-    const seek = el('div', 'ytm-seek');
+    const seek = ui.seek = el('div', 'ytm-seek');
     ui.range = el('input', 'ytm-range'); ui.range.type = 'range'; ui.range.min = '0'; ui.range.step = '1';
     ui.range.setAttribute('aria-label', t('ytm_seek'));
     ui.cur = el('span', 'ytm-time', '0:00'); ui.tot = el('span', 'ytm-time', '0:00');
@@ -104,7 +174,7 @@ if (typeof window !== 'undefined') (function () {
     ui.range.addEventListener('input', () => { ui.dragging = true; paintRange(ui, Number(ui.range.value)); });
     ui.range.addEventListener('change', () => { ui.dragging = false; seekTo(Number(ui.range.value)); });
     // Shares the scrubber's place, behind the speaker button.
-    const vol = el('label', 'ytm-volume');
+    const vol = ui.volRow = el('label', 'ytm-volume');
     vol.innerHTML = ICONS.volume;   // static, trusted SVG
     ui.vol = el('input', 'ytm-range'); ui.vol.type = 'range'; ui.vol.min = '0'; ui.vol.max = '100';
     ui.vol.setAttribute('aria-label', t('media_app_volume'));
@@ -117,7 +187,7 @@ if (typeof window !== 'undefined') (function () {
     ui.other = el('button', 'ytm-other'); ui.other.type = 'button'; ui.other.hidden = true;
     ui.other.addEventListener('click', () => { const s = otherMediaSources()[0]; if (s) setPreferredMediaSource(s.source); });
     text.appendChild(ui.other);
-    const controls = el('div', 'ytm-controls');
+    const controls = ui.controls = el('div', 'ytm-controls');
     ui.volBtn = iconBtn('ytm-btn ytm-btn-vol', ICONS.volume, 'media_app_volume', () => {
       ui.volBtn.classList.toggle('is-active', ui.wrap.classList.toggle('vol-open'));
     });
@@ -130,13 +200,13 @@ if (typeof window !== 'undefined') (function () {
     player.append(ui.art, text, seek, vol, controls);
 
     const side = el('div', 'ytm-side');
-    const tabs = el('div', 'ytm-tabs'); tabs.setAttribute('role', 'tablist');
+    const tabs = ui.tabBar = el('div', 'ytm-tabs'); tabs.setAttribute('role', 'tablist');
+    ui.pill = el('i', 'ytm-pill'); tabs.appendChild(ui.pill);
     ui.tabs = {}; ui.views = { player };
     TABS.forEach(id => {
       const b = el('button', 'ytm-tab'); b.type = 'button'; b.setAttribute('role', 'tab');
-      if (id === 'player') b.innerHTML = ICONS.expand;   // static SVG, shown where the label has no room
+      b.innerHTML = ICONS[id === 'player' ? 'expand' : id];   // static, trusted SVG
       b.appendChild(el('span', '', t('ytm_tab_' + id)));
-      b.setAttribute('aria-label', t('ytm_tab_' + id));
       b.addEventListener('click', () => selectTab(id));
       ui.tabs[id] = b; tabs.appendChild(b);
       if (id === 'player') return;
@@ -156,7 +226,8 @@ if (typeof window !== 'undefined') (function () {
     // Fires once on observe, which sets the first layout.
     new ResizeObserver(() => {
       const mode = ytmLayoutFor(mount.clientWidth, mount.clientHeight);
-      if (!mount.clientWidth || mode === ui.mode) return;
+      if (!mount.clientWidth) return;
+      if (mode === ui.mode) { slidePill(ui); return; }
       ui.mode = mode;
       showViews(ui); load();
       scrollToLine(ui, true);
@@ -165,14 +236,13 @@ if (typeof window !== 'undefined') (function () {
 
   // The tab a given tile really shows: some layouts already have the chosen one on
   // screen elsewhere, so they fall through to the next useful one.
-  function tabIn(mode) {
-    if (mode === 'triple') return tab === 'related' ? 'related' : 'queue';
-    if (mode === 'stack') return tab === 'player' ? 'lyrics' : tab;
-    return mode === 'mini' ? 'player' : tab;
+  function tabIn(mode, of = tab) {
+    if (mode === 'triple') return of === 'related' ? 'related' : 'queue';
+    return mode === 'mini' ? 'player' : of;
   }
   function visibleViews(mode) {
     const list = [tabIn(mode)];
-    if (mode !== 'tabs' && mode !== 'mini') list.push('player');
+    if (mode !== 'tabs' && mode !== 'mini' && !list.includes('player')) list.push('player');
     if (mode === 'triple') list.push('lyrics');
     return list;
   }
@@ -184,12 +254,29 @@ if (typeof window !== 'undefined') (function () {
       ui.tabs[id].classList.toggle('is-active', id === active);
       ui.tabs[id].setAttribute('aria-selected', String(id === active));
     });
-    ui.wrap.dataset.mode = ui.mode === 'split' && active === 'player' ? 'full' : ui.mode;
+    const full = (ui.mode === 'split' || ui.mode === 'stack') && active === 'player';
+    ui.wrap.dataset.mode = full ? 'full' : ui.mode;
+    // Beside an open panel the first button is what closes it.
+    const label = t(ui.mode === 'split' || ui.mode === 'stack' ? 'ytm_hide_panel' : 'ytm_tab_player');
+    ui.tabs.player.title = label; ui.tabs.player.setAttribute('aria-label', label);
+    slidePill(ui);
   }
   function selectTab(id) {
-    tab = id; localStorage.setItem(TAB_KEY, id);
-    each(showViews); load();
-    each(ui => scrollToLine(ui, true));
+    const hasPanel = (ui) => ui.mode === 'split' || ui.mode === 'stack';
+    const was = tab;
+    // The tab whose panel is open closes it.
+    const next = id === was && mounts().some(m => hasPanel(m._ui)) ? 'player' : id;
+    if (next === was) return;
+    tab = next;
+    each(ui => {
+      const before = tabIn(ui.mode, was), after = tabIn(ui.mode);
+      if (before === after) return;
+      const opens = before === 'player', closes = after === 'player';
+      if (hasPanel(ui) && (opens || closes)) glide(ui, () => showViews(ui)); else showViews(ui);
+      if (!closes) enter(ui, ui.views[after], opens ? 48 : TABS.indexOf(after) > TABS.indexOf(before) ? 28 : -28, opens ? 120 : 0);
+      scrollToLine(ui, true);
+    });
+    load();
   }
 
   // ── Painting ────────────────────────────────────────────────────────────
@@ -217,16 +304,59 @@ if (typeof window !== 'undefined') (function () {
     ui.other.hidden = !other;
     if (other) setText(ui.other, '⇄ ' + (localizeAppName(refineBrowserApp(other, false)) || other.source));
     const art = song ? ((mediaData && mediaData.thumbnail) || (info && info.art) || '') : '';
-    if (ui.artSrc !== art) {
-      ui.artSrc = art;
-      ui.art.style.backgroundImage = ui.bg.style.backgroundImage = cssUrl(art);
-      ui.art.classList.toggle('has-image', !!art);
-    }
+    setArt(ui, art);
     const playing = !!song && _seek.playing;
-    if (ui.playing !== playing) { ui.playing = playing; ui.play.innerHTML = playing ? ICONS.pause : ICONS.play; }   // static SVG
+    if (ui.playing !== playing) {
+      const first = ui.playing === undefined;
+      ui.playing = playing;
+      ui.play.innerHTML = playing ? ICONS.pause : ICONS.play;   // static SVG
+      ui.wrap.classList.toggle('is-playing', playing);
+      if (!first && canMove(ui)) ui.play.firstChild.animate([{ transform: 'scale(.6)', opacity: 0.3 }, { transform: 'none', opacity: 1 }], { duration: 200, easing: EASE });
+    }
+    // Greyed out once it is known that there is nothing behind it; still answers a tap.
+    const known = !!song && !!info && info.ok;
+    ui.tabs.lyrics.classList.toggle('is-off', known && !(info.found && info.hasLyrics));
+    ui.tabs.related.classList.toggle('is-off', known && !(info.found && info.hasRelated));
     paintSeekBar(ui);
     paintVolume(ui);
   }
+  // Fade a new layer in over the old one, then drop the old one.
+  function swapLayer(ui, box, layer) {
+    const old = Array.from(box.querySelectorAll(':scope > .ytm-layer'));
+    const drop = () => old.forEach(n => n.remove());
+    if (layer) box.appendChild(layer);
+    if (!canMove(ui)) { drop(); return; }
+    if (layer) layer.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 450, easing: 'ease-out' }).onfinish = drop;
+    else old.forEach(n => { n.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 300 }).onfinish = () => n.remove(); });
+  }
+  function setArt(ui, art) {
+    if (ui.artSrc === art) return;
+    clearTimeout(ui.artTimer);
+    // Windows often reports a new song before its cover: hold the old one briefly
+    // instead of blinking through the placeholder.
+    if (!art && ui.artSrc) {
+      ui.artTimer = setTimeout(() => { ui.artSrc = ''; showArt(ui, null); }, 1500);
+      return;
+    }
+    ui.artSrc = art;
+    if (!art) return;
+    const img = new Image();
+    img.src = art;
+    img.decode().then(() => { if (ui.artSrc === art) showArt(ui, img); }, () => { if (ui.artSrc === art) showArt(ui, null); });
+  }
+  function showArt(ui, img) {
+    ui.art.classList.toggle('has-image', !!img);
+    if (!img) { swapLayer(ui, ui.art, null); swapLayer(ui, ui.bg, null); return; }
+    img.className = 'ytm-layer'; img.alt = ''; img.draggable = false;
+    // The backdrop is blurred once, into a thumbnail that is then stretched. A CSS blur
+    // of the full cover costs the graphics card far more for the same look.
+    const small = el('canvas', 'ytm-layer'); small.width = small.height = 64;
+    const c = small.getContext('2d');
+    c.filter = 'blur(7px) saturate(1.5) brightness(0.5)';
+    c.drawImage(img, -12, -12, 88, 88);
+    swapLayer(ui, ui.art, img); swapLayer(ui, ui.bg, small);
+  }
+
   function paintVolume(ui) {
     ui.volBtn.hidden = !volume;
     if (!volume) { ui.wrap.classList.remove('vol-open'); ui.volBtn.classList.remove('is-active'); return; }
@@ -376,7 +506,7 @@ if (typeof window !== 'undefined') (function () {
     const shown = tiles().filter(isShown).map(x => x.querySelector('.ytm-mount')).filter(m => m && m._ui && m._ui.mode);
     if (!shown.length || !song || !mediaData.siteChecked) return;
     const wants = new Set(shown.flatMap(m => visibleViews(m._ui.mode)));
-    if (wants.size === 1 && wants.has('player')) return;
+    if (shown.every(m => m._ui.mode === 'mini')) return;
     const at = song;
     const ours = () => song === at;
     if (!info) {
@@ -415,7 +545,11 @@ if (typeof window !== 'undefined') (function () {
   function sync() {
     if (!tiles().length) return;
     const m = hasActiveMedia() && isYouTubeMusic(mediaData) ? mediaData : null;
+    const was = on;
     on = !!m && !!cleanTitle(m.title);
+    if (was && !on) offAt = Date.now();
+    const starts = on && !was;
+    if (starts && tab !== 'player' && Date.now() - offAt > FRESH_START_MS) { tab = 'player'; each(showViews); }
     tiles().forEach(x => x.classList.toggle('ytm-on', on));
     const title = m ? cleanTitle(m.title) : '';
     const key = title ? title + '|' + (m.artist || '') : '';
@@ -426,6 +560,10 @@ if (typeof window !== 'undefined') (function () {
     }
     syncClock(changed);
     each(paintPlayer);
+    if (starts) each(ui => { if (canMove(ui)) ui.wrap.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 350, easing: 'ease-out' }); });
+    else if (changed && song) each(ui => {
+      if (canMove(ui)) ui.text.animate([{ opacity: 0, transform: 'translateY(10px)' }, { opacity: 1, transform: 'none' }], { duration: 380, easing: EASE });
+    });
     if (changed) paintViews();
     load(); setTicker();
   }

@@ -360,6 +360,7 @@ const HELPER_EXE = path.join(__dirname, 'helper', 'xenon-helper.exe');
 const CPU_TEMP_SCRIPT = path.join(__dirname, 'cpu-temp.ps1');
 const GPU_SCRIPT = path.join(__dirname, 'gpu.ps1');
 const NETWORK_SCRIPT = path.join(__dirname, 'network.ps1');
+const DATA_USAGE_SCRIPT = path.join(__dirname, 'data-usage.ps1');
 const WINDOWS_SCRIPT = path.join(__dirname, 'windows.ps1');
 const DECK_ACTIONS_SCRIPT = path.join(__dirname, 'deck-actions.ps1');
 const DECK_HOTKEY_SCRIPT = path.join(__dirname, 'deck-hotkey.ps1');
@@ -2878,6 +2879,27 @@ async function _getNetworkInfoRaw() {
     downloadBps: downBps,
     uploadBps: upBps,
   };
+}
+
+// Data used per day over the last weeks, as Windows itself counts it. The read takes
+// about 2 s in a process of its own, so it is kept for 10 minutes and only made when a
+// dashboard asks. A failed read is retried after a minute; old figures stand meanwhile.
+const DATA_USAGE_TTL_MS = 10 * 60 * 1000;
+let _dataUsage = { days: null, next: 0, pending: null };
+async function getDataUsage() {
+  if (Date.now() < _dataUsage.next) return _dataUsage.days;
+  if (!_dataUsage.pending) {
+    _dataUsage.pending = runPowerShellScript(DATA_USAGE_SCRIPT, [], 20000)
+      .then(days => {
+        if (!Array.isArray(days)) throw new Error('unexpected data usage reply');
+        _dataUsage.days = days;
+        _dataUsage.next = Date.now() + DATA_USAGE_TTL_MS;
+      })
+      .catch(() => { _dataUsage.next = Date.now() + 60 * 1000; })
+      .finally(() => { _dataUsage.pending = null; });
+  }
+  await _dataUsage.pending;
+  return _dataUsage.days;
 }
 
 // Sticky per-track album art. SMTC — browser/YouTube sessions especially —
@@ -8927,6 +8949,8 @@ const server = http.createServer(async (req, res) => {
     try   { json(await getSystemInfo()); }
     catch (e) { err500(e.message); }
 
+  } else if (reqPath === '/network/usage' && req.method === 'GET') {
+    json({ days: await getDataUsage() });
   } else if (reqPath === '/network' && req.method === 'GET') {
     try   { json(await getNetworkInfo()); }
     catch (e) { err500(e.message); }

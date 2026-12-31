@@ -1774,6 +1774,11 @@ const i18n = {
     'remote.widget_disabled': 'Controllo remoto non attivo — abilitalo in Impostazioni',
   },
   en: {
+    // Data used, on the network card (other languages fall back to these)
+    net_usage_day: 'Today',
+    net_usage_week: 'Week',
+    net_usage_month: 'Month',
+    ytm_hide_panel: 'Hide panel',
     // YouTube Music tile (other languages fall back to these)
     ytm_tab_player: 'Player',
     ytm_tab_lyrics: 'Lyrics',

@@ -644,7 +644,7 @@
             </div>
             <div class="circle-sub" data-sf="ram-circle-name">--</div>
           </div>
-          <div class="stat-box-circle" data-system-card="net">
+          <div class="stat-box-circle" data-system-card="net" role="button" tabindex="0" onclick="cycleUsagePeriod()">
             <div class="circle-title">NET</div>
             <div class="net-card">
               <div class="circle-val-net net-down" data-sf="net-circle-pri-down">↓ --</div>
@@ -655,6 +655,7 @@
                 <path class="net-line net-down" data-sf="net-graph-down-line" />
                 <path class="net-line net-up" data-sf="net-graph-up-line" />
               </svg>
+              <div class="net-usage"><span data-sf="net-usage-label"></span><b data-sf="net-usage-value">--</b></div>
             </div>
           </div>
         </div>

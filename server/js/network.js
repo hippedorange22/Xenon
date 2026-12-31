@@ -81,6 +81,55 @@ function paintNetGraph(root) {
   });
 }
 
+// ── Data used today / this week / this month ────────────────────────────────
+const USAGE_PERIODS = ['month', 'week', 'day'];
+const USAGE_KEY = 'xeneonedge.netUsagePeriod.v1';
+const USAGE_REFRESH_MS = 10 * 60 * 1000;
+let usagePeriod = 'month';
+try { const saved = localStorage.getItem(USAGE_KEY); if (USAGE_PERIODS.includes(saved)) usagePeriod = saved; } catch { /* default */ }
+let usageDays = null;      // [{ date: 'YYYY-MM-DD', rx, tx }], oldest first
+let usageAskedAt = 0;
+
+// Pure: bytes used in the calendar day, week or month that `now` falls in.
+function sumUsage(days, period, now, weekStart) {
+  const from = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if (period === 'week') from.setDate(from.getDate() - (from.getDay() - weekStart + 7) % 7);
+  else if (period === 'month') from.setDate(1);
+  const two = (n) => String(n).padStart(2, '0');
+  const first = from.getFullYear() + '-' + two(from.getMonth() + 1) + '-' + two(from.getDate());
+  return days.reduce((sum, d) => d.date >= first ? sum + d.rx + d.tx : sum, 0);
+}
+
+function paintUsage(root) {
+  const label = sf(root, 'net-usage-label'), value = sf(root, 'net-usage-value');
+  if (!label || !value) return;
+  label.textContent = t('net_usage_' + usagePeriod);
+  value.textContent = usageDays ? formatBytes(sumUsage(usageDays, usagePeriod, new Date(), calendarWeekStart())) : '--';
+}
+const eachSystem = (fn) => { if (window.DashboardGrid && window.DashboardGrid.forEachInstance) window.DashboardGrid.forEachInstance('system', fn); };
+
+function cycleUsagePeriod() {
+  usagePeriod = USAGE_PERIODS[(USAGE_PERIODS.indexOf(usagePeriod) + 1) % USAGE_PERIODS.length];
+  try { localStorage.setItem(USAGE_KEY, usagePeriod); } catch { /* this session only */ }
+  eachSystem(root => {
+    paintUsage(root);
+    const row = root.querySelector('.net-usage');
+    if (row && !document.body.classList.contains('perf-mode') && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      row.animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 220, easing: 'cubic-bezier(.2,.8,.2,1)' });
+    }
+  });
+}
+
+// Rides on the network poll, which only runs while a System tile is on screen.
+async function refreshUsage() {
+  if (sysMonitorView !== 'circles' || Date.now() - usageAskedAt < USAGE_REFRESH_MS) return;
+  usageAskedAt = Date.now();
+  const r = await apiJson('/network/usage');
+  if (r && Array.isArray(r.days)) usageDays = r.days;
+  else usageAskedAt = Date.now() - USAGE_REFRESH_MS + 60 * 1000;   // try again in a minute
+  eachSystem(paintUsage);
+}
+
 function applyNetworkInto(root, data) {
   const ping = data.ping;
   const lat  = data.latency;
@@ -124,6 +173,7 @@ function applyNetworkInto(root, data) {
   set('net-circle-pri-down', '↓ ' + dn.value + ' ' + dn.unit);
   set('net-circle-pri-up', '↑ ' + up.value + ' ' + up.unit);
   paintNetGraph(root);
+  paintUsage(root);
 }
 
 function applyNetwork(data) {
@@ -143,6 +193,7 @@ async function fetchNetwork() {
   const sys = Array.from(document.querySelectorAll('[data-dashboard-widget="system"]'));
   if (sys.length && !sys.some(onVisiblePage)) return;
   fetchingNetwork = true;
+  refreshUsage();
   try {
     const res = await fetch(SERVER + '/network');
     if (!res.ok) throw new Error('Network unavailable');
