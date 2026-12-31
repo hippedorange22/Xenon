@@ -172,6 +172,9 @@ function applyNetworkInto(root, data) {
   const set = (name, text) => { const el = sf(root, name); if (el) el.textContent = text; };
   set('net-circle-pri-down', '↓ ' + dn.value + ' ' + dn.unit);
   set('net-circle-pri-up', '↑ ' + up.value + ' ' + up.unit);
+  set('net-fact-ping', ping == null ? '--' : ping + ' ms');
+  const fpsFact = sf(root, 'net-fact-fps');
+  if (fpsFact) { fpsFact.hidden = fps == null; set('net-fact-fps-value', fps == null ? '' : String(Math.round(fps))); }
   paintNetGraph(root);
   paintUsage(root);
 }

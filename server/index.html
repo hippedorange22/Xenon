@@ -602,60 +602,70 @@
           </div>
         </div>
         <div class="system-grid-circles" id="sys-grid-circles" hidden>
-          <div class="stat-box-circle" data-system-card="cpu" role="button" tabindex="0" onclick="cycleCircleMetric('cpu')">
-            <div class="circle-title">CPU</div>
-            <div class="circle-chart-container">
-              <svg class="circle-chart" viewBox="0 0 36 36">
-                <path class="circle-bg" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
-                <path class="circle-fill cpu-fill" data-sf="cpu-circle-path" stroke-dasharray="0, 100" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
+          <div class="stat-box-circle dial-card" data-system-card="cpu" role="button" tabindex="0" onclick="cycleCircleMetric('cpu')">
+            <div class="dial">
+              <svg viewBox="0 0 100 88" aria-hidden="true">
+                <path class="dial-bg" pathLength="100" d="M17.8 82.2 A45.5 45.5 0 1 1 82.2 82.2" />
+                <path class="dial-fill cpu-fill" data-sf="cpu-circle-path" pathLength="100" stroke-dasharray="0 200" d="M17.8 82.2 A45.5 45.5 0 1 1 82.2 82.2" />
+                <path class="dial-bg dial-heat" pathLength="100" d="M23.1 76.9 A38 38 0 1 1 76.9 76.9" />
+                <path class="dial-fill dial-heat" data-sf="cpu-circle-heat" pathLength="100" stroke-dasharray="0 200" d="M23.1 76.9 A38 38 0 1 1 76.9 76.9" />
               </svg>
-              <div class="circle-content">
-                <div class="circle-val-pri" data-sf="cpu-circle-pri">--%</div>
-                <div class="circle-val-sec" data-sf="cpu-circle-sec">--°C</div>
+              <div class="dial-text">
+                <span class="dial-title">CPU</span>
+                <span class="circle-val-pri" data-sf="cpu-circle-pri">--%</span>
+                <span class="circle-val-sec" data-sf="cpu-circle-sec"></span>
+              </div>
+              <span class="dial-name" data-sf="cpu-circle-name">--</span>
+            </div>
+          </div>
+          <div class="stat-box-circle dial-card" data-system-card="gpu" role="button" tabindex="0" onclick="cycleCircleMetric('gpu')">
+            <div class="dial">
+              <svg viewBox="0 0 100 88" aria-hidden="true">
+                <path class="dial-bg" pathLength="100" d="M17.8 82.2 A45.5 45.5 0 1 1 82.2 82.2" />
+                <path class="dial-fill gpu-fill" data-sf="gpu-circle-path" pathLength="100" stroke-dasharray="0 200" d="M17.8 82.2 A45.5 45.5 0 1 1 82.2 82.2" />
+                <path class="dial-bg dial-heat" pathLength="100" d="M23.1 76.9 A38 38 0 1 1 76.9 76.9" />
+                <path class="dial-fill dial-heat" data-sf="gpu-circle-heat" pathLength="100" stroke-dasharray="0 200" d="M23.1 76.9 A38 38 0 1 1 76.9 76.9" />
+              </svg>
+              <div class="dial-text">
+                <span class="dial-title">GPU</span>
+                <span class="circle-val-pri" data-sf="gpu-circle-pri">--%</span>
+                <span class="circle-val-sec" data-sf="gpu-circle-sec"></span>
+              </div>
+              <span class="dial-name" data-sf="gpu-circle-name">--</span>
+            </div>
+          </div>
+          <div class="stat-box-circle mem-card" data-system-card="ram">
+            <div class="meters">
+              <div class="meter" data-sf="ram-meter">
+                <div class="meter-head"><span>RAM</span><b data-sf="ram-meter-pct">--%</b></div>
+                <div class="meter-track"><i class="ram-meter-fill" data-sf="ram-meter-fill"></i></div>
+                <div class="meter-sub" data-sf="ram-meter-sub">--</div>
+              </div>
+              <div class="meter" data-sf="vram-meter">
+                <div class="meter-head"><span>VRAM</span><b data-sf="vram-meter-pct">--%</b></div>
+                <div class="meter-track"><i class="vram-meter-fill" data-sf="vram-meter-fill"></i></div>
+                <div class="meter-sub" data-sf="vram-meter-sub">--</div>
               </div>
             </div>
-            <div class="circle-sub" data-sf="cpu-circle-name">--</div>
+            <div class="meters drives" data-sf="drive-meters"></div>
           </div>
-          <div class="stat-box-circle" data-system-card="gpu" role="button" tabindex="0" onclick="cycleCircleMetric('gpu')">
-            <div class="circle-title">GPU</div>
-            <div class="circle-chart-container">
-              <svg class="circle-chart" viewBox="0 0 36 36">
-                <path class="circle-bg" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
-                <path class="circle-fill gpu-fill" data-sf="gpu-circle-path" stroke-dasharray="0, 100" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
-              </svg>
-              <div class="circle-content">
-                <div class="circle-val-pri" data-sf="gpu-circle-pri">--%</div>
-                <div class="circle-val-sec" data-sf="gpu-circle-sec">--°C</div>
+          <div class="stat-box-circle net-card" data-system-card="net" role="button" tabindex="0" onclick="cycleUsagePeriod()">
+            <div class="net-top">
+              <div class="net-speeds">
+                <div class="circle-val-net net-down" data-sf="net-circle-pri-down">↓ --</div>
+                <div class="circle-val-net net-up" data-sf="net-circle-pri-up">↑ --</div>
               </div>
-            </div>
-            <div class="circle-sub" data-sf="gpu-circle-name">--</div>
-          </div>
-          <div class="stat-box-circle" data-system-card="ram">
-            <div class="circle-title">RAM</div>
-            <div class="circle-chart-container">
-              <svg class="circle-chart" viewBox="0 0 36 36">
-                <path class="circle-bg" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
-                <path class="circle-fill ram-fill" data-sf="ram-circle-path" stroke-dasharray="0, 100" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
-              </svg>
-              <div class="circle-content">
-                <div class="circle-val-pri" data-sf="ram-circle-pri">--%</div>
-                <div class="circle-val-sec" data-sf="ram-circle-sec">-- GB</div>
-              </div>
-            </div>
-            <div class="circle-sub" data-sf="ram-circle-name">--</div>
-          </div>
-          <div class="stat-box-circle" data-system-card="net" role="button" tabindex="0" onclick="cycleUsagePeriod()">
-            <div class="circle-title">NET</div>
-            <div class="net-card">
-              <div class="circle-val-net net-down" data-sf="net-circle-pri-down">↓ --</div>
-              <div class="circle-val-net net-up" data-sf="net-circle-pri-up">↑ --</div>
               <svg class="net-graph" viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true">
                 <path class="net-area net-down" data-sf="net-graph-down-area" />
                 <path class="net-area net-up" data-sf="net-graph-up-area" />
                 <path class="net-line net-down" data-sf="net-graph-down-line" />
                 <path class="net-line net-up" data-sf="net-graph-up-line" />
               </svg>
-              <div class="net-usage"><span data-sf="net-usage-label"></span><b data-sf="net-usage-value">--</b></div>
+            </div>
+            <div class="net-facts">
+              <span class="net-usage"><span data-sf="net-usage-label"></span> <b data-sf="net-usage-value">--</b></span>
+              <span data-sf="net-fact-fps" hidden>FPS <b data-sf="net-fact-fps-value"></b></span>
+              <span><span data-i18n="net_ping">PING</span> <b data-sf="net-fact-ping">--</b></span>
             </div>
           </div>
         </div>

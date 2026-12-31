@@ -39,14 +39,51 @@ function applyCircleInto(root, card, usage, temp, name) {
   const heat = hasTemp ? Math.round(temp) + '°C' : '';
   set('pri', showTemp ? heat : load);
   set('sec', showTemp ? load : heat);
-  // The maker's name is dropped: the model is what tells parts apart, and it has to fit.
-  set('name', (name || '--').replace(/^(AMD|NVIDIA|Intel)\s+/i, ''));
-  const path = sf(root, card + '-circle-path');
-  if (!path) return;
-  const pct = showTemp ? temp : (Number.isFinite(usage) ? usage : 0);
-  path.style.strokeDasharray = `${Math.max(0, Math.min(100, pct))}, 100`;
-  const box = path.closest('.stat-box-circle');
-  if (box) box.dataset.heat = !showTemp ? '' : temp >= 88 ? 'hot' : temp >= 80 ? 'warm' : '';
+  set('name', shortHwName(name).replace(/^(AMD|NVIDIA|Intel)\s+/i, '').replace(/^(Ryzen( \d)?|Core)\s+/i, '') || '--');
+  // Outer ring is load, inner ring is temperature, whichever number leads.
+  const dash = (field, pct) => { const p = sf(root, card + '-circle-' + field); if (p) { p.style.strokeDasharray = Math.max(0, Math.min(100, pct)) + ' 200'; p.style.opacity = pct > 0 ? 1 : 0; } return p; };
+  dash('path', Number.isFinite(usage) ? usage : 0);
+  const ring = dash('heat', hasTemp ? temp : 0);
+  const box = ring && ring.closest('.stat-box-circle');
+  if (box) box.dataset.heat = !hasTemp ? '' : temp >= 88 ? 'hot' : temp >= 80 ? 'warm' : '';
+}
+
+function applyMeterInto(root, key, used, total) {
+  const box = sf(root, key + '-meter');
+  if (!box) return;
+  const known = Number.isFinite(used) && total > 0;
+  box.hidden = !known;
+  if (!known) return;
+  const pct = Math.round(used / total * 100);
+  sf(root, key + '-meter-pct').textContent = pct + '%';
+  const a = formatBytes(used), b = formatBytes(total), unit = b.slice(b.lastIndexOf(' '));
+  sf(root, key + '-meter-sub').textContent = (a.endsWith(unit) ? a.slice(0, -unit.length) : a) + ' / ' + b;
+  sf(root, key + '-meter-fill').style.transform = 'scaleX(' + Math.min(1, used / total) + ')';
+}
+
+// Pure: the drives worth a place on the card. Boot and recovery partitions of a few
+// hundred MB are left out.
+function meterDrives(disks) {
+  return (disks || []).filter(d => d.total >= 2 ** 30).slice(0, 4)
+    .map(d => ({ name: d.drive, free: d.free, pct: d.percent, level: d.percent >= 97 ? 'hot' : d.percent >= 90 ? 'warm' : '' }));
+}
+function applyDrivesInto(root, disks) {
+  const box = sf(root, 'drive-meters');
+  if (!box) return;
+  const drives = meterDrives(disks);
+  const key = JSON.stringify(drives.map(d => [d.name, formatBytes(d.free), d.pct]));
+  if (box.dataset.key === key) return;      // drives rarely change; the readings come every few seconds
+  box.dataset.key = key;
+  box.hidden = !drives.length;
+  box.replaceChildren(...drives.map(d => {
+    const mk = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text) n.textContent = text; return n; };
+    const m = mk('div', 'meter'); m.dataset.level = d.level;
+    const track = mk('div', 'meter-track'), fill = mk('i'); fill.style.transform = 'scaleX(' + d.pct / 100 + ')'; track.append(fill);
+    const head = mk('div', 'meter-head'); head.append(mk('span', '', d.name), mk('b', '', d.pct + '%'));
+    const sub = mk('div', 'meter-sub', formatBytes(d.free)); sub.append(mk('span', 'meter-word', ' ' + t('gb_free')));
+    m.append(head, track, sub);
+    return m;
+  }));
 }
 
 function cycleDisk() {
@@ -207,12 +244,10 @@ function applySystemInto(root, data) {
 
   // The reading inside the ring is what is used; under it, what is installed. Windows
   // reports a little less than the sticks add up to, hence the rounding.
-  const ramTotal = data.memory ? Math.round(data.memory.total / 1073741824) + ' GB' : '';
-  set('ram-circle-name', [ramTotal, ramDetail.type || 'RAM'].filter(Boolean).join(' '));
-  set('ram-circle-pri', ram + '%');
-  set('ram-circle-sec', data.memory ? formatBytes(data.memory.used) : '');
-  const ramCirclePath = sf(root, 'ram-circle-path');
-  if (ramCirclePath) ramCirclePath.style.strokeDasharray = `${Math.max(0, Math.min(100, ram))}, 100`;
+  const mem = data.memory || {};
+  applyMeterInto(root, 'ram', Number(mem.used), Number(mem.total));
+  applyMeterInto(root, 'vram', vramUsed, vramTotal);
+  applyDrivesInto(root, data.disks);
 }
 
 function applySystem(data) {

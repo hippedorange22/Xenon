@@ -506,90 +506,6 @@
   transform: none;
 }
 
-.circle-title {
-  color: #a9b8b2;
-  font-size: 14px;
-  font-weight: 850;
-  letter-spacing: 1px;
-  margin-bottom: 8px;
-  text-transform: uppercase;
-}
-
-.circle-sub {
-  margin-top: 10px;
-  color: var(--muted-text);
-  font-size: 11px;
-  font-weight: 700;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 100%;
-}
-
-.circle-chart-container {
-  position: relative;
-  width: 120px;
-  height: 120px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.circle-chart {
-  width: 100%;
-  height: 100%;
-  transform: rotate(180deg); /* Start from bottom, or rotate(-90deg) to start from top. Let's do top */
-}
-.circle-chart { transform: rotate(-90deg); }
-
-.circle-bg {
-  fill: none;
-  stroke: rgba(255,255,255,0.05);
-  stroke-width: 2.5;
-}
-
-.circle-fill {
-  fill: none;
-  stroke-width: 2.5;
-  stroke-linecap: round;
-  transition: stroke-dasharray 0.5s ease-out;
-}
-
-/* Vibrant colors for the circles */
-.cpu-fill { stroke: var(--green); }
-.gpu-fill { stroke: #4c8cff; }
-.ram-fill { stroke: #ffb74d; }
-
-.circle-content {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  pointer-events: none;
-}
-
-.circle-val-pri {
-  font-size: 26px;
-  font-weight: 900;
-  color: #fff;
-  line-height: 1.1;
-  font-variant-numeric: tabular-nums;
-  text-shadow: 0 2px 4px rgba(0,0,0,0.5);
-}
-
-.circle-val-sec {
-  font-size: 13px;
-  font-weight: 800;
-  color: #c0cac6;
-  margin-top: 2px;
-  font-variant-numeric: tabular-nums;
-}
-
 /* Compact tabs when in circles view */
 .system-tabs.is-circles .system-tabs-left {
   flex-wrap: nowrap !important;
@@ -634,71 +550,84 @@
   .system-block .sys-tab { width: 38px; }
   .system-block .sys-optimize-btn { width: 42px; }
   .system-block .sys-view-btn.active { display: none; }
-  .stat-box-circle { padding: 6px; }
   .system-block .stat-head-name { display: none; }
 }
 @container systile (max-width: 440px) {
   .system-block .sys-uptime { display: none; }
 }
 
+/* Two dials, then memory and drives, then network. */
 .system-grid-circles {
   flex: 1 1 0;
   min-height: 0;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  grid-auto-rows: minmax(0, 1fr);
-  gap: 8px;
+  grid-template: "cpu gpu" minmax(0, 1.35fr) "mem mem" auto "net net" minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1fr);
+  gap: 6px;
   padding-bottom: 0;
 }
 @container systile (min-aspect-ratio: 2/1) {
-  .system-grid-circles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .system-grid-circles { grid-template: "cpu gpu mem net" minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.9fr) minmax(0, 1.4fr); }
 }
 @container systile (max-aspect-ratio: 1/2) {
-  .system-grid-circles { grid-template-columns: minmax(0, 1fr); }
+  .system-grid-circles { grid-template: "cpu" minmax(0, 1fr) "gpu" minmax(0, 1fr) "mem" auto "net" minmax(0, 0.8fr) / minmax(0, 1fr); }
+  .meter-word { display: none; }
+  .meters { gap: 9px; }
 }
+.stat-box-circle[data-system-card="cpu"] { grid-area: cpu; }
+.stat-box-circle[data-system-card="gpu"] { grid-area: gpu; }
+.stat-box-circle[data-system-card="ram"] { grid-area: mem; }
+.stat-box-circle[data-system-card="net"] { grid-area: net; }
 
-.stat-box-circle {
-  container: ringcard / size;
-  position: relative;
-  min-width: 0;
-  min-height: 0;
-  padding: 8px;
-  overflow: hidden;
-}
+.stat-box-circle { position: relative; min-width: 0; min-height: 0; padding: 8px 10px; overflow: hidden; }
 .stat-box-circle:active[role="button"] { transform: scale(0.97); }
 .stat-box-circle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.stat-box-circle .circle-chart-container {
-  --ring: min(100cqw, calc(100cqh - 18px));
-  width: var(--ring);
-  height: var(--ring);
-  flex: 0 0 auto;
-}
-.stat-box-circle .circle-title {
-  position: absolute;
-  top: 8px;
-  left: 12px;
-  margin: 0;
-  font-size: 14px;
-  z-index: 1;
-}
-.stat-box-circle .circle-sub { margin-top: 4px; font-size: 12px; line-height: 14px; }
-.circle-bg, .circle-fill { stroke-width: 3; }
-.circle-bg { stroke: rgba(255,255,255,0.09); }
-.circle-val-pri { font-size: calc(var(--ring) * 0.25); }
-.circle-val-sec { font-size: max(13px, calc(var(--ring) * 0.13)); }
-.circle-val-net { font-size: max(12px, calc(var(--ring) * 0.115)); line-height: 1.45; font-weight: 900; color: #fff; white-space: nowrap; font-variant-numeric: tabular-nums; }
-/* Network has no natural 100%, so its card is a graph of the last two minutes. */
-.net-card { flex: 1 1 0; align-self: stretch; min-height: 0; margin-top: 22px; display: flex; flex-direction: column; }
-.net-card .circle-val-net { font-size: clamp(12px, 12cqw, 19px); line-height: 1.3; padding-left: 4px; }
+
+/* Dial: outer ring load, inner ring temperature, the part's name in the opening. */
+.dial-card { container: dialcard / size; padding: 5px; }
+.dial { --d: min(100cqw, calc(100cqh / 0.9)); position: relative; width: var(--d); height: calc(var(--d) * 0.9); flex: 0 0 auto; }
+.dial svg { display: block; width: 100%; height: auto; }
+.dial-bg, .dial-fill { fill: none; stroke-linecap: round; stroke-width: 7; }
+.dial-bg { stroke: rgba(255,255,255,0.09); }
+.dial-heat { stroke-width: 4; }
+.dial-fill { transition: stroke-dasharray 0.5s ease-out, stroke 0.3s ease; }
+.cpu-fill { stroke: var(--green); }
+.gpu-fill { stroke: #4c8cff; }
+.dial-fill.dial-heat { stroke: #d5dedb; }
+[data-heat="warm"] .dial-fill.dial-heat { stroke: var(--amber); }
+[data-heat="hot"] .dial-fill.dial-heat { stroke: var(--red); }
+.dial-text { position: absolute; inset: 3% 0 5%; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.1; pointer-events: none; font-variant-numeric: tabular-nums; }
+.dial-title { color: #a9b8b2; font-size: max(12px, calc(var(--d) * 0.1)); font-weight: 850; letter-spacing: 0.8px; }
+.circle-val-pri { color: #fff; font-size: calc(var(--d) * 0.205); font-weight: 900; }
+.circle-val-sec { color: #c8d2ce; font-size: max(12px, calc(var(--d) * 0.115)); font-weight: 800; }
+.dial-name { position: absolute; left: 20%; right: 20%; bottom: 0; text-align: center; color: #a9b8b2; font-size: 12px; line-height: 14px; font-weight: 750; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Memory and drives */
+.mem-card { align-items: stretch; gap: 7px; }
+.meters { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 12px; }
+.meters[hidden], .meter[hidden] { display: none; }
+.meter-head { display: flex; justify-content: space-between; align-items: baseline; gap: 4px; font-size: 13px; line-height: 16px; font-weight: 800; color: #a9b8b2; white-space: nowrap; }
+.meter-head b { color: #fff; font-weight: 850; font-variant-numeric: tabular-nums; }
+.meter-track { height: 6px; margin: 3px 0; border-radius: 3px; background: rgba(255,255,255,0.09); overflow: hidden; }
+.meter-track i { display: block; height: 100%; border-radius: 3px; background: #8fa39c; transform-origin: 0 50%; transition: transform 0.5s ease-out; }
+.meter-track .ram-meter-fill { background: #ffb74d; }
+.meter-track .vram-meter-fill { background: #4c8cff; }
+.meter[data-level="warm"] i { background: var(--amber); }
+.meter[data-level="hot"] i { background: var(--red); }
+.meter-sub { font-size: 12px; line-height: 14px; font-weight: 700; color: #a9b8b2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+
+/* Network has no natural 100%, so it is a graph of the last two minutes. */
+.net-card { align-items: stretch; justify-content: stretch; gap: 5px; }
+.net-top { flex: 1 1 0; min-height: 0; display: flex; gap: 10px; }
+.net-speeds { flex: 0 0 auto; min-width: 92px; display: flex; flex-direction: column; justify-content: center; }
+.circle-val-net { font-size: 14px; line-height: 1.45; font-weight: 900; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .net-card .net-down { color: #b794ff; }
 .net-card .net-up { color: #4cc9e8; }
-.net-graph { flex: 1 1 0; min-height: 0; width: 100%; margin-top: 6px; border-bottom: 1px solid rgba(255,255,255,0.14); }
-.net-usage { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; padding: 5px 4px 0; font-size: clamp(12px, 11cqw, 16px); line-height: 1.25; white-space: nowrap; }
-.net-usage span { color: #a9b8b2; font-weight: 700; }
-.net-usage b { color: #fff; font-weight: 800; font-variant-numeric: tabular-nums; }
+.net-graph { flex: 1 1 0; min-width: 0; height: 100%; border-bottom: 1px solid rgba(255,255,255,0.14); }
 .net-area { fill: currentColor; opacity: 0.16; }
 .net-line { fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
-.stat-box-circle[data-heat="warm"] .circle-fill { stroke: var(--amber); }
-.stat-box-circle[data-heat="hot"] .circle-fill { stroke: var(--red); }
+.net-facts { flex: 0 0 auto; display: flex; justify-content: space-between; gap: 8px; font-size: 12px; line-height: 15px; font-weight: 700; color: #a9b8b2; white-space: nowrap; }
+.net-facts [hidden] { display: none; }
+.net-facts b { color: #fff; font-weight: 800; font-variant-numeric: tabular-nums; }
+.net-usage { display: inline-block; }
 
 @media (hover: none) {
   .stat-box-circle:hover {
