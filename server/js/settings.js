@@ -207,6 +207,7 @@ const DEFAULT_HUB_SETTINGS = Object.freeze({
   },
   clockFormat: 'auto', // 'auto' | '12' | '24' — auto follows the UI language (en → 12h)
   weekStart: 'mon', // 'mon' | 'sun' — calendar first day of week
+  musicVisualizer: false, // waves behind the tiles while music plays
   systemTopBar: false, // System tile: row of tabs and view buttons
   systemDrives: false, // System tile: free space per drive
   swipeNavigation: true, // drag / finger-swipe to change dashboard page (touchscreen-friendly)
@@ -1107,6 +1108,7 @@ function normalizeSettings(source) {
     topbarClock: normalizeTopbarClock(value.topbarClock),
     clockFormat: ['auto', '12', '24'].includes(value.clockFormat) ? value.clockFormat : DEFAULT_HUB_SETTINGS.clockFormat,
     weekStart: ['mon', 'sun'].includes(value.weekStart) ? value.weekStart : DEFAULT_HUB_SETTINGS.weekStart,
+    musicVisualizer: value.musicVisualizer === true,
     systemTopBar: value.systemTopBar === true,
     systemDrives: value.systemDrives === true,
     swipeNavigation: value.swipeNavigation !== false,
@@ -2809,6 +2811,7 @@ function applyThemeSurfaceTokens(root, retro) {
 
 function applyHubSettings() {
   syncSystemTileControls();
+  syncMusicVisualizer();
   hubSettings = normalizeSettings(hubSettings);
   // Restore the persisted language from server settings (covers browser-storage resets on PC restart)
   if (hubSettings.language && typeof setLang === 'function') setLang(hubSettings.language);
@@ -5553,6 +5556,17 @@ function syncAutoOpenBrowserControl() {
 // Reflects the checkbox and re-applies the gesture on the pager (native
 // horizontal scroll + JS drag-pan). Default on; disabling keeps dot/keyboard
 // navigation working.
+function syncMusicVisualizer() {
+  if ($('settings-music-viz')) $('settings-music-viz').checked = hubSettings.musicVisualizer === true;
+  if (window.MusicVisualizer) MusicVisualizer.sync();
+}
+function updateMusicVisualizer(checked) {
+  hubSettings = normalizeSettings({ ...hubSettings, musicVisualizer: checked === true });
+  saveHubSettings();
+  syncMusicVisualizer();
+  setSettingsStatus('settings_saved', 'ok');
+}
+
 function syncSystemTileControls() {
   const bar = hubSettings.systemTopBar === true, drives = hubSettings.systemDrives === true;
   document.body.classList.toggle('sys-no-bar', !bar);

@@ -12,6 +12,7 @@ namespace XenonHelper;
 //   windows <verb> [hwnd]  — one-shot app-switcher tool (protocol of windows.ps1)
 //   screen-serve           — GDI capture host for the Second-screen tile (ScreenHost)
 //   notifications-serve [ms] — Windows notification mirror (NotificationHost)
+//   audio-serve            — loudness per frequency band of the sound output (AudioHost)
 //
 // media-serve protocol (one message per line, both directions):
 //   stdin  : {"id":N,"action":"info","preferredSource":"..."}
@@ -48,12 +49,14 @@ internal static class Program
                 return WindowsTool.Run(args);
             case "screen-serve":
                 return ScreenHost.Run();
+            case "audio-serve":
+                return AudioHost.Run();
             case "notifications-serve":
                 var notifMs = 2000;
                 if (args.Length > 1 && int.TryParse(args[1], out var notifParsed) && notifParsed >= 500) notifMs = notifParsed;
                 return await NotificationHost.RunAsync(notifMs);
             default:
-                Console.Error.WriteLine("usage: xenon-helper media-serve | foreground-serve [intervalMs] | windows list|focus|close [hwnd] | screen-serve | notifications-serve [intervalMs]");
+                Console.Error.WriteLine("usage: xenon-helper media-serve | foreground-serve [intervalMs] | windows list|focus|close [hwnd] | screen-serve | notifications-serve [intervalMs] | audio-serve");
                 return 2;
         }
     }

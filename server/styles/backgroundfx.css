@@ -362,3 +362,19 @@ body[data-bg-static="halo"] #bg-static {
     radial-gradient(160% 130% at 50% 52%, transparent 52%, rgba(20, 28, 44, 0.12) 100%),
     linear-gradient(180deg, #eef2f7, #e0e6ee);
 }
+
+/* ── Music Background Visualizer (js/music-visualizer.js) ──────────
+   A small canvas stretched over the screen, behind the tiles. While it runs the tiles
+   let some of it through; none of them blurs what is behind it, which is what would
+   make a moving background expensive. */
+#music-viz { position: fixed; inset: 0; z-index: 0; width: 100%; height: 100%; pointer-events: none; opacity: 0; transition: opacity 0.9s ease; }
+body.viz-on #music-viz { opacity: 1; }
+body.viz-on .panel { background: rgba(9, 11, 13, 0.56); }
+body.viz-on .deck-panel { background: none; }
+/* :is() only lifts the weight above the deck's own faceplate finishes. */
+body.viz-on .deck-device:is(.deck-root[data-plate] *, .deck-device) { background: rgba(14, 16, 20, 0.46); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07); }
+body.viz-on .deck-well { background: rgba(5, 6, 10, 0.3); box-shadow: inset 0 1px 8px rgba(0, 0, 0, 0.35); }
+body.viz-on .stat-box-circle { background: rgba(18, 22, 25, 0.42); }
+body.viz-on .ytm-wrap { background: none; }
+body.viz-on .ytm-bg { opacity: 0.5; }
+:root[data-appearance="light"] body.viz-on .panel:not(.deck-panel) { background: rgba(255, 255, 255, 0.72); }

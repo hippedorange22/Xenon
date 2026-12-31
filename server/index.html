@@ -109,6 +109,7 @@
 </div>
 <!-- Static premium background (0 animations) — style chosen in Settings → Sfondo -->
 <div id="bg-static" aria-hidden="true"></div>
+<canvas id="music-viz" aria-hidden="true"></canvas>
 <div class="shell">
   <header class="topbar">
     <div class="quickbar" id="quickbar">
@@ -1843,6 +1844,18 @@
         </div>
       </div>
 
+      <div class="settings-group" data-settings-cat="background">
+        <div class="settings-group-head">
+          <span data-i18n="settings_viz">Music Background Visualizer</span>
+          <span class="settings-hint" data-i18n="settings_viz_hint">waves in the song's colours, behind the tiles</span>
+        </div>
+        <label class="settings-toggle-row full">
+          <input class="settings-check" id="settings-music-viz" type="checkbox" onchange="updateMusicVisualizer(this.checked)">
+          <span data-i18n="settings_fx_enable">Attiva</span>
+        </label>
+        <div class="settings-hint" data-i18n="settings_viz_note">Moves with whatever sound the PC is playing, while music is on. Pauses during games and in performance mode.</div>
+      </div>
+
       <div class="settings-group settings-fx-group" id="settings-aurora-group" data-settings-cat="background">
         <div class="settings-group-head">
           <span data-i18n="settings_bg_anim">Sfondo animato</span>
@@ -3267,6 +3280,7 @@
 <script src="js/tab-switcher.js"></script>
 <script src="js/ambient-freeze.js"></script>
 <script src="js/custom-bg.js"></script>
+<script src="js/music-visualizer.js"></script>
 <script src="js/settings.js"></script>
 <script src="js/display-control.js"></script>
 <script src="js/performance.js"></script>

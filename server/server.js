@@ -3297,6 +3297,7 @@ const secondScreen = createSecondScreen();
 // Second-screen capture host: spawns the Xenon Helper `screen-serve` mode on
 // demand and relays its JPEG frames over the /second-screen/ws loopback socket.
 const screenCapture = createScreenCapture({ helperExe: HELPER_EXE });
+const audioLevels = require('./audio-levels').createAudioLevels({ helperExe: HELPER_EXE });
 
 // Apply a resolution to the virtual display. Fast path: commit the advertised mode
 // live via the helper (no UAC, no device churn) — this is what actually makes the
@@ -5605,6 +5606,7 @@ const DEFAULT_HUB_SETTINGS = Object.freeze({
     ]),
   }),
   weekStart: 'mon', // 'mon' | 'sun' — calendar first day of week
+  musicVisualizer: false, // waves behind the tiles while music plays
   systemTopBar: false, // System tile: row of tabs and view buttons
   systemDrives: false, // System tile: free space per drive
   swipeNavigation: true, // drag / finger-swipe to change dashboard page
@@ -6464,6 +6466,7 @@ function normalizeHubSettings(value) {
     topbarRailsAutoHide: source.topbarRailsAutoHide !== false,
     topbarClock: normalizeTopbarClock(source.topbarClock),
     weekStart: ['mon', 'sun'].includes(source.weekStart) ? source.weekStart : 'mon',
+    musicVisualizer: source.musicVisualizer === true,
     systemTopBar: source.systemTopBar === true,
     systemDrives: source.systemDrives === true,
     swipeNavigation: source.swipeNavigation !== false,
@@ -13113,6 +13116,8 @@ const server = http.createServer(async (req, res) => {
     try { await readBody(req); const ok = await remoteControl.unblockAccess(); json({ ok }); }
     catch (e) { err500(e.message); }
 
+  } else if (reqPath === '/audio/levels' && req.method === 'GET') {
+    if (!audioLevels.subscribe(req, res)) { res.writeHead(503); res.end(); }
   } else if (reqPath === '/sse' && req.method === 'GET') {
     // Server-Sent Events stream — replaces client-side polling for status, media,
     // system and audio data. Keepalive pings prevent proxy connection timeouts.
@@ -13816,6 +13821,7 @@ setInterval(() => {
 // about suppressing Ctrl+C only applies to handlers that *return* without
 // exiting. A 3-second safety timeout force-exits if connections drain slowly.
 function _gracefulShutdown() {
+  audioLevels.stop();
   // Flush a pending (debounced) lighting persist so the last change survives.
   // The promise is awaited by the exit path below — firing it and exiting
   // immediately could kill the process mid write-fsync-rename.

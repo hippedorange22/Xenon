@@ -561,6 +561,7 @@ function applyMedia(data) {
   mediaData = data;
   // After this update has settled, whichever way it leaves the function.
   if (window.YouTubeMusicWidget) queueMicrotask(window.YouTubeMusicWidget.sync);
+  if (window.MusicVisualizer) queueMicrotask(window.MusicVisualizer.sync);
   renderMediaSourcePicker(data);
   if (!$('media-panel')) return; // media tile transiently detached (tab-group build)
 
