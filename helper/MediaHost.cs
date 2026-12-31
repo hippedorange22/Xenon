@@ -71,13 +71,14 @@ internal sealed class MediaHost
         public string PlaybackStatus = "";
         public int Position;
         public int Duration;
+        public bool CanSeek;
         public IRandomAccessStreamReference? ThumbnailRef;
     }
 
     // One full request: session enumeration, scoring/selection, then either the
     // control action or the info payload. Never throws, so the serve loop
     // survives any per-request failure.
-    public async Task<Dictionary<string, object?>> HandleRequestAsync(string action, string preferredSource)
+    public async Task<Dictionary<string, object?>> HandleRequestAsync(string action, string preferredSource, double positionSeconds = -1)
     {
         preferredSource ??= "";
         try
@@ -127,6 +128,20 @@ internal sealed class MediaHost
                     .FirstOrDefault();
                 if (selected != null) selectionMode = "preferred";
             }
+            // A seek must land on the session the dashboard is showing, which may be
+            // paused, so it is matched by source whatever its playback state. If that
+            // session is gone, do nothing rather than scrub a different player.
+            if (action == "seek" && !string.IsNullOrWhiteSpace(preferredSource))
+            {
+                selected = candidates
+                    .Where(c => c.Source == preferredSource)
+                    .OrderByDescending(c => c.Score)
+                    .FirstOrDefault();
+                if (selected == null)
+                {
+                    return new Dictionary<string, object?> { ["ok"] = false, ["source"] = preferredSource, ["app"] = "" };
+                }
+            }
             selected ??= candidates.OrderByDescending(c => c.Score).FirstOrDefault();
 
             var session2 = selected != null ? selected.Session : currentSession;
@@ -149,6 +164,7 @@ internal sealed class MediaHost
                     case "playpause": ok = await Await(session2.TryTogglePlayPauseAsync()); break;
                     case "next": ok = await Await(session2.TrySkipNextAsync()); break;
                     case "previous": ok = await Await(session2.TrySkipPreviousAsync()); break;
+                    case "seek": ok = await SeekAsync(session2, positionSeconds); break;
                 }
                 return new Dictionary<string, object?>
                 {
@@ -172,6 +188,7 @@ internal sealed class MediaHost
                 ["thumbnail"] = thumbnail,
                 ["position"] = selected.Position,
                 ["duration"] = selected.Duration,
+                ["canSeek"] = selected.CanSeek,
                 ["score"] = selected.Score,
                 ["sessions"] = summaries,
                 ["preferredSource"] = preferredSource,
@@ -259,6 +276,9 @@ internal sealed class MediaHost
         }
         catch { }
 
+        var canSeek = false;
+        try { canSeek = duration > 0 && playback.Controls.IsPlaybackPositionEnabled; } catch { }
+
         return new SessionInfo
         {
             Session = session,
@@ -271,8 +291,20 @@ internal sealed class MediaHost
             PlaybackStatus = status,
             Position = position,
             Duration = duration,
+            CanSeek = canSeek,
             ThumbnailRef = props.Thumbnail,
         };
+    }
+
+    private static async Task<bool> SeekAsync(GlobalSystemMediaTransportControlsSession session, double positionSeconds)
+    {
+        if (!double.IsFinite(positionSeconds) || positionSeconds < 0) return false;
+        var timeline = session.GetTimelineProperties();
+        var length = (timeline.EndTime - timeline.StartTime).TotalSeconds;
+        if (length <= 0) return false;
+        // Positions are absolute on the app's own timeline, which need not start at 0.
+        var target = timeline.StartTime + TimeSpan.FromSeconds(Math.Min(positionSeconds, length));
+        return await Await(session.TryChangePlaybackPositionAsync(target.Ticks));
     }
 
     private static string GetAppName(string source, string title, string album)

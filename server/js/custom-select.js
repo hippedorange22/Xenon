@@ -82,39 +82,38 @@ function initCustomSelect(selectEl) {
     labelEl.textContent = currentLabel();
   }
 
-  const hasSearch = selectEl.hasAttribute('data-cs-search');
-
   function renderOptions(filterText = '') {
     panel.textContent = '';
-    const needle = filterText.trim().toLowerCase();
-    const matches = (opt) => !needle || opt.textContent.toLowerCase().includes(needle);
+    const searchLower = filterText.toLowerCase();
 
-    // Opt-in in-panel search box (data-cs-search) for long lists (e.g. SignalRGB
-    // effects). It's a sticky, non-option row that filters the list live; typing
-    // re-renders and restores focus + caret so it stays usable across keystrokes.
-    if (hasSearch) {
-      const searchLi = document.createElement('li');
-      searchLi.className = 'cs-search-wrap';
-      searchLi.setAttribute('role', 'presentation');
-      searchLi.addEventListener('click', e => e.stopPropagation());
-      const inp = document.createElement('input');
-      inp.type = 'text';
-      inp.className = 'cs-search-input';
-      inp.placeholder = selectEl.getAttribute('data-cs-search-placeholder') || '…';
-      inp.value = filterText;
-      inp.addEventListener('input', () => {
-        renderOptions(inp.value);
-        const next = panel.querySelector('.cs-search-input');
-        if (next) { next.focus(); next.setSelectionRange(next.value.length, next.value.length); }
+    if (selectEl.hasAttribute('data-cs-search')) {
+      const searchWrap = document.createElement('li');
+      searchWrap.className = 'cs-search-wrap';
+      searchWrap.addEventListener('click', e => e.stopPropagation());
+      
+      const searchInput = document.createElement('input');
+      searchInput.type = 'text';
+      searchInput.className = 'cs-search-input';
+      searchInput.placeholder = selectEl.getAttribute('data-cs-search-placeholder') || 'Search...';
+      searchInput.value = filterText;
+      searchInput.addEventListener('input', () => {
+        renderOptions(searchInput.value);
+        const newSearchInput = panel.querySelector('.cs-search-input');
+        if (newSearchInput) {
+          newSearchInput.focus();
+          newSearchInput.setSelectionRange(newSearchInput.value.length, newSearchInput.value.length);
+        }
       });
-      searchLi.appendChild(inp);
-      panel.appendChild(searchLi);
+      searchWrap.appendChild(searchInput);
+      panel.appendChild(searchWrap);
     }
 
     // One <option> → one row. A row may carry an icon via the option's
     // `data-cs-icon` attribute (a trusted inline SVG string set by the caller).
     const addOption = (opt) => {
-      if (!matches(opt)) return;
+      if (searchLower && !opt.textContent.toLowerCase().includes(searchLower)) {
+        return;
+      }
       const li = document.createElement('li');
       // A disabled <option> renders as a non-selectable hint row (e.g. "configure
       // this service in Settings"): greyed, not clickable, skipped by keyboard nav.
@@ -133,16 +132,6 @@ function initCustomSelect(selectEl) {
       const txt = document.createElement('span');
       txt.className = 'cs-option-label';
       txt.textContent = opt.textContent.trim();
-      // Opt-in second line (`data-cs-note`) for options whose name alone doesn't
-      // say what they do. It belongs in the open list and NOT in the trigger,
-      // which keeps showing the short label — a sentence there stretches the
-      // closed control across whatever row it sits in.
-      if (opt.dataset && opt.dataset.csNote) {
-        const note = document.createElement('span');
-        note.className = 'cs-option-note';
-        note.textContent = opt.dataset.csNote;
-        txt.appendChild(note);
-      }
       li.appendChild(txt);
       li.addEventListener('click', e => {
         e.stopPropagation();
@@ -150,7 +139,7 @@ function initCustomSelect(selectEl) {
         selectEl.value = opt.value;
         selectEl.dispatchEvent(new Event('change', { bubbles: true }));
         syncLabel();
-        close();   // panel re-renders fresh (unfiltered) on next open()
+        close();
       });
       panel.appendChild(li);
     };
@@ -158,15 +147,16 @@ function initCustomSelect(selectEl) {
     // options; bare <option>s (e.g. a leading "None") render directly.
     Array.from(selectEl.children).forEach(node => {
       if (node.tagName === 'OPTGROUP') {
-        const opts = Array.from(node.children).filter(o => o.tagName === 'OPTION');
-        // With a filter active, drop a group header whose options all filtered out.
-        if (!opts.some(matches)) return;
-        const head = document.createElement('li');
-        head.className = 'cs-group';
-        head.setAttribute('role', 'presentation');
-        head.textContent = node.label || '';
-        panel.appendChild(head);
-        opts.forEach(addOption);
+        const children = Array.from(node.children).filter(o => o.tagName === 'OPTION');
+        const hasMatchingChildren = !searchLower || children.some(o => o.textContent.toLowerCase().includes(searchLower));
+        if (hasMatchingChildren) {
+          const head = document.createElement('li');
+          head.className = 'cs-group';
+          head.setAttribute('role', 'presentation');
+          head.textContent = node.label || '';
+          panel.appendChild(head);
+          children.forEach(addOption);
+        }
       } else if (node.tagName === 'OPTION') {
         addOption(node);
       }
@@ -206,27 +196,13 @@ function initCustomSelect(selectEl) {
     // when it's taller than the room available.
     const h = Math.min(natural, vh - 2 * edge);
     panel.style.maxHeight = h + 'px';
-    const wantLeft = Math.max(m, Math.min(r.left, vw - m - panel.offsetWidth));
+    let left = Math.min(r.left, vw - m - panel.offsetWidth);
+    panel.style.left = Math.max(m, left) + 'px';
     // Anchor to the trigger, then clamp so the whole panel stays within the
     // breathing margins (on a tiny screen it may overlap the trigger —
     // visible-and-scrollable beats clipped-and-unreachable).
     const top = placeBelow ? r.bottom + gap : r.top - gap - h;
-    const wantTop = Math.max(edge, Math.min(top, vh - edge - h));
-    panel.style.left = wantLeft + 'px';
-    panel.style.top = wantTop + 'px';
-
-    // A transformed, filtered or contained ancestor becomes the containing block
-    // for `position: fixed`, so the coordinates just written are measured from
-    // THAT box rather than the viewport and the panel lands away from its
-    // trigger — which is what happened inside the Claude tile's panel. Rather
-    // than hunt for which ancestor did it, measure where the panel actually
-    // ended up and correct by the difference; that holds whatever the cause.
-    const got = panel.getBoundingClientRect();
-    const dx = wantLeft - got.left, dy = wantTop - got.top;
-    if (dx || dy) {
-      panel.style.left = (wantLeft + dx) + 'px';
-      panel.style.top = (wantTop + dy) + 'px';
-    }
+    panel.style.top = Math.max(edge, Math.min(top, vh - edge - h)) + 'px';
   }
 
   function open() {
@@ -236,9 +212,10 @@ function initCustomSelect(selectEl) {
     panel.hidden = false;
     trigger.setAttribute('aria-expanded', 'true');
     positionPanel();
-    if (hasSearch) {
-      const inp = panel.querySelector('.cs-search-input');
-      if (inp) setTimeout(() => { try { inp.focus(); } catch { /* detached */ } }, 30);
+
+    const searchInput = panel.querySelector('.cs-search-input');
+    if (searchInput) {
+      setTimeout(() => { searchInput.focus(); }, 50);
     }
   }
 
@@ -279,15 +256,9 @@ function initCustomSelect(selectEl) {
   // set of global listeners (installed once) — no per-instance leak.
   _csArmGlobal();
 
+  // Re-sync label when the native select changes programmatically
+  // (e.g. via selectEl.value = '...' in JS).
   selectEl.addEventListener('change', syncLabel);
-
-  // Assigning `selectEl.value` does NOT fire `change`, so a pane that repaints its
-  // controls from state (Settings does this on every sync) would leave the trigger
-  // showing the OLD option while the native select already holds the new one. Hand
-  // the caller an explicit re-sync — dispatching a synthetic `change` instead would
-  // re-enter the element's own onchange and, for a handler that saves and repaints,
-  // loop. Same shape as `wrap._csClose` above.
-  selectEl._csSync = syncLabel;
 
   // Re-render when option text changes (i18n language switch updates textContent).
   const obs = new MutationObserver(() => { syncLabel(); });

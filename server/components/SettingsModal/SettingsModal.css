@@ -75,12 +75,8 @@ input[type="range"] { accent-color: var(--green); }
   display: grid;
   place-items: center;
   padding: 14px;
-  /* The dimming scrim and its blur now follow the Aspetto sliders (oscuramento
-     sfondo → --bg-safe-dim, sfocatura sfondo → --bg-blur) instead of being fixed,
-     so the "haze" the user sees over the dashboard while in Settings actually
-     responds to those controls. --bg-safe-dim keeps a readable floor (0.18). */
-  background: rgba(0,0,0,var(--bg-safe-dim, 0.48));
-  backdrop-filter: blur(var(--bg-blur, 0px));
+  background: rgba(0,0,0,0.48);
+  backdrop-filter: blur(8px);
 }
 
 .settings-panel {
@@ -96,15 +92,9 @@ input[type="range"] { accent-color: var(--green); }
   grid-template-rows: auto minmax(0,1fr) auto;
   border: 1px solid rgba(var(--accent-rgb),0.22);
   border-radius: 16px;
-  /* Panel translucency + frosted glass track the Aspetto sliders (opacità pannelli
-     → --panel-alpha, sfocatura/saturazione vetro → --glass-blur/--glass-saturate).
-     A 0.6 opacity floor keeps the modal legible even when the user makes the
-     dashboard tiles very translucent; at the default 0.94 the glass is masked, so
-     the stock look is unchanged and the frost only appears as opacity is lowered. */
   background:
     radial-gradient(120% 110% at 0% 0%, rgba(var(--accent-rgb),0.12), transparent 48%),
-    rgba(13,18,17, max(0.6, var(--panel-alpha, 0.94)));
-  backdrop-filter: blur(var(--glass-blur, 22px)) saturate(var(--glass-saturate, 160%));
+    rgba(13,18,17,0.96);
   box-shadow: 0 24px 90px rgba(0,0,0,0.68), 0 0 60px rgba(var(--accent-rgb),0.12);
 }
 
@@ -142,29 +132,6 @@ input[type="range"] { accent-color: var(--green); }
   text-overflow: ellipsis;
 }
 
-/* Store pill — the standout header action: a solid accent fill so the
-   community catalog is one tap from any Settings category. */
-.settings-store-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 7px 13px;
-  border-radius: 999px;
-  border: 1px solid rgba(var(--accent-rgb), 0.55);
-  background: rgba(var(--accent-rgb), 0.9);
-  color: #fff;
-  font: inherit;
-  font-size: 12.5px;
-  font-weight: 850;
-  cursor: pointer;
-  white-space: nowrap;
-  box-shadow: 0 4px 14px rgba(var(--accent-rgb), 0.28);
-  transition: background .15s ease, box-shadow .15s ease, transform .12s ease;
-}
-.settings-store-pill:hover { background: rgb(var(--accent-rgb)); box-shadow: 0 6px 18px rgba(var(--accent-rgb), 0.4); }
-.settings-store-pill:active { transform: translateY(1px); }
-.settings-store-pill svg { width: 16px; height: 16px; flex: 0 0 auto; fill: currentColor; }
-
 .settings-close {
   width: 32px;
   height: 32px;
@@ -189,10 +156,13 @@ input[type="range"] { accent-color: var(--green); }
 }
 
 .settings-preview {
+  min-height: 90px;
   border: 1px solid rgba(255,255,255,0.08);
   border-radius: 14px;
   overflow: hidden;
   position: relative;
+  display: grid;
+  align-items: end;
   background: var(--bg);
 }
 .settings-preview::before {
@@ -209,38 +179,31 @@ input[type="range"] { accent-color: var(--green); }
   inset: 0;
   background: rgba(0,0,0,var(--bg-dim));
 }
-/* Compact full-width strip: kicker + title on the left, the accent bar filling
-   the rest. Replaces the old tall card that left a big empty area beside it. */
 .settings-preview-card {
   position: relative;
   z-index: 1;
-  margin: 10px;
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 10px 15px;
+  margin: 12px;
+  width: min(360px, calc(100% - 24px));
+  padding: 13px 14px;
   border: 1px solid rgba(255,255,255,0.08);
   border-radius: 12px;
   background: var(--panel);
   box-shadow: inset 0 1px 0 rgba(255,255,255,0.04);
 }
 .settings-preview-kicker {
-  flex: 0 0 auto;
   color: var(--green);
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 950;
-  letter-spacing: 0.04em;
   text-transform: uppercase;
 }
 .settings-preview-title {
-  flex: 0 0 auto;
+  margin-top: 5px;
   color: var(--text);
-  font-size: 17px;
+  font-size: 20px;
   font-weight: 950;
 }
 .settings-preview-bar {
-  flex: 1 1 auto;
-  min-width: 60px;
+  margin-top: 10px;
   height: 5px;
   border-radius: 999px;
   background: rgba(255,255,255,0.08);
@@ -262,7 +225,7 @@ input[type="range"] { accent-color: var(--green); }
   overflow: hidden;
 }
 .settings-group-head {
-  padding: 10px 16px;
+  padding: 8px 13px;
   border-bottom: 1px solid rgba(255,255,255,0.06);
   color: var(--text);
   font-size: 13.5px;
@@ -273,7 +236,7 @@ input[type="range"] { accent-color: var(--green); }
   gap: 8px;
 }
 .settings-grid {
-  padding: 12px 16px 14px;
+  padding: 8px 10px 10px;
   display: grid;
   grid-template-columns: repeat(2, minmax(0,1fr));
   gap: 8px;
@@ -304,47 +267,6 @@ input[type="range"] { accent-color: var(--green); }
 .settings-note {
   display: block;
   margin-top: -3px;
-}
-/* "This colour is hidden by an active background" — reads as a reason, not a hint. */
-.settings-bg-covered-note { color: var(--color-warn); margin-top: 2px; }
-.settings-bg-covered-note[hidden] { display: none; }
-
-/* ── Body inset for sections that DON'T use .settings-grid ──────────────
-   Only .settings-grid (and a few other bodies) carry the 16px card inset, so
-   sections that drop rows/toggles straight into the group had their controls
-   touching the card border. Inset those bodies too — horizontal only, so the
-   existing vertical rhythm of each section is left exactly as it was. Plain
-   content wrappers get padding; bordered/standalone elements (toggle pills,
-   segmented controls, buttons) get margin so the whole pill is pulled in.
-   Scoped to DIRECT children of the group so the same classes used as items
-   inside .settings-grid / .settings-toggle-grid are never double-inset. */
-.settings-group > .settings-row,
-.settings-group > .settings-backup-row,
-.settings-group > .settings-ambient-row,
-.settings-group > .settings-ambient-scenes,
-.settings-group > .slideshow-assets,
-.settings-group > .settings-vitals-items,
-.settings-group > .settings-vitals-row,
-.settings-group > .settings-hint,
-.settings-group > .settings-note,
-#topbar-personalize {
-  padding-left: 16px;
-  padding-right: 16px;
-}
-.settings-group > .settings-toggle-row,
-.settings-group > .settings-segmented,
-.settings-group > .settings-btn {
-  margin-left: 16px;
-  margin-right: 16px;
-}
-/* Integration sub-panels render their card into a bare mount div with no inset
-   (Smart Home, Cameras/UniFi, Spotify, Twitch). The Illuminazione and Controllo
-   remoto hubs already pad themselves, so they are deliberately left out. */
-#settings-smarthome-hub,
-#settings-unifi-hub,
-#settings-spotify-hub,
-#settings-streaming-hub {
-  padding: 12px 16px 14px;
 }
 
 /* ── Swatch preview (non-interactive) + hex combo ───────── */
@@ -402,7 +324,7 @@ input[type="range"] { accent-color: var(--green); }
   border-color: rgba(var(--accent-rgb),0.48);
   background: rgba(0,0,0,0.38);
 }
-.settings-hex-input.invalid { border-color: rgba(var(--danger-rgb),0.6); }
+.settings-hex-input.invalid { border-color: rgba(229,57,53,0.6); }
 
 .settings-text-input {
   width: 100%;
@@ -427,15 +349,6 @@ input[type="range"] { accent-color: var(--green); }
   cursor: not-allowed;
   color: var(--muted-text);
   opacity: 0.64;
-}
-/* The AI model pickers are <select class="settings-text-input"> upgraded to the
-   shared custom dropdown; the native element is hidden and the wrapper is
-   inserted right before it, so the wrapper has to carry the full-width sizing.
-   Matched by that adjacency so the other custom selects in Settings, which are
-   deliberately auto-width, are left alone. */
-.cs-wrap:has(+ select.settings-text-input) { width: 100%; }
-.cs-wrap:has(+ select.settings-text-input) .cs-trigger {
-  width: 100%; height: 34px; font-size: 13px;
 }
 
 /* Code-defined animated background editor: a monospace code box + template row. */
@@ -489,8 +402,8 @@ input[type="range"] { accent-color: var(--green); }
   opacity: 0.7;
   font-variant-numeric: tabular-nums;
 }
-.settings-bgcode-count.is-near { color: var(--color-warn); opacity: 1; }
-.settings-bgcode-count.is-over { color: var(--color-danger); opacity: 1; font-weight: 600; }
+.settings-bgcode-count.is-near { color: #ffcf6b; opacity: 1; }
+.settings-bgcode-count.is-over { color: #ff7a6b; opacity: 1; font-weight: 600; }
 .settings-label-lead { min-width: 0; display: inline-flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
 /* Ready-made background gallery: a responsive grid of tap-to-apply tiles so a
    non-coder never has to touch the editor. */
@@ -575,7 +488,7 @@ input[type="range"] { accent-color: var(--green); }
   flex: 0 0 auto;
   transition: background .14s ease, color .14s ease;
 }
-.settings-bgasset-del:hover { background: var(--danger-bg); color: var(--color-danger); }
+.settings-bgasset-del:hover { background: rgba(255, 86, 74, 0.18); color: #ffd7d1; }
 
 /* Collapsible "how to write the code" help for the power-user path. */
 .settings-code-help { margin-top: 4px; }
@@ -720,7 +633,6 @@ input[type="range"] { accent-color: var(--green); }
 /* The shared display rules outrank the UA [hidden] style — restate it so
    `el.hidden = true` really hides rows/grids anywhere in Settings. */
 .settings-toggle-row[hidden],
-.settings-row[hidden],
 .settings-grid[hidden] { display: none; }
 /* A whole group that doesn't apply right now (e.g. Tema while Pixel Retro
    forces the dark CRT look) is dimmed and inert rather than lying active. */
@@ -739,7 +651,7 @@ input[type="range"] { accent-color: var(--green); }
 
 /* ── Lock screen widget toggles ──────────────────────────── */
 .settings-toggle-grid {
-  padding: 10px 16px 12px;
+  padding: 10px 12px 12px;
   display: grid;
   grid-template-columns: repeat(2, minmax(0,1fr));
   gap: 8px;
@@ -1106,7 +1018,7 @@ input[type="range"] { accent-color: var(--green); }
 }
 .theme-card-wrap:hover .theme-card-remove,
 .theme-card-remove:focus-visible { opacity: 1; }
-.theme-card-remove:hover { opacity: 1; border-color: rgba(var(--danger-rgb),0.6); color: var(--color-danger); }
+.theme-card-remove:hover { opacity: 1; border-color: rgba(255,90,90,0.6); color: #ff8080; }
 /* Pixel Retro card reads as a CRT: sharp corners on the mock, no soft glow. */
 .theme-card--retro .theme-card-preview,
 .theme-card--retro .theme-card-preview::before,
@@ -1192,7 +1104,7 @@ input[type="range"] { accent-color: var(--green); }
   background: rgba(var(--accent-rgb),0.16);
   color: #f6fff9;
 }
-.settings-btn.danger { color: var(--color-danger); }
+.settings-btn.danger { color: #ffc9c9; }
 .settings-btn:disabled { opacity: 0.55; cursor: default; }
 
 /* Microphone self-test: button + colour-coded result line */
@@ -1212,8 +1124,8 @@ input[type="range"] { accent-color: var(--green); }
   color: var(--muted-text);
 }
 .settings-mictest-result.is-rec  { color: var(--text); }
-.settings-mictest-result.is-ok   { color: var(--color-success); }
-.settings-mictest-result.is-warn { color: var(--color-warn); }
+.settings-mictest-result.is-ok   { color: #7ee2a8; }
+.settings-mictest-result.is-warn { color: #ffd27a; }
 
 /* Game-mode: PresentMon install row, revealed only when the tool is missing */
 .settings-gamemode-install {
@@ -1241,7 +1153,7 @@ input[type="range"] { accent-color: var(--green); }
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.settings-status.error { color: var(--color-danger); }
+.settings-status.error { color: #ffb2b2; }
 .settings-status.ok { color: var(--green); }
 
 .settings-foot {
@@ -1297,17 +1209,15 @@ input[type="range"] { accent-color: var(--green); }
   .settings-title { font-size: 15.5px; }
   .settings-subtitle { font-size: 11px; margin-top: 1px; }
   .settings-close { width: 28px; height: 28px; }
-  .settings-store-pill { padding: 7px 10px; }
-  .settings-store-pill span { display: none; }
+
   .settings-body { padding: 10px; gap: 9px; }
-  .settings-preview-card { margin: 8px; padding: 9px 13px; gap: 12px; }
-  .settings-preview-title { font-size: 16px; }
+  .settings-preview { min-height: 138px; }
+  .settings-preview-card { margin: 10px; padding: 10px 11px; }
+  .settings-preview-title { font-size: 18px; }
   .settings-preview-kicker { font-size: 10px; }
   .settings-group { border-radius: 12px; }
-  /* Edge is short, so keep vertical padding tight but give real horizontal
-     breathing room — content was touching the card edges. */
-  .settings-group-head { padding: 9px 16px; font-size: 12.5px; }
-  .settings-grid { padding: 10px 16px 12px; gap: 8px; }
+  .settings-group-head { padding: 8px 11px; font-size: 12.5px; }
+  .settings-grid { padding: 9px 10px 10px; gap: 8px; }
   .settings-label-line { font-size: 11px; }
   .settings-hint, .settings-value { font-size: 10px; }
   .settings-color { height: 32px; border-radius: 8px; }
@@ -1339,7 +1249,7 @@ input[type="range"] { accent-color: var(--green); }
 .settings-body { display: flex !important; gap: 12px; align-items: stretch; overflow: hidden; }
 .settings-nav {
   flex: 0 0 auto;
-  width: 202px;
+  width: 172px;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -1365,17 +1275,15 @@ input[type="range"] { accent-color: var(--green); }
 .settings-nav-btn {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   width: 100%;
-  /* Roomier finger target on the Xeneon Edge touchscreen: taller rows and more
-     side padding so each category is easy to tap. */
-  padding: 12px 14px;
+  padding: 10px 12px;
   border: 0;
   border-radius: 10px;
   background: transparent;
   color: var(--muted-text);
   font: inherit;
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 600;
   text-align: left;
   cursor: pointer;
@@ -1405,15 +1313,7 @@ input[type="range"] { accent-color: var(--green); }
   white-space: nowrap;
   user-select: none;
 }
-/* "Sostieni Xenon" — the one deliberately loud button in the sidebar. */
-.settings-nav-btn-support {
-  margin-top: 8px;
-  color: #ff4d8d;
-  background: rgba(255,77,141,0.10);
-  border: 1px solid rgba(255,77,141,0.24);
-}
-.settings-nav-btn-support:hover { background: rgba(255,77,141,0.18); color: #ff6ba0; }
-.settings-nav-btn-support.active { background: rgba(255,77,141,0.2); color: #ff6ba0; }
+
 /* "Try the native app" promo — shown only on the browser/iCUE surfaces (never
    inside the native app) when the native kiosk isn't installed. A compact pill
    in the settings header opens the details as a dropdown. Both are revealed and
@@ -1510,56 +1410,6 @@ input[type="range"] { accent-color: var(--green); }
 .native-promo-status { font-size: 11px; color: var(--muted-text); }
 .native-promo-status:empty { display: none; }
 
-.settings-nav-support {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.settings-nav-support-btn {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 8px 12px;
-  border-radius: 10px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--muted-text);
-  text-decoration: none;
-  opacity: 0.85;
-  transition: opacity .15s ease, background .15s ease, color .15s ease;
-}
-.settings-nav-support-btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.settings-nav-support-btn svg { width: 15px; height: 15px; flex: 0 0 auto; }
-.settings-nav-support-btn.is-donate svg { color: #ff4d8d; }
-.settings-nav-support-btn.is-discord svg { color: #5865F2; }
-.settings-nav-support-btn:hover {
-  opacity: 1;
-  background: rgba(255,255,255,0.06);
-  color: var(--text);
-}
-.settings-nav-support-btn.is-donate:hover svg { color: #ff2d77; }
-.settings-nav-support-btn.is-discord:hover svg { color: #7983f5; }
-
-/* Featured actions (Support + Community Discord): tinted, full-contrast pills so
-   they stand out from the quieter "Report a bug" link below them. Text stays
-   var(--text) so it reads in both light and dark; the icon carries the accent. */
-.settings-nav-support-btn.is-featured {
-  opacity: 1;
-  color: var(--text);
-  border: 1px solid transparent;
-  font-size: 12.5px;
-}
-.settings-nav-support-btn.is-featured.is-donate {
-  background: rgba(255,77,141,0.12);
-  border-color: rgba(255,77,141,0.26);
-}
-.settings-nav-support-btn.is-featured.is-donate:hover { background: rgba(255,77,141,0.2); }
-.settings-nav-support-btn.is-featured.is-discord {
-  background: rgba(88,101,242,0.14);
-  border-color: rgba(88,101,242,0.28);
-}
-.settings-nav-support-btn.is-featured.is-discord:hover { background: rgba(88,101,242,0.24); }
 .settings-nav-version {
   margin-top: 0;
   padding: 4px 12px 8px;
@@ -1585,26 +1435,16 @@ input[type="range"] { accent-color: var(--green); }
   mix-blend-mode: screen;
 }
 .settings-nav-version:empty { display: none; }
-/* "Update available" pill: appears above the version only when a newer GitHub
-   release exists. A real link to the release page — accent-tinted but quiet. */
-.settings-update-pill {
+/* Author credit required by the licence. */
+.settings-nav-credit {
   display: block;
-  margin: 0 8px 6px;
-  padding: 6px 10px;
-  border-radius: 9px;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-  text-align: center;
-  text-decoration: none;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: rgb(var(--accent-rgb));
-  background: rgba(var(--accent-rgb), 0.12);
-  border: 1px solid rgba(var(--accent-rgb), 0.3);
+  padding: 0 12px 8px;
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: var(--muted-text);
+  overflow-wrap: anywhere;
 }
-.settings-update-pill:hover { background: rgba(var(--accent-rgb), 0.2); }
+
 /* Backup export/import button pair. */
 .settings-backup-row {
   display: flex;
@@ -1632,24 +1472,17 @@ input[type="range"] { accent-color: var(--green); }
   gap: 10px;
   align-content: start;
 }
-/* General: two even columns via grid; scrolls vertically if taller than the
-   panel (never horizontally). */
+/* Appearance has several groups → two columns; it scrolls vertically if the
+   content is taller than the panel (never horizontally). */
+#settings-content[data-cat="appearance"],
 #settings-content[data-cat="general"] {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-content: start;
+  /* Short cards (e.g. the single-toggle "Accento dall'album") must size to their
+     content, not stretch to match a tall neighbour like "Superficie". */
   align-items: start;
 }
-/* Appearance: two even columns. Wide items (live preview, theme gallery, mode
-   switch, the "Personalizza" divider) span the full width via .settings-span-all;
-   the detail cards sit in two columns, ordered so the two tall cards (Colori and
-   Superficie) pair up and the short ones follow, keeping ragged gaps small. */
-#settings-content[data-cat="appearance"] {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-content: start;
-  align-items: start;
-}
-#settings-content[data-cat="appearance"] > .settings-span-all { grid-column: 1 / -1; }
-#settings-content[data-cat="general"] [data-settings-cat] { grid-area: auto !important; }
+#settings-content [data-settings-cat] { grid-area: auto !important; }
 #settings-content [data-settings-cat][hidden] { display: none !important; }
 
 /* Visible scroll thumb so a taller category (e.g. Performance) reads as
@@ -1673,8 +1506,8 @@ input[type="range"] { accent-color: var(--green); }
   .settings-nav { width: 100%; flex-direction: row; flex-wrap: wrap; }
   .settings-nav-btn { width: auto; flex: 1 1 auto; justify-content: center; }
   .settings-content,
-  #settings-content[data-cat="general"],
-  #settings-content[data-cat="appearance"] { grid-template-columns: 1fr; }
+  #settings-content[data-cat="appearance"],
+  #settings-content[data-cat="general"] { grid-template-columns: 1fr; }
 }
 
 /* ── Xenon AI provider selector ─────────────────────────────── */
@@ -1709,15 +1542,15 @@ input[type="range"] { accent-color: var(--green); }
 .ai-hw-line { font-weight: 600; }
 .ai-hw-stats { font-size: 0.85rem; opacity: 0.85; }
 .ai-hw-block.ai-incompatible { border-left: 3px solid #ff5555; padding-left: 10px; }
-.ai-hw-block.ai-incompatible .ai-hw-line { color: var(--color-danger); }
+.ai-hw-block.ai-incompatible .ai-hw-line { color: #ff6f6f; }
 .ai-hw-block .settings-btn { align-self: flex-start; }
 
 .ai-status-block { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
 .ai-status-item { display: flex; align-items: center; gap: 8px; font-size: 0.85rem; flex-wrap: wrap; }
 .ai-status-item .settings-btn { margin-left: auto; }
-.ai-status-dot-ok::before { content: '●'; color: var(--color-success); margin-right: 4px; }
-.ai-status-dot-bad::before { content: '●'; color: var(--color-danger); margin-right: 4px; }
-.ai-status-dot-warn::before { content: '●'; color: var(--color-warn); margin-right: 4px; }
+.ai-status-dot-ok::before { content: '●'; color: #1ed760; margin-right: 4px; }
+.ai-status-dot-bad::before { content: '●'; color: #ff5555; margin-right: 4px; }
+.ai-status-dot-warn::before { content: '●'; color: #f0b132; margin-right: 4px; }
 .ai-autostart-row {
   display: flex; align-items: center; gap: 8px;
   font-size: 0.82rem; opacity: 0.9; cursor: pointer;
@@ -1767,13 +1600,13 @@ input[type="range"] { accent-color: var(--green); }
 }
 .feed-toggle input[type="checkbox"] { width: 16px; height: 16px; accent-color: rgb(var(--accent-rgb)); }
 .feed-status { font-size: 0.78rem; opacity: 0.8; min-width: 64px; flex: 1 1 auto; }
-.feed-status.is-error { color: var(--color-danger); opacity: 1; }
+.feed-status.is-error { color: #ef4444; opacity: 1; }
 .feed-remove {
   flex: 0 0 auto; min-width: 36px; min-height: 36px;
   background: transparent; border: none; color: var(--text);
   font-size: 1rem; cursor: pointer; opacity: 0.7;
 }
-.feed-remove:hover { opacity: 1; color: var(--color-danger); }
+.feed-remove:hover { opacity: 1; color: #ef4444; }
 .feed-actions { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 8px; }
 .feed-add, .feed-refresh {
   display: inline-flex; align-items: center; gap: 6px;
@@ -1817,7 +1650,7 @@ input[type="range"] { accent-color: var(--green); }
   margin: 0 0 9px; font-size: 0.82rem; font-weight: 800; letter-spacing: 0.01em;
   color: var(--text);
 }
-.feed-help-group.is-warn .feed-help-title { color: var(--color-warn); }
+.feed-help-group.is-warn .feed-help-title { color: #f6c560; }
 .feed-help-steps, .feed-help-warnings {
   margin: 0; padding: 0; list-style: none;
   display: flex; flex-direction: column; gap: 7px;
@@ -1860,11 +1693,11 @@ input[type="range"] { accent-color: var(--green); }
 
 /* Streamer.bot test-connection feedback line. */
 .settings-sb-status { margin-top: 8px; }
-.settings-sb-status.is-ok { color: var(--color-success); }
-.settings-sb-status.is-err { color: var(--color-danger); }
+.settings-sb-status.is-ok { color: #22c55e; }
+.settings-sb-status.is-err { color: #f87171; }
 .settings-sb-status.is-busy { color: var(--muted-text); }
 .streaming-connected { font-size: 0.85rem; font-weight: 700; margin: 0; }
-.streaming-warn { color: var(--color-warn); }
+.streaming-warn { color: #f0a93b; }
 .streaming-card .settings-btn { align-self: flex-start; }
 .streaming-login {
   display: flex; flex-direction: column; gap: 8px; align-items: flex-start;
@@ -1894,7 +1727,7 @@ input[type="range"] { accent-color: var(--green); }
 }
 .streaming-notif .settings-note { margin: 0; }
 .streaming-poll { font-size: 0.8rem; opacity: 0.7; margin: 0; }
-.streaming-err { color: var(--color-danger); opacity: 1; }
+.streaming-err { color: #ef4444; opacity: 1; }
 
 /* Copyable value row (e.g. the OAuth redirect URI) — read-only text + Copy button. */
 .streaming-copy-row {
@@ -1932,7 +1765,7 @@ input[type="range"] { accent-color: var(--green); }
   margin: 0 0 14px; padding-left: 20px; display: flex; flex-direction: column; gap: 7px;
 }
 .settings-spotify-steps li { font-size: 0.86rem; line-height: 1.45; color: var(--text, #e7e9ee); }
-.settings-spotify-steps li::marker { color: var(--color-success); font-weight: 800; }
+.settings-spotify-steps li::marker { color: #1ed760; font-weight: 800; }
 
 /* ── Shareable presets: export/import buttons + the share/import modal ── */
 .settings-share-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -2001,23 +1834,6 @@ input[type="range"] { accent-color: var(--green); }
 }
 .preset-page-meta { flex: none; font-size: 0.78rem; color: var(--text-dim, #8b91a1); }
 
-/* ── Export picker (Settings → Condividi & Importa → Esporta…) ───────────── */
-/* One door replacing nine buttons: a scannable list of what can be exported,
-   each row a single tap straight into that kind's existing export dialog. */
-.export-pick-list { display: flex; flex-direction: column; gap: 6px; }
-.export-pick-row {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  width: 100%; text-align: left; cursor: pointer; font: inherit;
-  padding: 11px 12px; border-radius: 10px; color: var(--text, #e7e9ee);
-  background: var(--control-bg, rgba(255, 255, 255, 0.05));
-  border: 1px solid var(--glass-border, rgba(255, 255, 255, 0.12));
-  transition: background 0.15s ease, border-color 0.15s ease;
-}
-.export-pick-row:hover { background: rgba(var(--accent-rgb), 0.09); border-color: rgba(var(--accent-rgb), 0.45); }
-.export-pick-txt { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.export-pick-txt b { line-height: 1.2; }
-.export-pick-row .preset-modal-kind { flex: none; padding: 2px 6px; font-size: 0.62rem; }
-
 /* ── Bundle ("Pacchetto Xenon") export checklist + import widget list ────── */
 .preset-check-list { display: flex; flex-direction: column; gap: 6px; max-height: 46vh; overflow-y: auto; margin-bottom: 4px; }
 .preset-check-group {
@@ -2059,674 +1875,6 @@ input[type="range"] { accent-color: var(--green); }
   background: rgba(var(--accent-rgb, 30, 215, 96), 0.08);
 }
 .preset-modal-note { font-style: italic; }
-/* The catalog's "may use more resources" note, repeated inside the import dialog. */
-.preset-perf-note {
-  font-size: 0.8rem; color: var(--warn, #ffb454);
-  padding: 8px 10px; border-radius: 8px;
-  border: 1px solid rgba(255, 180, 84, 0.3);
-  background: rgba(255, 180, 84, 0.08);
-}
-
-/* ══ Community gallery ("Store") — premium storefront overlay ══════════════ */
-.cgal-overlay { padding: 3.2vh 3vw; }
-.cgal-modal {
-  width: min(1080px, 100%);
-  max-height: calc(100vh - 6vh);
-  padding: 0; overflow: hidden;
-  display: flex; flex-direction: column;
-  border-radius: 22px;
-}
-.cgal-ic { display: inline-flex; line-height: 0; }
-.cgal-ic svg { width: 1em; height: 1em; display: block; }
-
-/* ── Storefront header ── */
-.cgal-topbar {
-  display: flex; align-items: center; gap: 14px; flex: none;
-  padding: 16px 18px;
-  border-bottom: 1px solid var(--glass-border, rgba(255, 255, 255, 0.08));
-  background: linear-gradient(180deg, rgba(var(--accent-rgb), 0.09), transparent);
-}
-.cgal-brand { display: flex; align-items: center; gap: 13px; min-width: 0; flex: 1; }
-.cgal-brand-mark {
-  flex: none; width: 42px; height: 42px; border-radius: 13px; display: grid; place-items: center;
-  color: var(--accent, #35e08e); font-size: 23px;
-  background: rgba(var(--accent-rgb), 0.14); border: 1px solid rgba(var(--accent-rgb), 0.32);
-}
-.cgal-brand-txt { min-width: 0; }
-.cgal-brand-title { margin: 0; font-size: 1.3rem; font-weight: 800; letter-spacing: -0.015em; color: var(--text, #e7e9ee); }
-.cgal-brand-sub { margin: 2px 0 0; font-size: 0.8rem; color: var(--text-dim, #8b91a1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cgal-head-actions { display: flex; align-items: center; gap: 8px; flex: none; }
-.cgal-trust {
-  display: inline-flex; align-items: center; gap: 6px; font-size: 0.74rem; font-weight: 600;
-  color: var(--accent, #35e08e); padding: 7px 12px; border-radius: 999px;
-  background: rgba(var(--accent-rgb), 0.1); border: 1px solid rgba(var(--accent-rgb), 0.24);
-}
-.cgal-trust svg { width: 14px; height: 14px; }
-.cgal-iconbtn {
-  appearance: none; cursor: pointer; width: 40px; height: 40px; border-radius: 12px; flex: none;
-  display: grid; place-items: center; color: var(--text-dim, #8b91a1);
-  background: rgba(255, 255, 255, 0.04); border: 1px solid var(--glass-border, rgba(255, 255, 255, 0.1));
-  transition: background 0.15s ease, color 0.15s ease;
-}
-.cgal-iconbtn:hover { color: var(--text, #e7e9ee); background: rgba(255, 255, 255, 0.09); }
-.cgal-iconbtn svg { width: 18px; height: 18px; }
-
-/* ── Tabs: the catalog vs what this machine already has ── */
-/* Underline tabs, not pills: the rail below already uses pills for kind
-   filtering, so the two levels must not read as the same control. */
-.cgal-tabs {
-  display: flex; gap: 4px; flex: none; padding: 0 18px;
-  border-bottom: 1px solid var(--glass-border, rgba(255, 255, 255, 0.08));
-}
-.cgal-tab {
-  appearance: none; display: inline-flex; align-items: center; gap: 8px; cursor: pointer;
-  padding: 13px 14px; font: inherit; font-size: 0.88rem; font-weight: 650;
-  color: var(--text-dim, #8b91a1); background: none; border: 0;
-  border-bottom: 2px solid transparent; margin-bottom: -1px;
-  transition: color 0.15s ease, border-color 0.15s ease;
-}
-.cgal-tab svg { width: 16px; height: 16px; }
-.cgal-tab:hover { color: var(--text, #e8eaf0); }
-.cgal-tab.active { color: var(--accent, #35e08e); border-bottom-color: var(--accent, #35e08e); }
-
-/* ── Scroll body ── */
-.cgal-scroll { flex: 1; overflow-y: auto; padding: 18px; min-height: 220px; }
-
-/* ── Installed tab (js/installed-manager.js) ── */
-/* Deliberately NOT a second gallery: this is an operational list, so rows are
-   dense and text-first. Kind chips reuse the rail's visual language. */
-.inst-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; }
-.inst-chip {
-  display: inline-flex; align-items: center; white-space: nowrap; cursor: pointer;
-  padding: 8px 14px; border-radius: 999px; font: inherit; font-size: 0.82rem; font-weight: 600;
-  color: var(--text-dim, #8b91a1); background: rgba(255, 255, 255, 0.04);
-  border: 1px solid var(--glass-border, rgba(255, 255, 255, 0.08));
-  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
-}
-.inst-chip:hover { color: var(--text, #e8eaf0); background: rgba(255, 255, 255, 0.08); }
-.inst-chip.active { color: var(--accent, #35e08e); background: rgba(var(--accent-rgb), 0.16); border-color: rgba(var(--accent-rgb), 0.4); }
-
-.inst-list { display: flex; flex-direction: column; gap: 8px; }
-.inst-row {
-  display: flex; align-items: center; justify-content: space-between; gap: 14px;
-  padding: 12px 14px; border-radius: 12px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid var(--glass-border, rgba(255, 255, 255, 0.1));
-}
-/* Legacy = imports from before receipts existed; they are removed as one group,
-   so the dashed edge marks them as a different kind of row. */
-.inst-row.is-legacy { border-style: dashed; }
-
-/* Thumbnail: the catalog screenshot when the entry publishes one, otherwise the
-   kind glyph. A fixed box either way so the rows stay on one rhythm — a list
-   that jumps between framed and unframed rows reads as broken. */
-.inst-thumb {
-  flex: none; width: 52px; height: 52px; border-radius: 10px; overflow: hidden;
-  display: grid; place-items: center;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid var(--glass-border, rgba(255, 255, 255, 0.1));
-}
-.inst-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.inst-thumb.is-glyph { color: var(--text-dim, #8b91a1); background: rgba(var(--accent-rgb), 0.07); border-color: rgba(var(--accent-rgb), 0.18); }
-.inst-thumb.is-glyph svg { width: 22px; height: 22px; }
-
-.inst-row-info { display: flex; flex-direction: column; gap: 5px; min-width: 0; flex: 1; }
-.inst-row-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; min-width: 0; }
-.inst-row-name { font-size: 0.94rem; line-height: 1.25; overflow-wrap: anywhere; color: var(--text, #e7e9ee); }
-.inst-row-meta { font-size: 0.76rem; line-height: 1.4; color: var(--text-dim, #8b91a1); overflow-wrap: anywhere; }
-.inst-kind {
-  flex: none; padding: 2px 7px; border-radius: 999px;
-  font-size: 0.62rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
-  color: var(--text-dim, #8b91a1); background: rgba(255, 255, 255, 0.07);
-  border: 1px solid var(--glass-border, rgba(255, 255, 255, 0.12));
-}
-.inst-origin {
-  flex: none; padding: 2px 7px; border-radius: 999px; font-size: 0.62rem; font-weight: 700;
-  color: var(--text-dim, #8b91a1); background: rgba(255, 255, 255, 0.05);
-  border: 1px solid var(--glass-border, rgba(255, 255, 255, 0.1));
-}
-.inst-origin.is-mine { color: var(--accent, #35e08e); background: rgba(var(--accent-rgb), 0.12); border-color: rgba(var(--accent-rgb), 0.3); }
-/* Live activity chip fed by the widget perf probe (ok / busy / heavy / paused). */
-.inst-activity {
-  flex: none; padding: 2px 7px; border-radius: 999px; font-size: 0.62rem; font-weight: 700;
-  color: var(--text-dim, #8b91a1); background: rgba(255, 255, 255, 0.05);
-  border: 1px solid var(--glass-border, rgba(255, 255, 255, 0.1));
-}
-.inst-activity.is-busy { color: var(--warn, #ffb454); background: rgba(255, 180, 84, 0.1); border-color: rgba(255, 180, 84, 0.3); }
-.inst-activity.is-heavy { color: var(--red, #ff5b6a); background: rgba(255, 91, 106, 0.1); border-color: rgba(255, 91, 106, 0.32); }
-.inst-activity.is-paused { color: var(--text-dim, #8b91a1); background: rgba(255, 255, 255, 0.08); border-style: dashed; }
-.inst-row-btns { display: flex; align-items: center; gap: 8px; flex: none; }
-/* The publisher's note about what a pending update changes. */
-.inst-row-changelog {
-  font-size: 0.76rem; line-height: 1.4; color: var(--accent, #35e08e);
-  overflow-wrap: anywhere; font-style: italic;
-}
-/* "N updates available · Update all" — sits above the list, so the answer to
-   "is anything waiting?" is the first thing the tab says. */
-.inst-updbar {
-  display: flex; align-items: center; justify-content: space-between; gap: 14px;
-  margin: 0 0 14px; padding: 10px 14px; border-radius: 12px;
-  background: rgba(var(--accent-rgb), 0.1);
-  border: 1px solid rgba(var(--accent-rgb), 0.28);
-}
-.inst-updbar-txt { font-size: 0.82rem; font-weight: 600; color: var(--text, #e7e9ee); }
-.inst-updbar .settings-btn { flex: none; }
-@media (max-width: 560px) {
-  .inst-updbar { flex-direction: column; align-items: stretch; gap: 10px; }
-}
-
-/* Widget folders the scan refused. Warning-toned, not error-toned: nothing is
-   broken, a folder just needs renaming — and it must read as actionable rather
-   than alarming. Uses the theme's warning role so it follows light/dark and the
-   Comic/Retro skins instead of pinning its own colour. */
-.inst-rejected {
-  margin: 0 0 14px; padding: 11px 14px; border-radius: 12px;
-  background: color-mix(in srgb, var(--warning, #e0a33e) 12%, transparent);
-  border: 1px solid color-mix(in srgb, var(--warning, #e0a33e) 34%, transparent);
-}
-.inst-rejected-title {
-  margin: 0 0 8px; font-size: 0.82rem; font-weight: 600;
-  color: var(--text, #e7e9ee);
-}
-.inst-rejected-list { display: flex; flex-direction: column; gap: 7px; margin-bottom: 8px; }
-.inst-rejected-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 9px; }
-.inst-rejected-name {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 0.76rem; padding: 2px 7px; border-radius: 6px;
-  background: rgba(0, 0, 0, 0.22); color: var(--text, #e7e9ee);
-  /* A pasted folder name can be long and has no spaces to break on. */
-  overflow-wrap: anywhere;
-}
-.inst-rejected-why { font-size: 0.78rem; color: var(--muted-text, #aab1c0); flex: 1 1 220px; min-width: 0; }
-.inst-rejected .cgal-status { margin: 0; }
-
-.inst-foot {
-  display: flex; align-items: center; justify-content: space-between; gap: 14px;
-  margin-top: 18px; padding-top: 16px;
-  border-top: 1px solid var(--glass-border, rgba(255, 255, 255, 0.08));
-}
-.inst-foot .cgal-status { padding: 0; text-align: left; font-size: 0.76rem; }
-.inst-foot .settings-btn { flex: none; }
-
-.inst-empty { padding: 52px 6px; text-align: center; }
-.inst-empty-title { margin: 0 0 6px; font-size: 1.02rem; font-weight: 700; color: var(--text, #e7e9ee); }
-.inst-empty .cgal-status { padding: 0 0 18px; max-width: 46ch; margin: 0 auto; }
-
-@media (max-width: 560px) {
-  .inst-row { flex-direction: column; align-items: stretch; }
-  .inst-row-btns { justify-content: flex-end; }
-  .inst-foot { flex-direction: column; align-items: stretch; }
-  .inst-foot .settings-btn { width: 100%; }
-}
-
-/* ── Toolbar: search + selects + icon rail ── */
-.cgal-toolbar { display: flex; flex-direction: column; gap: 12px; margin-bottom: 20px; }
-.cgal-searchrow { display: flex; gap: 8px; align-items: center; }
-.cgal-searchbox { flex: 1; position: relative; display: flex; align-items: center; min-width: 0; }
-.cgal-search-ic { position: absolute; left: 14px; color: var(--text-dim, #8b91a1); font-size: 18px; pointer-events: none; }
-input.cgal-search {
-  width: 100%; box-sizing: border-box; padding: 12px 14px 12px 42px;
-  font: inherit; font-size: 0.92rem; color: var(--text, #e7e9ee);
-  background: rgba(255, 255, 255, 0.05); border: 1px solid var(--glass-border, rgba(255, 255, 255, 0.12)); border-radius: 13px;
-}
-input.cgal-search::placeholder { color: var(--text-dim, #8b91a1); }
-input.cgal-search:focus { outline: none; border-color: rgba(var(--accent-rgb), 0.55); background: rgba(255, 255, 255, 0.07); }
-.cgal-rail { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; }
-.cgal-rail::-webkit-scrollbar { display: none; }
-.cgal-railbtn {
-  display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; cursor: pointer;
-  padding: 9px 15px; border-radius: 12px; font-size: 0.84rem; font-weight: 600;
-  color: var(--text-dim, #8b91a1); background: rgba(255, 255, 255, 0.04);
-  border: 1px solid var(--glass-border, rgba(255, 255, 255, 0.08));
-  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
-}
-.cgal-railbtn svg { width: 16px; height: 16px; }
-.cgal-railbtn:hover { color: var(--text, #e8eaf0); background: rgba(255, 255, 255, 0.08); }
-.cgal-railbtn.active { color: var(--accent, #35e08e); background: rgba(var(--accent-rgb), 0.16); border-color: rgba(var(--accent-rgb), 0.4); }
-.cgal-railbtn.lim.active { color: #bcb0ff; background: rgba(139, 123, 255, 0.2); border-color: rgba(139, 123, 255, 0.45); }
-.cgal-railbtn.sup.active { color: #ffd089; background: rgba(255, 180, 84, 0.18); border-color: rgba(255, 180, 84, 0.42); }
-.cgal-select { position: relative; flex: none; }
-/* The two toolbar dropdowns are upgraded to the app's CustomSelect (the native
-   OS popup read as cheap) — size its trigger to sit level with the search field. */
-.cgal-select .cs-wrap { display: flex; }
-.cgal-select .cs-trigger { padding: 11px 12px 11px 14px; border-radius: 12px; font-size: 0.82rem; min-width: 108px; }
-
-/* ── Grid + product cards ── */
-.cgal-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(232px, 1fr)); gap: 16px; }
-/* One-entry sections lay the card out wide instead of stranding a 232px card at
-   the left edge of a full-width shelf. Same shape as the website catalog: media
-   left, details right, and the description gets the room to be read. */
-.cgal-grid.is-solo { grid-template-columns: 1fr; }
-.cgal-grid.is-solo > .cgal-card { flex-direction: row; align-items: stretch; }
-.cgal-grid.is-solo > .cgal-card > .cgal-media { flex: 0 0 44%; aspect-ratio: auto; min-height: 232px; }
-.cgal-grid.is-solo > .cgal-card > .cgal-body { justify-content: center; gap: 9px; padding: 22px 26px; }
-.cgal-grid.is-solo .cgal-name { font-size: 1.22rem; letter-spacing: -0.01em; }
-.cgal-grid.is-solo .cgal-version { font-size: 0.78rem; }
-.cgal-grid.is-solo .cgal-author { font-size: 0.84rem; }
-.cgal-grid.is-solo .cgal-desc { font-size: 0.9rem; line-height: 1.55; -webkit-line-clamp: 5; max-width: 62ch; }
-/* The card's `margin-top: auto` pins the actions to the bottom of a tall tile;
-   in the wide layout the whole block is centred instead, so it must go. */
-.cgal-grid.is-solo .cgal-card-actions { margin-top: 4px; max-width: 420px; }
-.cgal-card {
-  position: relative; display: flex; flex-direction: column; min-width: 0;
-  border-radius: 16px; overflow: hidden;
-  background: rgba(255, 255, 255, 0.035);
-  border: 1px solid var(--glass-border, rgba(255, 255, 255, 0.1));
-  transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1), border-color 0.2s ease, box-shadow 0.2s ease;
-}
-.cgal-card:hover { transform: translateY(-4px); border-color: rgba(var(--accent-rgb), 0.5); box-shadow: 0 14px 34px rgba(0, 0, 0, 0.42), 0 0 0 1px rgba(var(--accent-rgb), 0.18); }
-.cgal-card.is-limited:hover { border-color: rgba(139, 123, 255, 0.6); box-shadow: 0 14px 34px rgba(0, 0, 0, 0.45), 0 0 26px rgba(139, 123, 255, 0.24); }
-.cgal-card.is-sup:hover { border-color: rgba(255, 180, 84, 0.55); box-shadow: 0 14px 34px rgba(0, 0, 0, 0.45), 0 0 26px rgba(255, 180, 84, 0.18); }
-.cgal-card.dim { opacity: 0.55; }
-.cgal-card.dim:hover { transform: none; box-shadow: none; }
-
-/* Media: screenshot › live bg preview › generated canvas — always filled. */
-.cgal-media { position: relative; aspect-ratio: 16 / 10; overflow: hidden; background: rgba(0, 0, 0, 0.4); }
-.cgal-media canvas { width: 100%; height: 100%; display: block; }
-.cgal-media canvas, .cgal-media > .cgal-shots, .cgal-media > .cgal-preview { transition: transform 0.35s ease; }
-.cgal-card:hover .cgal-media canvas, .cgal-card:hover .cgal-shots, .cgal-card:hover .cgal-preview { transform: scale(1.05); }
-.cgal-media-veil { position: absolute; inset: 0; z-index: 1; pointer-events: none; background: linear-gradient(180deg, rgba(6, 8, 10, 0.3) 0%, transparent 32%, transparent 60%, rgba(6, 8, 10, 0.52) 100%); }
-.cgal-shots { display: flex; height: 100%; overflow-x: auto; scroll-snap-type: x mandatory; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
-.cgal-shots::-webkit-scrollbar { display: none; }
-.cgal-shot { flex: 0 0 100%; scroll-snap-align: start; width: 100%; height: 100%; object-fit: cover; display: block; }
-.cgal-shotdots { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); z-index: 3; display: flex; gap: 5px; }
-.cgal-shotdot { width: 5px; height: 5px; border-radius: 50%; background: rgba(255, 255, 255, 0.45); }
-.cgal-shotdot.on { background: #fff; }
-.cgal-preview { position: absolute; inset: 0; }
-.cgal-preview-frame { width: 100%; height: 100%; border: 0; display: block; pointer-events: none; }
-.cgal-tier {
-  position: absolute; top: 10px; left: 10px; z-index: 3;
-  display: inline-flex; align-items: center; gap: 6px;
-  font-size: 0.68rem; font-weight: 700; letter-spacing: 0.02em;
-  padding: 5px 10px 5px 8px; border-radius: 999px; color: #fff;
-  background: rgba(8, 10, 14, 0.62); border: 1px solid rgba(255, 255, 255, 0.16); backdrop-filter: blur(8px);
-}
-.cgal-tier svg { width: 13px; height: 13px; }
-.cgal-tier.t-limited { color: #cabfff; border-color: rgba(139, 123, 255, 0.55); background: linear-gradient(135deg, rgba(90, 70, 180, 0.5), rgba(8, 10, 14, 0.6)); }
-.cgal-tier.t-sup { color: #ffd089; border-color: rgba(255, 180, 84, 0.55); }
-.cgal-swatches { position: absolute; bottom: 10px; right: 10px; z-index: 3; display: flex; gap: 4px; padding: 4px 6px; border-radius: 999px; background: rgba(8, 10, 14, 0.55); backdrop-filter: blur(6px); }
-.cgal-swatches .preset-swatch-dot { width: 12px; height: 12px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16); }
-.cgal-lock { position: absolute; inset: 0; z-index: 4; display: grid; place-items: center; background: linear-gradient(180deg, rgba(8, 10, 14, 0.15), rgba(8, 10, 14, 0.55)); }
-.cgal-lock > span { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; font-size: 15px; background: rgba(8, 10, 14, 0.65); border: 1px solid rgba(255, 180, 84, 0.55); }
-
-.cgal-body { display: flex; flex-direction: column; gap: 6px; padding: 13px 14px 14px; flex: 1; min-height: 0; }
-.cgal-name { font-weight: 700; font-size: 0.98rem; color: var(--text, #e7e9ee); line-height: 1.25; overflow: hidden; text-overflow: ellipsis; }
-.cgal-version { font-weight: 500; font-size: 0.72rem; color: var(--text-dim, #8b91a1); margin-left: 4px; }
-.cgal-author { font-size: 0.78rem; color: var(--text-dim, #8b91a1); }
-.cgal-author a { color: rgba(var(--accent-rgb), 0.95); text-decoration: none; }
-.cgal-author a:hover { text-decoration: underline; }
-.cgal-authorstar { color: var(--warn, #ffb454); }
-.cgal-catlabel { color: var(--text-dim, #8b91a1); }
-/* Star ratings: the async-filled card slot and the detail view's vote row. */
-.cgal-stars { margin-left: 6px; color: var(--warn, #ffb454); font-weight: 600; white-space: nowrap; }
-.cgal-rate { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 6px 0 2px; }
-.cgal-rate-row { display: inline-flex; gap: 2px; }
-.cgal-rate-star {
-  font-size: 22px; line-height: 1; padding: 4px 3px; min-width: 30px; /* touch-friendly */
-  background: none; border: 0; cursor: pointer; color: var(--text-dim, #8b91a1);
-  transition: color 0.12s ease, transform 0.08s ease;
-}
-.cgal-rate-star:hover { transform: translateY(-1px); }
-.cgal-rate-star.on { color: var(--warn, #ffb454); }
-.cgal-rate-avg { font-size: 0.8rem; color: var(--text-dim, #8b91a1); }
-.cgal-desc { font-size: 0.82rem; line-height: 1.45; color: var(--text-dim, #8b91a1); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.cgal-tags { display: flex; gap: 6px; flex-wrap: wrap; }
-.cgal-tag { font-size: 0.72rem; color: rgba(var(--accent-rgb), 0.8); }
-/* "May use more resources" — the catalog's performance note. Amber pill on the
-   card/hero byline and the detail meta row; the long sentence sits below in the
-   detail view. Informational, never blocking. */
-.cgal-perfchip {
-  flex: none; display: inline-block; margin-left: 6px; padding: 2px 8px; border-radius: 999px;
-  font-size: 0.64rem; font-weight: 700; letter-spacing: 0.02em;
-  color: var(--warn, #ffb454); background: rgba(255, 180, 84, 0.1);
-  border: 1px solid rgba(255, 180, 84, 0.32);
-}
-.cgal-detail-perfnote {
-  margin: 2px 0 0; font-size: 0.8rem; line-height: 1.45; color: var(--warn, #ffb454); opacity: 0.9;
-}
-
-/* ── Buttons ── */
-.cgal-btn {
-  appearance: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  padding: 10px 16px; border-radius: 11px; font: inherit; font-size: 0.86rem; font-weight: 650; cursor: pointer;
-  color: var(--text, #e7e9ee); background: rgba(255, 255, 255, 0.06);
-  border: 1px solid var(--glass-border, rgba(255, 255, 255, 0.14)); text-decoration: none;
-  transition: background 0.15s ease, filter 0.15s ease, box-shadow 0.15s ease;
-}
-.cgal-btn:hover { background: rgba(255, 255, 255, 0.12); }
-.cgal-btn:disabled { opacity: 0.4; cursor: default; }
-.cgal-btn.primary { color: var(--on-accent); background: var(--accent); border-color: transparent; font-weight: 700; box-shadow: 0 4px 14px rgba(var(--accent-rgb), 0.28); }
-.cgal-btn.primary:hover:not(:disabled) { filter: brightness(1.08); box-shadow: 0 6px 20px rgba(var(--accent-rgb), 0.42); }
-.cgal-unlock { color: var(--warn, #ffb454); border-color: rgba(255, 180, 84, 0.42); background: rgba(255, 180, 84, 0.1); }
-.cgal-unlock:hover { background: rgba(255, 180, 84, 0.18); }
-/* Settled "already installed" state — a non-interactive chip, not a button, so it
-   reads as done and can't re-trigger an import. Wins over .primary/.cgal-unlock
-   colours by coming later at equal specificity. */
-.cgal-btn.cgal-installed {
-  cursor: default; font-weight: 700; box-shadow: none; filter: none;
-  color: var(--success, #45d483);
-  background: rgba(69, 212, 131, 0.14);
-  border-color: rgba(69, 212, 131, 0.4);
-}
-.cgal-btn.cgal-installed:hover { background: rgba(69, 212, 131, 0.14); filter: none; }
-.cgal-limited-buttons { width: 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(138px, 1fr)); gap: 8px; }
-.cgal-limited-buttons .cgal-ic { width: 16px; height: 16px; }
-.cgal-claim { color: #110b27; border-color: transparent; background: #a99cff; box-shadow: 0 5px 18px rgba(139, 123, 255, 0.3); white-space: nowrap; }
-.cgal-claim:hover { background: #bcb2ff; box-shadow: 0 7px 24px rgba(139, 123, 255, 0.42); }
-.cgal-discord { color: #fff; border-color: rgba(255, 255, 255, 0.16); background: #5865f2; box-shadow: 0 5px 18px rgba(88, 101, 242, 0.25); white-space: nowrap; }
-.cgal-discord:hover { background: #6975f5; box-shadow: 0 7px 24px rgba(88, 101, 242, 0.38); }
-/* "I have a code" — deliberately the quiet one of the row: it matters only to
-   the few who already claimed, and must not compete with the claim button. */
-.cgal-havecode { color: var(--text-muted, #a7adbb); border-color: var(--glass-border, rgba(255, 255, 255, 0.14)); background: transparent; white-space: nowrap; }
-.cgal-havecode:hover { color: var(--text, #e7e9ee); background: rgba(255, 255, 255, 0.08); }
-.cgal-card-actions { display: flex; align-items: center; gap: 10px; margin-top: auto; padding-top: 10px; flex-wrap: wrap; }
-.cgal-card-actions .cgal-btn { flex: 1; }
-.cgal-limcount { flex: none; width: 100%; text-align: right; font-size: 0.74rem; color: var(--text-dim, #8b91a1); font-variant-numeric: tabular-nums; }
-.cgal-needs { font-size: 0.72rem; color: var(--text-dim, #8b91a1); }
-.cgal-soldout { flex: 1; text-align: center; font-size: 0.72rem; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; color: #ff5a63; padding: 9px 12px; border-radius: 10px; border: 1px solid rgba(255, 90, 99, 0.42); background: rgba(255, 90, 99, 0.1); }
-
-/* ── Cinematic hero spotlight ── */
-.cgal-hero {
-  position: relative; display: grid; grid-template-columns: 1.15fr 1fr; margin-bottom: 24px;
-  border-radius: 18px; overflow: hidden; border: 1px solid var(--glass-border, rgba(255, 255, 255, 0.1));
-  background: rgba(255, 255, 255, 0.03);
-}
-.cgal-hero.is-limited { border-color: rgba(139, 123, 255, 0.4); box-shadow: 0 0 0 1px rgba(139, 123, 255, 0.14), 0 18px 50px rgba(40, 20, 90, 0.34); }
-.cgal-hero.is-sup { border-color: rgba(255, 180, 84, 0.35); }
-.cgal-media-hero { aspect-ratio: auto; min-height: 300px; height: 100%; }
-.cgal-media-hero .cgal-media-veil { background: linear-gradient(90deg, transparent 40%, rgba(6, 8, 10, 0.4) 100%), linear-gradient(180deg, transparent 60%, rgba(6, 8, 10, 0.4) 100%); }
-/* Holo sheen sweeps via transform (compositor-only) — animating
-   background-position recomputes style + repaints the hero every display frame
-   for as long as the gallery is open (GitHub #99). The pseudo is 260% wide with
-   the gradient at natural size and slides across; .cgal-media's overflow:hidden
-   clips it. Same traversal as the old 130%→-130% background-position sweep. */
-.cgal-hero.is-limited .cgal-media-hero::after {
-  content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 260%;
-  z-index: 2; pointer-events: none; mix-blend-mode: screen;
-  background: linear-gradient(115deg, transparent 30%, rgba(150, 130, 255, 0.28) 48%, rgba(120, 200, 255, 0.2) 54%, transparent 70%);
-  animation: cgal-holo 5.5s linear infinite;
-  will-change: transform;
-}
-@keyframes cgal-holo { from { transform: translateX(-80%); } to { transform: translateX(80%); } }
-.cgal-hero-info { display: flex; flex-direction: column; gap: 10px; padding: 26px 28px; justify-content: center; min-width: 0; }
-.cgal-hero-eyebrow { display: inline-flex; align-items: center; gap: 8px; font-size: 0.78rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: rgba(var(--accent-rgb), 1); }
-.cgal-hero.is-limited .cgal-hero-eyebrow { color: #bcb0ff; }
-.cgal-hero.is-sup .cgal-hero-eyebrow { color: var(--warn, #ffb454); }
-.cgal-hero-eyebrow svg { width: 16px; height: 16px; }
-.cgal-hero-kind { margin-left: 4px; font-size: 0.66rem; letter-spacing: 0.06em; color: var(--text-dim, #8b91a1); padding: 2px 8px; border-radius: 999px; background: rgba(255, 255, 255, 0.06); }
-.cgal-hero-title { margin: 0; font-size: 1.7rem; font-weight: 800; line-height: 1.12; letter-spacing: -0.02em; color: var(--text, #e7e9ee); }
-.cgal-hero-by { font-size: 0.86rem; color: var(--text-dim, #8b91a1); }
-.cgal-hero-by a { color: rgba(var(--accent-rgb), 0.95); text-decoration: none; }
-.cgal-hero-desc { margin: 0; font-size: 0.92rem; line-height: 1.55; color: var(--text-dim, #8b91a1); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.cgal-hero-meter { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
-.cgal-hero-bar { height: 7px; border-radius: 999px; background: rgba(255, 255, 255, 0.1); overflow: hidden; }
-.cgal-hero-barfill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #8b7bff, #b9abff); }
-.cgal-hero-left { font-size: 0.78rem; font-weight: 600; color: #bcb0ff; font-variant-numeric: tabular-nums; }
-.cgal-hero-cta { display: flex; align-items: center; gap: 12px; margin-top: 8px; flex-wrap: wrap; }
-.cgal-btn-hero { padding: 13px 26px; font-size: 0.94rem; }
-
-/* ── Section blocks + counts ── */
-.cgal-kblock { margin-top: 28px; }
-.cgal-kblock:first-child { margin-top: 0; }
-.cgal-khead { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 2px 14px; }
-.cgal-khead-l { display: flex; align-items: center; gap: 9px; }
-.cgal-khead-ic { color: rgba(var(--accent-rgb), 1); font-size: 19px; }
-.cgal-khead-title { font-size: 1.06rem; font-weight: 800; letter-spacing: -0.01em; color: var(--text, #e7e9ee); }
-.cgal-khead-cnt { font-size: 0.72rem; font-weight: 700; color: var(--text-dim, #8b91a1); background: rgba(255, 255, 255, 0.06); padding: 2px 9px; border-radius: 999px; }
-.cgal-seeall { display: inline-flex; align-items: center; gap: 4px; background: none; border: 0; cursor: pointer; font-size: 0.82rem; font-weight: 600; color: rgba(var(--accent-rgb), 1); }
-.cgal-seeall:hover { text-decoration: underline; }
-
-/* ── Exclusive shelves (Limited + Supporters), on par with each other ── */
-.cgal-feat-block { position: relative; margin-top: 26px; padding: 18px 18px 4px; border-radius: 18px; border: 1px solid var(--glass-border, rgba(255, 255, 255, 0.1)); }
-.cgal-feat-block .cgal-khead { margin-bottom: 4px; }
-.cgal-feat-block.is-limited { border-color: rgba(139, 123, 255, 0.3); background: radial-gradient(130% 100% at 100% 0, rgba(139, 123, 255, 0.1), transparent 60%), rgba(139, 123, 255, 0.02); }
-.cgal-feat-block.is-limited .cgal-khead-ic { color: #bcb0ff; }
-.cgal-feat-block.is-limited .cgal-khead-cnt { color: #cabfff; background: rgba(139, 123, 255, 0.16); }
-.cgal-feat-block.is-sup { border-color: rgba(255, 180, 84, 0.3); background: radial-gradient(130% 100% at 100% 0, rgba(255, 180, 84, 0.1), transparent 60%), rgba(255, 180, 84, 0.02); }
-.cgal-feat-block.is-sup .cgal-khead-ic { color: var(--warn, #ffb454); }
-.cgal-feat-block.is-sup .cgal-khead-cnt { color: #ffd089; background: rgba(255, 180, 84, 0.16); }
-.cgal-khead-actions { display: flex; align-items: center; gap: 14px; flex: none; }
-.cgal-feat-lead { margin: 0 2px 14px; font-size: 0.84rem; line-height: 1.45; color: var(--text-dim, #8b91a1); }
-.cgal-feat-join { flex: none; white-space: nowrap; }
-.cgal-feat-block.is-sup .cgal-feat-join { color: #12100a; background: var(--warn, #ffb454); border-color: transparent; font-weight: 700; }
-.cgal-feat-block.is-sup .cgal-feat-join:hover { filter: brightness(1.06); }
-.cgal-feat-how { color: var(--warn, #ffb454) !important; }
-@media (max-width: 680px) {
-  .cgal-feat-block { padding: 14px 14px 2px; }
-  .cgal-khead-actions { gap: 8px; }
-}
-
-/* ── "How it works" supporter perks panel (stacked over the Store) ── */
-.cgal-info { width: min(480px, 100%); max-height: 90%; display: flex; flex-direction: column; overflow: hidden;
-  border-radius: 20px; background: var(--glass-bg, #14181c); border: 1px solid rgba(255, 180, 84, 0.36);
-  box-shadow: 0 40px 100px rgba(0, 0, 0, 0.6); animation: cgal-pop 0.22s cubic-bezier(0.2, 0.8, 0.2, 1); }
-.cgal-info-mark { flex: none; width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center;
-  color: var(--warn, #ffb454); background: rgba(255, 180, 84, 0.16); border: 1px solid rgba(255, 180, 84, 0.34); }
-.cgal-info-mark svg { width: 18px; height: 18px; }
-.cgal-info-body { overflow-y: auto; padding: 18px 20px 20px; display: flex; flex-direction: column; gap: 14px; }
-.cgal-info-lead { margin: 0; font-size: 0.92rem; line-height: 1.55; color: var(--text-soft, #c3c8d2); }
-.cgal-info-perks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 11px; }
-.cgal-info-perks li { display: flex; align-items: flex-start; gap: 10px; font-size: 0.9rem; line-height: 1.5; color: var(--text, #e7e9ee); }
-.cgal-info-tick { flex: none; margin-top: 2px; color: var(--warn, #ffb454); }
-.cgal-info-tick svg { width: 16px; height: 16px; }
-.cgal-info-note {
-  display: flex; flex-direction: column; gap: 8px;
-  font-size: 0.82rem; line-height: 1.5; color: var(--text-dim, #8b91a1);
-  padding: 12px 14px; border-radius: 12px;
-  background: rgba(255, 180, 84, 0.08); border: 1px solid rgba(255, 180, 84, 0.24);
-}
-.cgal-info-mail {
-  align-self: flex-start; font-family: ui-monospace, monospace; font-size: 0.82rem; font-weight: 600;
-  color: var(--warn, #ffb454); text-decoration: none;
-  padding: 6px 11px; border-radius: 8px; background: rgba(255, 180, 84, 0.14); border: 1px solid rgba(255, 180, 84, 0.34);
-}
-.cgal-info-mail:hover { background: rgba(255, 180, 84, 0.22); }
-.cgal-info-cta { display: flex; flex-direction: column; gap: 10px; margin-top: 2px; }
-.cgal-info-cta .cgal-btn { width: 100%; }
-.cgal-info-bmc { color: #12100a; background: var(--warn, #ffb454); border-color: transparent; font-weight: 700; }
-.cgal-info-bmc:hover { filter: brightness(1.06); background: var(--warn, #ffb454); }
-
-/* ── Load-more, status, skeleton ── */
-.cgal-loadmore { display: flex; justify-content: center; margin: 24px 0 6px; }
-.cgal-loadmore-btn { padding: 11px 30px; }
-.cgal-status { padding: 44px 6px; text-align: center; font-size: 0.9rem; color: var(--text-dim, #8b91a1); }
-.cgal-stale { padding: 12px 6px 0; }
-.cgal-skel { pointer-events: none; }
-.cgal-skel:hover { transform: none; box-shadow: none; border-color: var(--glass-border, rgba(255, 255, 255, 0.1)); }
-.cgal-skel-media { aspect-ratio: 16 / 10; }
-/* Skeleton shimmer sweeps via transform (compositor-only) — animating
-   background-position recomputes style + repaints every frame while the
-   skeletons are up (GitHub #99). The 400%-wide pseudo carries the gradient at
-   natural size and slides -75%→0, covering the element at all times: same look
-   as the old 100%→0 background-position sweep. */
-.cgal-skel-media, .cgal-skel-line, .cgal-skel-btn { position: relative; overflow: hidden; }
-.cgal-skel-media::after, .cgal-skel-line::after, .cgal-skel-btn::after {
-  content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 400%; pointer-events: none;
-  background: linear-gradient(90deg, rgba(255, 255, 255, 0.04) 25%, rgba(255, 255, 255, 0.09) 37%, rgba(255, 255, 255, 0.04) 63%);
-  animation: cgal-shimmer 1.4s ease infinite;
-  will-change: transform;
-}
-.cgal-skel-line { height: 12px; border-radius: 6px; margin: 4px 0; }
-.cgal-skel-line.w70 { width: 70%; }
-.cgal-skel-line.w40 { width: 40%; }
-.cgal-skel-line.w90 { width: 90%; }
-.cgal-skel-btn { height: 38px; border-radius: 11px; margin-top: 12px; }
-@keyframes cgal-shimmer { from { transform: translateX(-75%); } to { transform: translateX(0); } }
-
-@media (max-width: 680px) {
-  .cgal-hero { grid-template-columns: 1fr; }
-  .cgal-media-hero { min-height: 190px; aspect-ratio: 16 / 9; }
-  .cgal-hero-title { font-size: 1.4rem; }
-  .cgal-grid { grid-template-columns: repeat(auto-fill, minmax(158px, 1fr)); gap: 12px; }
-  /* Too narrow to sit side by side — back to the stacked card. */
-  .cgal-grid.is-solo > .cgal-card { flex-direction: column; }
-  .cgal-grid.is-solo > .cgal-card > .cgal-media { flex: none; aspect-ratio: 16 / 10; min-height: 0; }
-  .cgal-grid.is-solo > .cgal-card > .cgal-body { padding: 13px 14px 14px; gap: 6px; }
-  .cgal-grid.is-solo .cgal-name { font-size: 0.98rem; }
-  .cgal-grid.is-solo .cgal-desc { font-size: 0.82rem; -webkit-line-clamp: 3; }
-  .cgal-brand-sub, .cgal-trust { display: none; }
-  .cgal-brand-title { font-size: 1.12rem; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .cgal-card, .cgal-media canvas, .cgal-shots, .cgal-preview { transition: none !important; }
-  .cgal-card:hover .cgal-media canvas, .cgal-card:hover .cgal-shots, .cgal-card:hover .cgal-preview { transform: none; }
-  .cgal-skel-media, .cgal-skel-line, .cgal-skel-btn, .cgal-hero.is-limited .cgal-media-hero::after { animation: none; }
-}
-
-/* ── Clickable cards/hero → detail view ── */
-.cgal-clickable { cursor: pointer; }
-.cgal-clickable:focus-visible { outline: 2px solid rgba(var(--accent-rgb), 0.7); outline-offset: 2px; }
-
-/* ── Detail view: stacked overlay over the store grid ── */
-.cgal-detail-scrim {
-  position: absolute; inset: 0; z-index: 20;
-  display: flex; align-items: center; justify-content: center; padding: 3vh 2.4vw;
-  background: rgba(4, 6, 9, 0.62); backdrop-filter: blur(7px);
-  animation: cgal-fade 0.18s ease;
-}
-@keyframes cgal-fade { from { opacity: 0; } to { opacity: 1; } }
-.cgal-detail {
-  width: min(940px, 100%); max-height: 92%;
-  display: flex; flex-direction: column; overflow: hidden;
-  border-radius: 20px; background: var(--glass-bg, #14181c);
-  border: 1px solid var(--glass-border, rgba(255, 255, 255, 0.12));
-  box-shadow: 0 40px 100px rgba(0, 0, 0, 0.6);
-  animation: cgal-pop 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-@keyframes cgal-pop { from { opacity: 0; transform: scale(0.97) translateY(8px); } to { opacity: 1; transform: none; } }
-.cgal-detail.is-limited { border-color: rgba(139, 123, 255, 0.4); }
-.cgal-detail.is-sup { border-color: rgba(255, 180, 84, 0.36); }
-.cgal-detail-head {
-  display: flex; align-items: center; gap: 12px; flex: none; padding: 12px 14px;
-  border-bottom: 1px solid var(--glass-border, rgba(255, 255, 255, 0.08));
-}
-.cgal-detail-htitle { flex: 1; min-width: 0; font-size: 1.04rem; font-weight: 800; letter-spacing: -0.01em; color: var(--text, #e7e9ee); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cgal-detail-body { flex: 1; overflow-y: auto; display: grid; grid-template-columns: 1.25fr 1fr; gap: 22px; padding: 20px; align-items: start; }
-
-/* Gallery */
-.cgal-gal { display: flex; flex-direction: column; gap: 10px; min-width: 0; position: sticky; top: 0; }
-.cgal-gal-stage {
-  position: relative; aspect-ratio: 16 / 10; overflow: hidden; border-radius: 14px;
-  background: rgba(0, 0, 0, 0.42); border: 1px solid var(--glass-border, rgba(255, 255, 255, 0.1));
-}
-.cgal-gal-track { display: flex; height: 100%; transition: transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1); }
-.cgal-gal-slide { flex: 0 0 100%; height: 100%; }
-.cgal-gal-slide img { width: 100%; height: 100%; object-fit: cover; display: block; cursor: zoom-in; }
-.cgal-gal-frame { width: 100%; height: 100%; border: 0; display: block; }
-.cgal-gal-stage > canvas { width: 100%; height: 100%; display: block; }
-.cgal-gal-arrow {
-  position: absolute; top: 50%; transform: translateY(-50%); z-index: 3;
-  width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; cursor: pointer;
-  color: #fff; background: rgba(8, 10, 14, 0.6); border: 1px solid rgba(255, 255, 255, 0.18);
-  backdrop-filter: blur(6px); transition: background 0.15s ease;
-}
-.cgal-gal-arrow:hover { background: rgba(8, 10, 14, 0.85); }
-.cgal-gal-arrow svg { width: 18px; height: 18px; }
-.cgal-gal-prev { left: 10px; }
-.cgal-gal-next { right: 10px; }
-.cgal-gal-next svg { transform: rotate(180deg); }
-.cgal-gal-zoom {
-  position: absolute; top: 10px; right: 10px; z-index: 3;
-  width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; cursor: pointer;
-  color: #fff; background: rgba(8, 10, 14, 0.6); border: 1px solid rgba(255, 255, 255, 0.18); backdrop-filter: blur(6px);
-}
-.cgal-gal-zoom:hover { background: rgba(8, 10, 14, 0.85); }
-.cgal-gal-zoom svg { width: 17px; height: 17px; }
-.cgal-gal-count {
-  position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); z-index: 3;
-  font-size: 0.72rem; font-weight: 700; color: #fff; font-variant-numeric: tabular-nums;
-  padding: 3px 10px; border-radius: 999px; background: rgba(8, 10, 14, 0.6); backdrop-filter: blur(6px);
-}
-.cgal-gal-thumbs { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
-.cgal-gal-thumbs::-webkit-scrollbar { display: none; }
-.cgal-gal-thumb {
-  flex: 0 0 66px; height: 42px; padding: 0; overflow: hidden; cursor: pointer;
-  border-radius: 8px; background: rgba(0, 0, 0, 0.4);
-  border: 1px solid var(--glass-border, rgba(255, 255, 255, 0.12));
-  opacity: 0.6; transition: opacity 0.15s ease, border-color 0.15s ease;
-}
-.cgal-gal-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.cgal-gal-thumb:hover { opacity: 0.85; }
-.cgal-gal-thumb.on { opacity: 1; border-color: rgba(var(--accent-rgb), 0.7); }
-
-/* Info column */
-.cgal-detail-info { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-.cgal-detail-tier {
-  align-self: flex-start; display: inline-flex; align-items: center; gap: 6px;
-  font-size: 0.72rem; font-weight: 700; color: var(--text, #e7e9ee);
-  padding: 5px 11px 5px 9px; border-radius: 999px;
-  background: rgba(255, 255, 255, 0.06); border: 1px solid var(--glass-border, rgba(255, 255, 255, 0.16));
-}
-.cgal-detail-tier svg { width: 14px; height: 14px; }
-.cgal-detail-tier.t-limited { color: #cabfff; border-color: rgba(139, 123, 255, 0.55); background: rgba(139, 123, 255, 0.14); }
-.cgal-detail-tier.t-sup { color: #ffd089; border-color: rgba(255, 180, 84, 0.5); background: rgba(255, 180, 84, 0.12); }
-.cgal-detail-name { margin: 0; font-size: 1.5rem; font-weight: 800; line-height: 1.15; letter-spacing: -0.02em; color: var(--text, #e7e9ee); }
-.cgal-detail-by { font-size: 0.86rem; color: var(--text-dim, #8b91a1); }
-.cgal-detail-by a { color: rgba(var(--accent-rgb), 0.95); text-decoration: none; }
-.cgal-detail-by a:hover { text-decoration: underline; }
-.cgal-detail-meta { display: flex; flex-wrap: wrap; gap: 6px; }
-/* "What's new in v1.2.0" + the publisher's own line. */
-.cgal-detail-changelog {
-  display: flex; flex-direction: column; gap: 3px;
-  margin-top: 10px; padding: 9px 12px; border-radius: 10px;
-  background: rgba(var(--accent-rgb), 0.08);
-  border: 1px solid rgba(var(--accent-rgb), 0.2);
-}
-.cgal-changelog-label {
-  font-size: 0.68rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase;
-  color: var(--accent, #35e08e);
-}
-.cgal-changelog-text { font-size: 0.82rem; line-height: 1.45; color: var(--text, #e7e9ee); overflow-wrap: anywhere; }
-.cgal-metachip { font-size: 0.72rem; font-weight: 600; color: var(--text-dim, #8b91a1); padding: 3px 10px; border-radius: 999px; background: rgba(255, 255, 255, 0.06); }
-.cgal-detail-desc { margin: 0; font-size: 0.92rem; line-height: 1.6; color: var(--text-soft, #c3c8d2); }
-.cgal-detail-swatches { display: flex; flex-direction: column; gap: 7px; }
-.cgal-detail-sw { display: flex; align-items: center; gap: 9px; }
-.cgal-detail-sw .preset-swatch-dot { width: 20px; height: 20px; }
-.cgal-detail-sw-hex { font-family: ui-monospace, monospace; font-size: 0.8rem; letter-spacing: 0.02em; color: var(--text-dim, #8b91a1); text-transform: uppercase; }
-.cgal-detail-cta { display: flex; flex-direction: column; gap: 10px; margin-top: 4px; }
-.cgal-detail-cta .cgal-btn { width: 100%; }
-.cgal-detail-cta .cgal-hero-meter { margin: 0 0 2px; }
-/* "Become a supporter" beside the unlock button (locked entries, in the detail
-   view and the featured hero). Reuses the warm heart CTA (.cgal-info-bmc) but a
-   step quieter, so the unlock stays the primary action. */
-.cgal-support-cta { font-size: 0.84rem; opacity: 0.94; }
-.cgal-support-cta:hover { opacity: 1; }
-.cgal-support-cta .cgal-ic { width: 15px; height: 15px; }
-
-/* Fullscreen zoom */
-.cgal-zoom {
-  position: fixed; inset: 0; z-index: 4000; display: flex; align-items: center; justify-content: center; padding: 4vmin;
-  background: rgba(2, 4, 7, 0.9); backdrop-filter: blur(8px); animation: cgal-fade 0.16s ease;
-}
-.cgal-zoom-img { max-width: min(1200px, 94vw); max-height: 88vh; border-radius: 12px; box-shadow: 0 30px 90px rgba(0, 0, 0, 0.7); }
-.cgal-zoom-arrow {
-  position: absolute; top: 50%; transform: translateY(-50%);
-  width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center; cursor: pointer;
-  color: #fff; background: rgba(12, 16, 22, 0.72); border: 1px solid rgba(255, 255, 255, 0.2);
-}
-.cgal-zoom-arrow:hover { background: rgba(12, 16, 22, 0.95); }
-.cgal-zoom-arrow svg { width: 22px; height: 22px; }
-.cgal-zoom-prev { left: 3vmin; }
-.cgal-zoom-next { right: 3vmin; }
-.cgal-zoom-next svg { transform: rotate(180deg); }
-.cgal-zoom.single .cgal-zoom-arrow { display: none; }
-.cgal-zoom-x {
-  position: absolute; top: 3vmin; right: 3vmin; z-index: 2;
-  width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; cursor: pointer;
-  color: #fff; background: rgba(12, 16, 22, 0.72); border: 1px solid rgba(255, 255, 255, 0.2);
-}
-.cgal-zoom-x:hover { background: rgba(12, 16, 22, 0.95); }
-.cgal-zoom-x svg { width: 18px; height: 18px; }
-
-@media (max-width: 720px) {
-  .cgal-detail-body { grid-template-columns: 1fr; gap: 16px; }
-  .cgal-gal { position: static; }
-  .cgal-detail-name { font-size: 1.3rem; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .cgal-detail-scrim, .cgal-detail, .cgal-zoom { animation: none; }
-  .cgal-gal-track { transition: none; }
-}
 
 /* ── Import preview: theme colour swatches + animated-background mini-preview. ── */
 .preset-theme-swatches { display: flex; flex-wrap: wrap; gap: 10px 16px; margin: 0 0 12px; }
@@ -2744,22 +1892,6 @@ input.cgal-search:focus { outline: none; border-color: rgba(var(--accent-rgb), 0
   width: 100%; height: 140px; margin: 0 0 12px; border: 0; border-radius: 12px;
   background: #05070d; box-shadow: inset 0 0 0 1px var(--glass-border, rgba(255, 255, 255, 0.12));
   pointer-events: none;
-}
-
-/* ── Icon packs: the builder's added-icons list and the import thumbnail grid. ── */
-.preset-iconpack-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
-.preset-iconpack-item { display: inline-flex; align-items: center; gap: 6px; }
-.preset-iconpack-item img { width: 18px; height: 18px; object-fit: contain; flex: none; }
-.preset-iconpack-del {
-  flex: none; width: 18px; height: 18px; padding: 0; font-size: 13px; line-height: 1;
-  color: var(--muted-text, #aeb3bd); background: transparent; border: 0; border-radius: 6px; cursor: pointer;
-}
-.preset-iconpack-del:hover { color: var(--danger, #ff6b6b); background: rgba(255, 255, 255, 0.06); }
-.preset-iconpack-grid { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
-.preset-iconpack-thumb {
-  width: 28px; height: 28px; object-fit: contain; flex: none; padding: 5px; box-sizing: content-box;
-  background: rgba(255, 255, 255, 0.05); border-radius: 9px;
-  border: 1px solid var(--glass-border, rgba(255, 255, 255, 0.12));
 }
 
 /* ── Code-locked theme sharing: the "protect" panel, the generated codes list,
@@ -2796,7 +1928,6 @@ input.cgal-search:focus { outline: none; border-color: rgba(var(--accent-rgb), 0
   border: 1px solid var(--glass-border, rgba(255, 255, 255, 0.12)); border-radius: 10px;
 }
 .preset-unlock-field:focus { outline: none; border-color: rgba(var(--accent-rgb, 53, 224, 142), 0.5); }
-.preset-unlock-note { margin-top: 7px; font-size: 0.76rem; line-height: 1.45; color: var(--text-dim, rgba(231, 233, 238, 0.55)); }
 
 /* ── "Widgets & sharing" hub: intro + two explainer sub-cards ─────────────
    Groups the code-that-extends (community widgets) and the data-you-share
@@ -2830,6 +1961,7 @@ input.cgal-search:focus { outline: none; border-color: rgba(var(--accent-rgb), 0
 .settings-subcard-ico--share {
   background: rgba(86,138,242,0.16); border-color: rgba(86,138,242,0.42);
 }
+
 .settings-subcard-titles { display: grid; gap: 2px; min-width: 0; flex: 1; }
 .settings-subcard-titles b { font-size: 13px; font-weight: 900; color: var(--text); }
 .settings-subcard-badge {
@@ -2838,42 +1970,6 @@ input.cgal-search:focus { outline: none; border-color: rgba(var(--accent-rgb), 0
   padding: 3px 8px; border-radius: 999px;
   color: rgba(var(--accent-rgb),1); background: rgba(var(--accent-rgb),0.14);
   border: 1px solid rgba(var(--accent-rgb),0.3);
-}
-
-/* Store — the featured entry point to the community catalog. Deliberately
-   larger and accent-lit so it reads as the hero of this section, sitting above
-   the quieter Create / Community-widget / Limited / Share subcards. */
-.settings-store-hero {
-  position: relative; overflow: hidden;
-  display: flex; align-items: center; gap: 15px;
-  padding: 16px 18px; border-radius: 16px;
-  border: 1px solid rgba(var(--accent-rgb),0.34);
-  background:
-    linear-gradient(135deg, rgba(var(--accent-rgb),0.16), rgba(var(--accent-rgb),0.04) 62%),
-    rgba(255,255,255,0.03);
-}
-.settings-store-hero-glow {
-  position: absolute; top: -46%; right: -14%; width: 240px; height: 240px;
-  border-radius: 50%; pointer-events: none;
-  background: radial-gradient(circle, rgba(var(--accent-rgb),0.26), transparent 68%);
-}
-.settings-store-hero-ico {
-  position: relative; flex: none; width: 52px; height: 52px; border-radius: 14px;
-  display: grid; place-items: center; color: rgba(var(--accent-rgb),1);
-  background: rgba(var(--accent-rgb),0.16); border: 1px solid rgba(var(--accent-rgb),0.4);
-}
-.settings-store-hero-ico svg { width: 27px; height: 27px; fill: currentColor; }
-.settings-store-hero-body { position: relative; display: grid; gap: 3px; min-width: 0; flex: 1; }
-.settings-store-hero-eyebrow {
-  font-size: 9.5px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase;
-  color: rgba(var(--accent-rgb),1);
-}
-.settings-store-hero-title { font-size: 18px; font-weight: 900; color: var(--text); line-height: 1.1; }
-.settings-store-hero-cta { position: relative; flex: none; white-space: nowrap; }
-
-@media (max-width: 560px) {
-  .settings-store-hero { flex-wrap: wrap; }
-  .settings-store-hero-cta { width: 100%; }
 }
 
 /* numbered "how it works" steps with accent counter chips */
@@ -2949,98 +2045,18 @@ input.cgal-search:focus { outline: none; border-color: rgba(var(--accent-rgb), 0
   background: transparent; border: 1px solid transparent;
   transition: color .15s ease, background .15s ease, border-color .15s ease;
 }
-.settings-memory-del:hover { color: var(--color-danger); background: var(--danger-bg); border-color: rgba(var(--danger-rgb),0.35); }
+.settings-memory-del:hover { color: #ffc9c9; background: rgba(255,80,80,0.12); border-color: rgba(255,80,80,0.35); }
 .settings-memory-empty { margin: 0; font-size: 12px; color: var(--muted-text); line-height: 1.4; }
 .settings-memory-actions { display: flex; justify-content: flex-end; }
-
-/* ── Sostieni Xenon (support category) ─────────────────────────
-   The one page allowed to be warm and loud: a donation hero and a Discord
-   card, both with a single unmistakable call to action. */
-.settings-support-group {
-  background: transparent;
-  border: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  overflow: visible;
-}
-.support-hero {
-  border-radius: 16px;
-  padding: 22px 20px;
-  text-align: center;
-  background: linear-gradient(160deg, rgba(255,77,141,0.16), rgba(255,77,141,0.05) 60%, transparent);
-  border: 1px solid rgba(255,77,141,0.28);
-}
-.support-hero-heart { width: 34px; height: 34px; margin: 0 auto 8px; color: #ff4d8d; }
-.support-hero-heart svg { width: 100%; height: 100%; filter: drop-shadow(0 4px 14px rgba(255,77,141,0.45)); }
-.support-hero-title { font-size: 18px; font-weight: 900; letter-spacing: 0.01em; }
-.support-hero-lead {
-  margin: 6px auto 14px;
-  max-width: 520px;
-  font-size: 13px;
-  line-height: 1.55;
-  color: var(--muted-text);
-}
-.support-cta {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 9px;
-  min-height: 44px;
-  padding: 10px 22px;
-  border-radius: 999px;
-  font-size: 14px;
-  font-weight: 800;
-  text-decoration: none;
-  transition: transform .12s ease, background .15s ease;
-}
-.support-cta:active { transform: scale(0.97); }
-.support-cta svg { width: 18px; height: 18px; }
-.support-cta-coffee { background: #ff4d8d; color: #fff; box-shadow: 0 8px 24px rgba(255,77,141,0.35); }
-.support-cta-coffee:hover { background: #ff5f99; }
-.support-card {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 16px 18px;
-  border-radius: 16px;
-}
-.support-card-discord { background: rgba(88,101,242,0.12); border: 1px solid rgba(88,101,242,0.3); }
-.support-card-ico { width: 30px; height: 30px; flex: 0 0 auto; color: #7784f5; }
-.support-card-ico svg { width: 100%; height: 100%; }
-.support-card-body { flex: 1 1 auto; min-width: 0; }
-.support-card-title { font-size: 14px; font-weight: 800; }
-.support-card-lead { margin: 3px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--muted-text); }
-.support-cta-discord { background: #5865F2; color: #fff; flex: 0 0 auto; padding: 10px 16px; font-size: 13px; }
-.support-cta-discord:hover { background: #6b77f4; }
-.support-links { display: flex; gap: 10px; flex-wrap: wrap; }
-.support-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 9px 14px;
-  border-radius: 10px;
-  font-size: 12.5px;
-  font-weight: 700;
-  color: var(--muted-text);
-  text-decoration: none;
-  border: 1px solid rgba(255,255,255,0.1);
-  background: rgba(255,255,255,0.04);
-}
-.support-link:hover { color: var(--text); background: rgba(255,255,255,0.08); }
-.support-link svg { width: 15px; height: 15px; }
-@media (max-width: 640px) {
-  .support-card { flex-direction: column; text-align: center; }
-}
 
 /* ── 2026-07 reorg: breathing room ─────────────────────────────
    Slightly airier groups on regular displays. Scoped to taller viewports so
    the Xeneon Edge short-screen tuning (max-height:620 above) keeps winning. */
 @media (min-height: 621px) {
   .settings-content { gap: 12px; }
-  .settings-group-head { padding: 11px 16px 9px; font-size: 14px; }
+  .settings-group-head { padding: 10px 14px 8px; font-size: 14px; }
   .settings-group-head .settings-hint { font-size: 11.5px; }
-  .settings-grid { padding: 13px 16px 15px; gap: 9px; }
+  .settings-grid { padding: 10px 12px 12px; gap: 9px; }
 }
 
 /* ── Static background picker (Settings → Sfondo) ───────────────
@@ -3115,122 +2131,101 @@ input.cgal-search:focus { outline: none; border-color: rgba(var(--accent-rgb), 0
 .settings-fx-group.is-superseded .settings-grid { opacity: 0.45; }
 .settings-superseded-note { color: rgb(var(--accent-rgb)); }
 
-/* (Community gallery toolbar styles moved into the premium storefront block above.) */
+/* ── Display (DDC/CI) hardware control (Settings → Schermo) ─────────────────
+   Brightness/contrast/RGB sliders for the physical monitor. The body is built
+   dynamically (display-control.js) from each monitor's real capabilities, so
+   the layout must hold for 1..N monitors and for the "not adjustable" state. */
+.settings-display-body {
+  padding: 8px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.settings-display-grid.settings-grid { padding: 0; }
+/* Monitor picker — wraps so any number of screens fits; buttons grow to fill. */
+.settings-display-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.075);
+  border-radius: 11px;
+  background: rgba(0, 0, 0, 0.16);
+}
+.settings-display-picker .settings-seg-btn { flex: 1 1 auto; }
+.settings-display-name {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--muted-text);
+}
+/* Advanced RGB white-point section header. */
+.settings-display-subhead {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+.settings-display-subhead > span:first-child {
+  font-size: 12.5px;
+  font-weight: 900;
+  color: var(--text);
+}
+.settings-display-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+/* Factory-reset button — secondary, unobtrusive; the safety net, not a headline. */
+.settings-display-reset-row {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+.settings-display-reset {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 800;
+  padding: 8px 14px;
+  border-radius: 9px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+}
+.settings-display-reset:hover { background: rgba(var(--accent-rgb), 0.12); border-color: rgba(var(--accent-rgb), 0.5); }
+.settings-display-reset:disabled { opacity: 0.5; cursor: default; }
 
-/* ── Catalog "new drop" nudge modal (js/catalog-drop.js) ─────────────────────
-   A dismissible promo card for a fresh PAID tier (Supporters / Limited). Liquid
-   glass, per-tier accent (gold = supporters, violet = limited), sized and
-   touch-tuned for the Xeneon Edge. Themed via the same tokens as the Store. */
-.xdrop-overlay {
-  position: fixed; inset: 0; z-index: 9000;
-  display: flex; align-items: center; justify-content: center; padding: 4vh 4vw;
-  background: rgba(5, 7, 11, 0.62); backdrop-filter: blur(4px);
-  animation: xdrop-fade 0.3s ease;
+/* ── Installed SDK packages manager (Settings → Widget e condivisione) ── */
+/* Installed packages: a compact, self-scrolling area so many widgets never turn
+   the pane into an endless wall — roughly five rows tall, then it scrolls. */
+.settings-sdk-installed { display: flex; flex-direction: column; gap: 8px; max-height: 320px; overflow-y: auto; padding-right: 2px; }
+.settings-sdk-installed.is-scrolling { padding-right: 6px; }
+.settings-sdk-pkg {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 8px 10px; border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.08);
 }
-.xdrop-overlay.closing { animation: xdrop-fade 0.2s ease reverse; }
-@keyframes xdrop-fade { from { opacity: 0; } to { opacity: 1; } }
-
-.xdrop-card {
-  --xd: 255, 180, 84;                 /* supporters gold (default) */
-  --xd-ink: #241701;
-  position: relative; width: min(430px, 96vw); max-height: 92vh; overflow: hidden;
-  display: flex; flex-direction: column;
-  border-radius: 22px;
-  background:
-    linear-gradient(180deg, rgba(var(--xd), 0.14), transparent 34%),
-    var(--glass-bg, #14181c);
-  border: 1px solid rgba(var(--xd), 0.4);
-  box-shadow: 0 40px 90px -28px rgba(0, 0, 0, 0.78), 0 1px 0 rgba(255, 255, 255, 0.08) inset;
-  animation: xdrop-pop 0.42s cubic-bezier(0.16, 1, 0.3, 1);
+.settings-sdk-pkg-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.settings-sdk-pkg-info b { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Provenance badge: your own builds vs community installs (not re-exportable). */
+.settings-sdk-pkg-origin {
+  display: inline-block; margin-left: 8px; padding: 1px 8px; border-radius: 999px;
+  font-size: 0.68rem; font-weight: 600; letter-spacing: 0.02em; vertical-align: 1px;
+  color: var(--text-dim, #8b91a1); background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--glass-border, rgba(255, 255, 255, 0.12));
 }
-.xdrop-card.is-limited { --xd: 139, 123, 255; --xd-ink: #160a2b; }
-@keyframes xdrop-pop { from { opacity: 0; transform: translateY(14px) scale(0.96); } to { opacity: 1; transform: none; } }
-/* Accent halo along the top edge */
-.xdrop-card::before {
-  content: ""; position: absolute; left: 50%; top: -42%; width: 120%; height: 80%;
-  transform: translateX(-50%);
-  background: radial-gradient(60% 100% at 50% 0%, rgba(var(--xd), 0.5), transparent 70%);
-  opacity: 0.5; pointer-events: none;
+.settings-sdk-pkg-origin.is-mine {
+  color: var(--accent, #35e08e);
+  background: rgba(var(--accent-rgb, 53, 224, 142), 0.12);
+  border-color: rgba(var(--accent-rgb, 53, 224, 142), 0.3);
 }
-
-.xdrop-x {
-  position: absolute; top: 12px; right: 12px; z-index: 3;
-  width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; cursor: pointer;
-  color: var(--text, #e7e9ee); background: rgba(8, 10, 14, 0.5);
-  border: 1px solid var(--glass-border, rgba(255, 255, 255, 0.14)); backdrop-filter: blur(6px);
-  transition: background 0.15s ease;
-}
-.xdrop-x:hover { background: rgba(8, 10, 14, 0.8); }
-
-.xdrop-media {
-  position: relative; height: 156px; flex: none; overflow: hidden;
-  border-bottom: 1px solid var(--glass-border, rgba(255, 255, 255, 0.09));
-}
-.xdrop-shot { width: 100%; height: 100%; object-fit: cover; display: block; }
-.xdrop-media-veil { position: absolute; inset: 0; background: linear-gradient(180deg, transparent 52%, var(--glass-bg, #14181c)); pointer-events: none; }
-.xdrop-pill {
-  position: absolute; left: 14px; top: 13px; z-index: 2;
-  display: inline-flex; align-items: center;
-  padding: 6px 12px; border-radius: 999px;
-  font-size: 0.68rem; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase;
-  color: var(--xd-ink); background: rgb(var(--xd));
-  box-shadow: 0 6px 18px -6px rgba(var(--xd), 0.8);
-}
-
-.xdrop-body { padding: 16px 20px 18px; display: flex; flex-direction: column; overflow-y: auto; }
-.xdrop-kicker {
-  display: inline-flex; align-items: center; gap: 7px; align-self: flex-start;
-  font-size: 0.74rem; font-weight: 700; letter-spacing: 0.09em; text-transform: uppercase;
-  color: rgb(var(--xd)); margin-bottom: 6px;
-}
-.xdrop-kicker svg { width: 14px; height: 14px; }
-.xdrop-title { margin: 0 0 6px; font-size: 1.4rem; line-height: 1.16; letter-spacing: -0.02em; font-weight: 800; color: var(--text, #e7e9ee); text-wrap: balance; }
-.xdrop-sub { margin: 0; font-size: 0.92rem; line-height: 1.5; color: var(--text-soft, #c3c8d2); }
-
-.xdrop-meter { display: flex; flex-direction: column; gap: 6px; margin-top: 14px; }
-.xdrop-bar { height: 8px; border-radius: 999px; background: rgba(255, 255, 255, 0.1); overflow: hidden; }
-.xdrop-barfill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, rgba(var(--xd), 0.7), rgb(var(--xd))); box-shadow: 0 0 14px rgba(var(--xd), 0.6); }
-.xdrop-left { font-size: 0.78rem; font-weight: 600; color: rgba(var(--xd), 1); font-variant-numeric: tabular-nums; }
-
-.xdrop-actions { display: flex; flex-direction: column; gap: 10px; margin-top: 18px; }
-.xdrop-btn {
-  appearance: none; border: 0; cursor: pointer; font-family: inherit;
-  border-radius: 14px; font-weight: 700; letter-spacing: -0.01em;
-  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-  transition: transform 0.12s ease, filter 0.18s ease, box-shadow 0.2s ease, background 0.15s ease;
-}
-.xdrop-btn:active { transform: translateY(1px) scale(0.995); }
-.xdrop-primary {
-  height: 50px; font-size: 1rem; color: var(--xd-ink);
-  background: linear-gradient(180deg, rgb(var(--xd)), rgba(var(--xd), 0.82));
-  box-shadow: 0 12px 26px -10px rgba(var(--xd), 0.8), 0 1px 0 rgba(255, 255, 255, 0.35) inset;
-}
-.xdrop-primary:hover { filter: brightness(1.06); }
-.xdrop-ghost {
-  height: 44px; font-size: 0.9rem; font-weight: 600; color: var(--text, #e7e9ee);
-  background: transparent; border: 1px solid var(--glass-border, rgba(255, 255, 255, 0.16));
-}
-.xdrop-ghost:hover { background: rgba(255, 255, 255, 0.06); }
-
-.xdrop-foot {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  margin-top: 14px; padding-top: 13px; border-top: 1px solid var(--glass-border, rgba(255, 255, 255, 0.09));
-}
-.xdrop-dontshow { display: inline-flex; align-items: center; gap: 9px; cursor: pointer; user-select: none; color: var(--text-dim, #8b91a1); font-size: 0.8rem; }
-.xdrop-dontshow input { position: absolute; opacity: 0; width: 0; height: 0; }
-.xdrop-box { width: 19px; height: 19px; flex: none; border-radius: 6px; border: 1.5px solid var(--glass-border, rgba(255, 255, 255, 0.28)); display: grid; place-items: center; transition: background 0.15s ease, border-color 0.15s ease; }
-.xdrop-box svg { width: 12px; height: 12px; opacity: 0; color: var(--xd-ink); transition: opacity 0.15s ease; }
-.xdrop-dontshow input:checked + .xdrop-box { background: rgb(var(--xd)); border-color: rgb(var(--xd)); }
-.xdrop-dontshow input:checked + .xdrop-box svg { opacity: 1; }
-.xdrop-dontshow input:focus-visible + .xdrop-box { outline: 2px solid rgb(var(--xd)); outline-offset: 2px; }
-.xdrop-later { background: none; border: 0; cursor: pointer; font-family: inherit; padding: 6px; color: var(--text-dim, #8b91a1); font-size: 0.8rem; font-weight: 600; }
-.xdrop-later:hover { color: var(--text-soft, #c3c8d2); }
-
-@media (max-width: 460px) {
-  .xdrop-card { width: 100%; }
-  .xdrop-title { font-size: 1.24rem; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .xdrop-overlay, .xdrop-card { animation: none; }
-  .xdrop-btn { transition: none; }
-}
+.settings-sdk-count { color: var(--text-dim, #8b91a1); font-weight: 700; }
+.settings-sdk-pkg-grants { font-size: 11px; }
+.settings-sdk-pkg-btns { display: flex; gap: 6px; flex-shrink: 0; flex-wrap: wrap; justify-content: flex-end; }

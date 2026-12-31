@@ -4,43 +4,31 @@
  * redistribution as your own. Attribution required. See LICENSE for terms.
  */
 const http = require('http');
-const { execFile, spawn } = require('child_process');
+const { exec, execFile, spawn } = require('child_process');
 const fs = require('fs');
 const https = require('https');
 const os = require('os');
 const crypto = require('crypto');
 const path = require('path');
-// Linux native collectors (GPU/disk/CPU-temp/network). Windows keeps the
-// PowerShell path; on Linux those spawns fail (powershell.exe ENOENT) so the
-// system tiles fall back to these. See linux-collectors.js.
-const linuxCollectors = process.platform === 'linux' ? require('./linux-collectors') : null;
 const fpsMonitor = require('./fpsmon');
 const gameDetect = require('./gamedetect');
 const winNotif = require('./winnotif');
 const wakeWord = require('./wakeword');
 const sdkWidgets = require('./sdk-widgets');
 const sdkProxy = require('./sdk-proxy');
-const sdkStore = require('./sdk-store');
-const signalrgb = require('./signalrgb');
 // Windowed-game detection: the fullscreen heuristic misses borderless/windowed
 // titles, so the game detector also gets PresentMon's busiest flip-model
 // presenter as a hint — when it matches the focused window, that's a game.
 gameDetect.setGameHint(() => fpsMonitor.getGamingProcess());
 const lighting = require('./lighting');
-const icueSdkInstall = require('./icue-sdk-install');
 const deckStore = require('./js/deck-store'); // pure per-instance Deck merge helpers (shared with the client + tests)
 const vitalsPetCore = require('./js/vitals-pet-core'); // Bit's pure core: durable pet-state merge helpers (shared with the client + tests)
-const { sanitizeBgAssets, sanitizeBgFps } = require('./js/custom-bg'); // single owner of the bg image-asset + frame-cap rules (shared with the client + sandbox)
-const { sanitizeSlideshow } = require('./js/slideshow-widget'); // single owner of the slideshow image rules (shared with the client)
-const slideshowFolder = require('./slideshow-folder');          // the slideshow's "folder on this PC" source
-const contentInstalls = require('./js/content-installs'); // validated import receipts shared with Settings
-const themePalette = require('./js/theme-palette.js'); // single owner of the semantic-palette rules (shared with the client + tests)
+const { sanitizeBgAssets } = require('./js/custom-bg'); // single owner of the bg image-asset rules (shared with the client + sandbox)
 const aiLocal = require('./ai-local');
 const aiOpenai = require('./ai-openai');
 const aiAnthropic = require('./ai-anthropic');
 const { preserveAiProviderCreds, redactAiProviderCreds } = require('./ai-provider-creds');
 const { createGuardian } = require('./guardian');
-const { createBatteryMonitor } = require('./battery');
 const { createAiMemory } = require('./ai-memory');
 const { createAiActionLog } = require('./ai-action-log');
 const aiLive = require('./ai-live');
@@ -71,21 +59,7 @@ const { preserveFootballCreds, redactFootballCreds } = require('./football-creds
 const news = require('./news');
 const { preserveNewsCreds, redactNewsCreds } = require('./news-creds');
 const claudeUsage = require('./claude-usage');
-const claudeBridge = require('./claude-bridge');
-const claudeLink = require('./claude-link');
-const claudeRun = require('./claude-run');
-const claudeTranscript = require('./claude-transcript');
-const claudeAttach = require('./claude-attach');
-const communityCatalog = require('./community-catalog');
-const supporterRedeem = require('./supporter-redeem');
-const versionPing = require('./version-ping');
-const iconPacks = require('./icon-packs');
-const soundPacks = require('./sound-packs');
-const communityRatings = require('./community-ratings');
-const communityLimited = require('./community-limited');
 const { createRemoteControl } = require('./remote-control');
-const { createSelfUpdate } = require('./self-update');
-const { createHelperUpdate } = require('./helper-update');
 const { createTwitchProvider } = require('./stream-twitch');
 const { createDiscordProvider } = require('./discord-rpc');
 const { createYouTubeProvider } = require('./stream-youtube');
@@ -94,187 +68,22 @@ const { createSpotifyProvider } = require('./stream-spotify');
 // App version — read once from package.json so the in-app indicator always
 // matches the shipped build. Falls back gracefully if the file is unreadable.
 let APP_VERSION = '';
-// Normalize away a stray leading "v" so the reported version is always plain
-// semver (e.g. "3.2.6"). A "v"-prefixed package.json version once shipped and
-// broke self-update: the staged build's "v3.2.6" never equalled the normalized
-// release tag "3.2.6", so prepare failed with version_mismatch (and the modal
-// showed "from vv3.2.4"). Stripping here keeps /version and /update/check clean
-// regardless of what package.json holds.
+// Normalize away a stray leading "v" so /version is always plain semver.
 try { APP_VERSION = String(require('../package.json').version || '').trim().replace(/^v/i, ''); } catch {}
 
-// Local backend port. Overridable via XENON_PORT for side-by-side debugging;
-// any invalid/out-of-range value falls back to the canonical 3030 so a typo in
-// the env var can never strand the server on a random port with a broken host allowlist.
+// Loopback port. XENON_PORT lets a second copy run beside the live one (the desktop
+// app reads the same variable); anything invalid falls back to the default.
+const DEFAULT_PORT = 3030;
 const PORT = (() => {
-  const raw = parseInt(process.env.XENON_PORT, 10);
-  return Number.isInteger(raw) && raw > 0 && raw <= 65535 ? raw : 3030;
+  const raw = String(process.env.XENON_PORT || '').trim();
+  const n = /^\d{1,5}$/.test(raw) ? Number(raw) : 0;
+  return n >= 1024 && n <= 65535 ? n : DEFAULT_PORT;
 })();
 
-// ── Update check ──────────────────────────────────────────────────────────────
-// Soft probe of the latest GitHub release so the dashboard can show a discreet
-// "update available" hint in Settings. No token, never auto-downloads, and
-// fail-silent: any network/API problem just means "no hint" until the next
-// probe window. One probe serves every open dashboard.
-const UPDATE_REPO = 'marcimastro98/Xenon';
-const UPDATE_CHECK_TTL = 24 * 60 * 60 * 1000;   // reuse a successful probe for a day
-const UPDATE_CHECK_RETRY = 60 * 60 * 1000;      // a failed probe retries after an hour
-const UPDATE_NOTES_MAX = 8000;                  // cap the release-notes body we keep/serve
-const UPDATE_MEDIA_MAX = 6;                     // at most this many bare URLs get a content-type probe
-let _updateCache = { at: 0, ok: false, latest: '', tag: '', url: '', notes: '', name: '', publishedAt: '', mediaTypes: {} };
-const { parseSemver, semverNewer } = require('./semver');
-const { nextSettingsRev } = require('./settings-rev');   // shared by every settings writer
-
-// ── Release-notes media (screenshots + videos) ──────────────────────────────
-// The modal renders images/videos embedded in the GitHub release body. Because
-// that body is untrusted text, media is restricted to GitHub-hosted URLs only
-// (no arbitrary hosts → no tracking-pixel / IP-leak on open). Markdown images
-// `![](url)` are unambiguously images; GitHub embeds *videos* as a bare URL on
-// their own line (a UUID with no extension), so those are classified by a
-// bounded content-type probe. Result: a `{ url: 'image' | 'video' }` map the
-// client uses to pick <img> vs <video>. All of this rides the daily update-check
-// cache — it runs at most once a day, never on a request hot path.
-function isAllowedMediaUrl(u) {
-  try {
-    const url = new URL(String(u));
-    if (url.protocol !== 'https:') return false;
-    const h = url.hostname.toLowerCase();
-    if (h === 'github.com') return url.pathname.startsWith('/user-attachments/assets/');
-    return h === 'githubusercontent.com' || h.endsWith('.githubusercontent.com');
-  } catch { return false; }
-}
-
-// Probe a bare media URL's content-type. Tries HEAD, then a 2-byte ranged GET
-// (some GitHub asset redirects only surface the type on GET). Fail-silent.
-async function classifyMediaContentType(url) {
-  const read = async (method, extra) => {
-    const res = await fetch(url, {
-      method,
-      headers: { 'User-Agent': 'XenonEdgeHub', ...(extra || {}) },
-      redirect: 'follow',
-      signal: AbortSignal.timeout(4000),
-    });
-    const ct = String(res.headers.get('content-type') || '').toLowerCase();
-    try { if (res.body && typeof res.body.cancel === 'function') await res.body.cancel(); } catch {}
-    if (!res.ok && res.status !== 206) return '';
-    return ct;
-  };
-  let ct = '';
-  try { ct = await read('HEAD'); } catch {}
-  if (!ct) { try { ct = await read('GET', { Range: 'bytes=0-1' }); } catch {} }
-  if (ct.startsWith('video/')) return 'video';
-  if (ct.startsWith('image/')) return 'image';
-  return '';
-}
-
-async function resolveReleaseMedia(body) {
-  const md = String(body || '');
-  const types = {};
-  // Markdown images — trust the syntax, just enforce the host allowlist (no probe).
-  const imgRe = /!\[[^\]]*\]\((https?:\/\/[^\s)]+)\)/g;
-  let m;
-  while ((m = imgRe.exec(md)) !== null) {
-    if (isAllowedMediaUrl(m[1])) types[m[1]] = 'image';
-  }
-  // Bare URLs alone on a line — GitHub's video-embed shape (also occasionally an
-  // image). Classify by content-type, bounded and in parallel so the daily probe
-  // never stalls on a slow host.
-  const bare = [];
-  for (const raw of md.replace(/\r\n/g, '\n').split('\n')) {
-    const line = raw.trim();
-    if (/^https?:\/\/\S+$/.test(line) && isAllowedMediaUrl(line) && !types[line] && !bare.includes(line)) {
-      bare.push(line);
-    }
-  }
-  const probed = await Promise.all(
-    bare.slice(0, UPDATE_MEDIA_MAX).map(async (url) => [url, await classifyMediaContentType(url).catch(() => '')])
-  );
-  for (const [url, t] of probed) if (t) types[url] = t;
-  return types;
-}
-
-// Probe the latest GitHub release. `force` bypasses the cache (the manual
-// "check now" button); otherwise a successful probe is reused for a day.
-async function checkLatestRelease(force) {
-  const now = Date.now();
-  const ttl = _updateCache.ok ? UPDATE_CHECK_TTL : UPDATE_CHECK_RETRY;
-  if (!force && _updateCache.at && now - _updateCache.at < ttl) return _updateCache;
-  _updateCache = { at: now, ok: false, latest: '', tag: '', url: '', notes: '', name: '', publishedAt: '', mediaTypes: {} };
-  try {
-    const res = await fetch(`https://api.github.com/repos/${UPDATE_REPO}/releases/latest`, {
-      headers: { 'User-Agent': 'XenonEdgeHub', Accept: 'application/vnd.github+json' },
-      signal: AbortSignal.timeout(6000),
-    });
-    if (res.ok) {
-      const rel = await res.json();
-      const tag = String((rel && rel.tag_name) || '');
-      if (parseSemver(tag)) {
-        _updateCache = {
-          at: now, ok: true, latest: tag.replace(/^v/i, ''), tag,
-          url: String((rel && rel.html_url) || `https://github.com/${UPDATE_REPO}/releases/latest`),
-          notes: String((rel && rel.body) || '').slice(0, UPDATE_NOTES_MAX),
-          name: String((rel && rel.name) || tag),
-          publishedAt: String((rel && rel.published_at) || ''),
-          mediaTypes: {},
-        };
-        // Resolve embedded screenshots/videos (GitHub-hosted only). Best-effort —
-        // a failed probe simply means those items render as links in the modal.
-        try { _updateCache.mediaTypes = await resolveReleaseMedia(_updateCache.notes); } catch { /* keep {} */ }
-      }
-    }
-  } catch { /* offline / rate-limited — retry next window */ }
-  return _updateCache;
-}
-
-// ── What's New (curated highlights for the RUNNING version) ─────────────────
-// Distinct from the update-available modal (which nags users who are BEHIND with
-// the remote release notes). This announces the headline features of the version
-// the user is ALREADY on. Content is authored by hand in server/whatsnew.json and
-// shipped with the build, so it always matches the running version and works
-// offline. The client shows it at every startup until the user dismisses its
-// `id`, and it only reappears when a later build ships a NEW `id` — a pure bugfix
-// release keeps the previous `id` (or empties it) and so never re-nags. Text
-// fields may be a plain string OR a { <lang>: string } map; the client picks the
-// UI language with an English fallback. Media is GitHub-hosted only (same
-// allowlist as the release-notes media).
-const WHATSNEW_FILE = path.join(__dirname, 'whatsnew.json');
-const WHATSNEW_TEXT_MAX = 2000;
-let _whatsNewCache = null;   // { at, data } — re-read from disk at most once a minute
-
-function normalizeWhatsNewText(v) {
-  if (typeof v === 'string') return v.slice(0, WHATSNEW_TEXT_MAX);
-  if (v && typeof v === 'object' && !Array.isArray(v)) {
-    const out = {};
-    for (const [k, s] of Object.entries(v)) {
-      if (/^[a-z]{2}$/i.test(k) && typeof s === 'string') out[k.toLowerCase()] = s.slice(0, WHATSNEW_TEXT_MAX);
-    }
-    return Object.keys(out).length ? out : '';
-  }
-  return '';
-}
-
-// Rebuild from known keys only (never spread untrusted input — prototype-pollution
-// safe, and drops anything unrecognised like the "_note" author comment).
-function normalizeWhatsNew(raw) {
-  if (!raw || typeof raw !== 'object') return { id: '', title: '', url: '', footer: '', highlights: [] };
-  const highlights = (Array.isArray(raw.highlights) ? raw.highlights : []).slice(0, 20).map((h) => {
-    const media = (h && typeof h.media === 'string' && isAllowedMediaUrl(h.media)) ? h.media : '';
-    let mediaType = String((h && h.mediaType) || '').toLowerCase();
-    if (mediaType !== 'image' && mediaType !== 'video') mediaType = media ? 'image' : '';
-    return {
-      title: normalizeWhatsNewText(h && h.title),
-      body: normalizeWhatsNewText(h && h.body),
-      media,
-      mediaType: media ? mediaType : '',
-    };
-  }).filter((h) => h.title || h.body || h.media);
-  return {
-    id: String(raw.id || '').slice(0, 64),
-    title: normalizeWhatsNewText(raw.title),
-    url: (typeof raw.url === 'string' && /^https:\/\//i.test(raw.url)) ? raw.url : '',
-    footer: normalizeWhatsNewText(raw.footer),
-    highlights,
-  };
-}
+// This is a personal build: it never checks for, downloads or applies releases of
+// the original project. New versions come only from this fork's own git history.
+// The /update/* and /whatsnew routes below stay as inert answers so an older open
+// page, or the original desktop shell, gets a clean "nothing to do".
 
 // Read + parse a JSON marker file written by a PowerShell script, stripping the
 // UTF-8 BOM Windows PowerShell's `-Encoding UTF8` prepends (JSON.parse rejects
@@ -285,17 +94,6 @@ async function readPwshJson(filePath) {
     const raw = await fs.promises.readFile(filePath, 'utf8');
     return JSON.parse(raw.charCodeAt(0) === 0xFEFF ? raw.slice(1) : raw);
   } catch { return null; }
-}
-
-async function loadWhatsNew() {
-  const now = Date.now();
-  if (_whatsNewCache && now - _whatsNewCache.at < 60 * 1000) return _whatsNewCache.data;
-  let data = { id: '', title: '', url: '', footer: '', highlights: [] };
-  try {
-    data = normalizeWhatsNew(JSON.parse(await fs.promises.readFile(WHATSNEW_FILE, 'utf8')));
-  } catch { /* missing/invalid → empty: the modal simply won't show */ }
-  _whatsNewCache = { at: now, data };
-  return data;
 }
 
 let isMuted = false;
@@ -348,9 +146,7 @@ function buildCoreAiFunctions() {
         }, required: ['app', 'action'] } },
         // ── System ──
         { name: 'lock_pc', description: 'Lock the Windows workstation', parameters: { type: 'OBJECT', properties: {} } },
-        { name: 'get_system_info', description: 'Get current CPU, GPU, RAM and disk usage stats, plus fan speeds (fans[]) and power draw in watts (power.cpu/gpu/psu/total)', parameters: { type: 'OBJECT', properties: {} } },
-        { name: 'get_battery_status', description: 'Get the battery level of the user\'s wireless peripherals (mouse, keyboard, headset — Corsair via iCUE and Bluetooth devices). Use for "how\'s my mouse battery", "batteria del mouse".', parameters: { type: 'OBJECT', properties: {} } },
-        { name: 'get_energy_status', description: 'Get the full energy picture: the PC\'s power draw in watts (CPU/GPU/PSU) plus the user\'s Home Assistant power/energy readings (solar production, smart plugs, home meter, UPS). Use for "how much power is the PC using", "quanto sta producendo il fotovoltaico", "consumo di casa".', parameters: { type: 'OBJECT', properties: {} } },
+        { name: 'get_system_info', description: 'Get current CPU, GPU, RAM and disk usage stats', parameters: { type: 'OBJECT', properties: {} } },
         { name: 'get_weather', description: 'Get current weather conditions and forecast', parameters: { type: 'OBJECT', properties: {} } },
         // ── Stock market (Borsa) ──
         { name: 'get_stock_quote', description: 'Get the current price and day change for one or more stock, index, crypto or FX symbols (e.g. "AAPL", "FTSEMIB.MI", "BTC-EUR", "^GSPC"). Use for "how is Apple doing", "price of Bitcoin", "how is the FTSE MIB today".', parameters: { type: 'OBJECT', properties: { symbols: { type: 'STRING', description: 'One symbol, or several comma-separated (e.g. "AAPL, MSFT"). Use the ticker symbol; for Borsa Italiana add .MI (e.g. ENI.MI).' } }, required: ['symbols'] } },
@@ -447,8 +243,8 @@ function buildCoreAiFunctions() {
         { name: 'set_lighting_bridge', description: 'Turn the whole RGB lighting bridge on or off (master switch). When off, control returns to iCUE.', parameters: { type: 'OBJECT', properties: {
           enabled: { type: 'BOOLEAN', description: 'true to enable the bridge, false to disable' },
         }, required: ['enabled'] } },
-        { name: 'show_sensor', description: 'Read a current sensor value to report to the user (e.g. CPU temperature, fan speed, power draw).', parameters: { type: 'OBJECT', properties: {
-          sensor: { type: 'STRING', description: 'Sensor to read: cpuTemp, gpuTemp, cpu, gpu, cpuFan, gpuFan, cpuWatts, gpuWatts, totalWatts, psuWatts' },
+        { name: 'show_sensor', description: 'Read a current sensor value to report to the user (e.g. CPU temperature).', parameters: { type: 'OBJECT', properties: {
+          sensor: { type: 'STRING', description: 'Sensor to read: cpuTemp' },
         }, required: ['sensor'] } },
         { name: 'go_to_page', description: 'Navigate the dashboard to a page: "dashboard" (page 1) or "lighting" (page 2, RGB controls).', parameters: { type: 'OBJECT', properties: {
           page: { type: 'STRING', description: 'Page id: dashboard or lighting' },
@@ -457,43 +253,23 @@ function buildCoreAiFunctions() {
           profile: { type: 'STRING', description: 'The exact name of the deck profile to activate' },
         }, required: ['profile'] } },
         // ── Appearance & preferences (fine-grained dashboard customization) ──
-        { name: 'customize_appearance', description: 'Change the dashboard look in detail. Pass any subset: a named theme preset, the light/dark/auto mode, the base skin (glass/retro/comic), or exact semantic colours for the app canvas, panels, nested surfaces, controls, text, borders, accent and UI states. Use this (not change_theme) for any specific-colour request. Applies live, contrast-checks by default and persists.', parameters: { type: 'OBJECT', properties: {
+        { name: 'customize_appearance', description: 'Change the dashboard look in detail. Pass any subset: a named theme preset, the light/dark/auto mode, the base skin (glass/retro), or exact hex colours for accent, background and text. Use this (not change_theme) when the user asks for a specific colour ("make the accent orange", "usa il rosso #ff0000", "sfondo più scuro", "modalità chiara", "passa a Pixel Retro"). Applies live and persists.', parameters: { type: 'OBJECT', properties: {
           preset: { type: 'STRING', description: 'Optional named theme: xenon, ocean, ember, violet, mono' },
-          style: { type: 'STRING', description: 'Optional base skin: "glass" (Liquid Glass), "retro" (Pixel Retro CRT), or "comic" (Comic Book)' },
+          style: { type: 'STRING', description: 'Optional base skin: "glass" (Liquid Glass) or "retro" (Pixel Retro CRT)' },
           appearance: { type: 'STRING', description: 'Optional UI mode: light, dark, or auto' },
           accent: { type: 'STRING', description: 'Optional accent colour as #RRGGBB (the highlight/brand colour)' },
-          background: { type: 'STRING', description: 'Optional app canvas/background colour as #RRGGBB' },
-          surface: { type: 'STRING', description: 'Optional main panel/widget/modal surface colour as #RRGGBB' },
-          surface_alt: { type: 'STRING', description: 'Optional secondary row/card/tab surface colour as #RRGGBB' },
-          control_color: { type: 'STRING', description: 'Optional input/menu/button surface colour as #RRGGBB' },
-          text: { type: 'STRING', description: 'Optional primary text colour as #RRGGBB' },
-          muted_text: { type: 'STRING', description: 'Optional secondary text colour as #RRGGBB' },
-          line_color: { type: 'STRING', description: 'Optional border/divider colour as #RRGGBB' },
-          accent_text: { type: 'STRING', description: 'Optional text/icon colour used on accent-filled controls as #RRGGBB' },
-          success_color: { type: 'STRING', description: 'Optional success state colour as #RRGGBB' },
-          warning_color: { type: 'STRING', description: 'Optional warning state colour as #RRGGBB' },
-          danger_color: { type: 'STRING', description: 'Optional danger/error state colour as #RRGGBB' },
-          info_color: { type: 'STRING', description: 'Optional informational state colour as #RRGGBB' },
-          contrast_guard: { type: 'BOOLEAN', description: 'Automatically repair unsafe text/control contrast (default true)' },
+          background: { type: 'STRING', description: 'Optional background colour as #RRGGBB' },
+          text: { type: 'STRING', description: 'Optional text colour as #RRGGBB' },
         } } },
         { name: 'create_dashboard_style', description: 'Build a COMPLETE custom dashboard theme from a description, apply it live, and save it as a named card in the Temi gallery so the user can switch back to it. Pass any subset — every field defaults to the current look. Use this when the user asks for a whole vibe/aesthetic rather than one colour ("crea un tema cyberpunk viola", "make me a warm minimalist theme", "un look pastello morbido e arrotondato").', parameters: { type: 'OBJECT', properties: {
           name: { type: 'STRING', description: 'Short theme name for the gallery card (e.g. "Cyberpunk Viola")' },
-          skin: { type: 'STRING', description: 'Base skin: "glass" (Liquid Glass), "retro" (Pixel Retro CRT), or "comic" (Comic Book)' },
+          skin: { type: 'STRING', description: 'Base skin: "glass" (Liquid Glass) or "retro" (Pixel Retro CRT)' },
           base_appearance: { type: 'STRING', description: 'Base mode: "light" or "dark"' },
           accent: { type: 'STRING', description: 'Accent/brand colour #RRGGBB' },
-          background: { type: 'STRING', description: 'App canvas/background colour #RRGGBB' },
-          surface: { type: 'STRING', description: 'Main panel/widget/modal surface colour #RRGGBB' },
-          surface_alt: { type: 'STRING', description: 'Secondary row/card/tab surface colour #RRGGBB' },
-          control_color: { type: 'STRING', description: 'Input/menu/button surface colour #RRGGBB' },
+          background: { type: 'STRING', description: 'Background colour #RRGGBB' },
           text: { type: 'STRING', description: 'Primary text colour #RRGGBB' },
           muted_text: { type: 'STRING', description: 'Secondary/muted text colour #RRGGBB' },
           line_color: { type: 'STRING', description: 'Dividers/borders colour #RRGGBB' },
-          accent_text: { type: 'STRING', description: 'Text/icon colour on accent-filled controls #RRGGBB' },
-          success_color: { type: 'STRING', description: 'Success state colour #RRGGBB' },
-          warning_color: { type: 'STRING', description: 'Warning state colour #RRGGBB' },
-          danger_color: { type: 'STRING', description: 'Danger/error state colour #RRGGBB' },
-          info_color: { type: 'STRING', description: 'Informational state colour #RRGGBB' },
-          contrast_guard: { type: 'BOOLEAN', description: 'Automatically repair unsafe text/control contrast (default true)' },
           panel_opacity: { type: 'NUMBER', description: 'Panel opacity 0.05–1 (lower = more translucent)' },
           corner_radius: { type: 'NUMBER', description: 'Corner roundness 0–2 (0 = square, 1 = default, 2 = very round)' },
           glass_blur: { type: 'NUMBER', description: 'Glass blur in px 0–40 (default 22)' },
@@ -538,35 +314,21 @@ function buildCoreAiFunctions() {
             double: { type: 'ARRAY', description: 'Optional double-tap actions (same shape)', items: { type: 'OBJECT', properties: { type: { type: 'STRING' } } } },
             hold: { type: 'ARRAY', description: 'Optional press-and-hold actions (same shape)', items: { type: 'OBJECT', properties: { type: { type: 'STRING' } } } },
             state: { type: 'OBJECT', description: 'Optional live-state binding, e.g. {"source":"discordMuted"} or {"source":"haEntity","entity":"light.desk"} — the key lights while ON', properties: { source: { type: 'STRING' } } },
-            live: { type: 'OBJECT', description: 'Optional live value ON the face, e.g. {"source":"timer","name":"Pasta"} for a ticking countdown, or {"source":"sensor","name":"cpuWatts"} for a hardware reading (cpu, gpu, cpuTemp, gpuTemp, cpuFan, gpuFan, cpuWatts, gpuWatts, totalWatts, psuWatts, battery:<device name>)', properties: { source: { type: 'STRING' } } },
+            live: { type: 'OBJECT', description: 'Optional live value ON the face, e.g. {"source":"timer","name":"Pasta"} for a ticking countdown', properties: { source: { type: 'STRING' } } },
             stateStyle: { type: 'OBJECT', description: 'Optional alternate face while the state is ON: {"icon":"🔴","label":"LIVE","color":"#ff3355"}', properties: { icon: { type: 'STRING' }, label: { type: 'STRING' }, color: { type: 'STRING' } } },
             slider: { type: 'OBJECT', description: 'kind:"slider" only. target: volume|appVolume|spotifyVolume|obsInput|haLight|discordInput|discordOutput (+ app/entity/source when the target needs one); orient: "v"|"h"', properties: { target: { type: 'STRING' }, app: { type: 'STRING' }, entity: { type: 'STRING' }, source: { type: 'STRING' }, orient: { type: 'STRING' } } },
           }, required: ['title'] } },
           autoSwitch: { type: 'OBJECT', description: 'Optional Smart Profiles: auto-show a profile when an app is focused. {"enabled":true,"revert":"default"|"stay","rules":[{"exe":"obs64","profile":"Streaming"}]} (exe = process name, lowercase, no .exe)', properties: { enabled: { type: 'BOOLEAN' }, revert: { type: 'STRING' }, rules: { type: 'ARRAY', items: { type: 'OBJECT', properties: { exe: { type: 'STRING' }, profile: { type: 'STRING' } }, required: ['exe', 'profile'] } } } },
         } } },
-        { name: 'create_widget', description: 'Create and install a COMMUNITY WIDGET from code you write: a sandboxed HTML/CSS/JS package rendered in a dashboard tile. Use when the user asks for a widget that does not exist ("make me a widget that shows X"). Write self-contained files (no external URLs in markup — the sandbox has NO direct network). files MUST include manifest.json ({"api":1,"name":...,"streams":[...],"actions":[...]}) and index.html. Data arrives via postMessage: send {"xenonSdk":1,"type":"hello"} to window.parent, then listen for {"type":"data","stream",...} messages. Optional manifest capabilities, each opt-in and user-approved: "hosts":[...] to call up to 8 external APIs via the fetch proxy (type:"fetch"); "storage":true for a persistent key/value store that survives updates (type:"store" with op get/set/delete/keys/clear) — use it to remember the user\'s settings; "storageGroup":"id" to share that store across sibling widgets; "secrets":true for a write-only API-key vault (type:"secret" op set/delete/names/has) used via {{secret:NAME}} placeholders inside a fetch (never hardcode a key). Map/radar tiles load as <img>/Leaflet layers from "/sdk/tile/<id>?u=<encoded tile url>" (host must be in "hosts"). Call sdk_reference FIRST when you are unsure of a stream name, an action category, a manifest field or a protocol message — it returns the exact allowlists and the full SDK docs by section. The user still approves every permission before the widget can see or do anything.', parameters: { type: 'OBJECT', properties: {
+        { name: 'create_widget', description: 'Create and install a COMMUNITY WIDGET from code you write: a sandboxed HTML/CSS/JS package rendered in a dashboard tile. Use when the user asks for a widget that does not exist ("make me a widget that shows X"). Write self-contained files (no external URLs — the sandbox has NO network except the granted fetch proxy). files MUST include manifest.json ({"api":1,"name":...,"streams":[...],"actions":[...]}) and index.html. Data arrives via postMessage: send {"xenonSdk":1,"type":"hello"} to window.parent, then listen for {"type":"data","stream",...} messages. The user still approves every permission before the widget can see or do anything.', parameters: { type: 'OBJECT', properties: {
           id: { type: 'STRING', description: 'Package id: lowercase letters/digits/dashes, 2-40 chars, e.g. "cpu-ring"' },
           files: { type: 'ARRAY', description: 'The package files as plain text (manifest.json + index.html + any .js/.css)', items: { type: 'OBJECT', properties: {
             path: { type: 'STRING', description: 'Relative path, e.g. "manifest.json", "index.html", "widget.js"' },
             content: { type: 'STRING', description: 'The file\'s full text content' },
           }, required: ['path', 'content'] } },
         }, required: ['id', 'files'] } },
-        { name: 'marketplace_search', description: 'Search the Xenon community catalog (themes, backgrounds, pages, Deck profiles, widgets, Ambient scenes, bundles, icon packs, sound packs) by text and/or kind. Use when the user asks what is available, e.g. "c\'è un tema cyberpunk?".', parameters: { type: 'OBJECT', properties: {
-          query: { type: 'STRING', description: 'Free-text search (name, author, tags)' },
-          kind: { type: 'STRING', description: 'Optional filter: theme|bg|page|deck|widget|ambient|bundle|icons|sounds' },
-        } } },
-        { name: 'marketplace_install', description: 'Start installing a community catalog entry by its id (from marketplace_search). This OPENS THE IMPORT REVIEW DIALOG — the user always confirms there; nothing is applied silently. Locked (supporter) entries cannot be installed this way.', parameters: { type: 'OBJECT', properties: {
-          id: { type: 'STRING', description: 'The catalog entry id' },
-        }, required: ['id'] } },
         { name: 'open_virtual_deck', description: 'Open the Deck as its own always-on-top window on the user\'s main monitor (Virtual Deck). Use for "apri il deck sul PC", "voglio i tasti sullo schermo principale".', parameters: { type: 'OBJECT', properties: {
           instance: { type: 'STRING', description: 'Optional deck instance id (default: the primary deck)' },
-        } } },
-        // ── App knowledge (grounding, read-only) ──
-        { name: 'xenon_knowledge', description: 'Read-only: your OWN documentation about Xenon itself. Call this BEFORE answering any question about how Xenon works, its setup, features, requirements, or troubleshooting — e.g. why sensors/fans read empty, how updates or the marketplace work, what supporter codes are, how to publish content, privacy, integrations setup. Pass the user\'s question (or a topic id) as query; call with no query to list all topic ids. Base your answer on the returned card and answer in the user\'s language.', parameters: { type: 'OBJECT', properties: {
-          query: { type: 'STRING', description: 'The user\'s question in a few words, or a topic id (e.g. "sensors", "marketplace", "troubleshooting"). Omit to list all topics.' },
-        } } },
-        { name: 'sdk_reference', description: 'Read-only: the Widget SDK reference — the EXACT data streams and action categories a widget may request (from the code, always current) plus the full SDK docs by section (bridge protocol, manifest fields, storage, secrets, fetch proxy, ambient scenes…). Call this BEFORE create_widget to ground the manifest and the postMessage protocol, and when the user asks how to develop a widget. No section → enums + section list; then call again with a section id for its full text.', parameters: { type: 'OBJECT', properties: {
-          section: { type: 'STRING', description: 'Optional docs section id or title fragment, e.g. "manifest-json", "data", "persistent-storage", "secrets".' },
         } } },
   ];
 }
@@ -593,9 +355,6 @@ const MEDIA_SCRIPT = path.join(__dirname, 'media.ps1');
 // module by module; when absent everything runs on the PS scripts as before.
 const HELPER_EXE = path.join(__dirname, 'helper', 'xenon-helper.exe');
 const CPU_TEMP_SCRIPT = path.join(__dirname, 'cpu-temp.ps1');
-// Raises the startup task to RunLevel Highest via UAC — the repair for
-// sensorAccess: 'needs_admin'. Elevates itself; never runs on the pwsh worker.
-const ENABLE_SENSORS_SCRIPT = path.join(__dirname, 'enable-sensors.ps1');
 const GPU_SCRIPT = path.join(__dirname, 'gpu.ps1');
 const NETWORK_SCRIPT = path.join(__dirname, 'network.ps1');
 const WINDOWS_SCRIPT = path.join(__dirname, 'windows.ps1');
@@ -618,18 +377,6 @@ const DECK_SOUNDS_DIR = path.join(DATA_DIR, 'sounds');
 const DECK_SOUND_MAX_BYTES = 15 * 1024 * 1024;
 const DECK_SOUND_EXTS = new Set(['.mp3', '.wav', '.ogg', '.oga', '.m4a', '.aac', '.flac', '.opus', '.weba']);
 const DECK_SOUND_NAME_RE = /^sound-[0-9]+-[0-9a-f]+\.[a-z0-9]+$/;
-// Installed Deck icon packs (the 'icons' preset kind): one validated folder per
-// pack, written/served only through icon-packs.js (see that module's boundary
-// notes). The JSON install body cap covers the 2MB decoded pack in base64.
-const ICON_PACKS_DIR = path.join(DATA_DIR, 'icon-packs');
-const ICON_PACK_BODY_MAX = 4 * 1024 * 1024;
-const iconPackStore = iconPacks.createIconPacks({ dir: ICON_PACKS_DIR });
-// Installed soundboard packs (the 'sounds' preset kind): validated folders
-// under the sounds library, written only through sound-packs.js. Their clips
-// play through the existing /deck/sound reader via pack-relative refs.
-const SOUND_PACKS_DIR = path.join(DECK_SOUNDS_DIR, 'packs');
-const SOUND_PACK_BODY_MAX = 4 * 1024 * 1024;
-const soundPackStore = soundPacks.createSoundPacks({ dir: SOUND_PACKS_DIR });
 // Virtual Deck popup: Edge app-mode children we spawned (closed on shutdown)
 // and the one-shot always-on-top helper script.
 const _deckPopupPids = new Set();
@@ -744,14 +491,6 @@ const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
 // Served ONLY through the dedicated /sdk/widget/ handler (strict path + CSP);
 // the generic static handler never reaches into DATA_DIR.
 const SDK_WIDGETS_DIR = path.join(DATA_DIR, 'widgets');
-// Bundled reference widgets installable via POST /sdk/widgets/example — id ->
-// folder name under server/sdk-example/. Fixed allowlist so the requested id
-// is a lookup key, never interpolated into a filesystem path.
-const EXAMPLE_WIDGETS = {
-  'hello-xenon': 'hello-xenon',
-  'teleprompter': 'teleprompter',
-  'github-stars': 'github-stars',
-};
 
 // Short-lived cache of the validated package scan, shared by the hot SDK paths
 // (fetch proxy, webhook ingress, deck macros) so they don't re-read manifests
@@ -789,14 +528,7 @@ const _widgetOrigins = (() => {   // one small read at startup, never on a reque
         const rec = raw[id];
         if (!/^[a-z0-9][a-z0-9-]{1,40}$/.test(id)) continue;
         if (!rec || !['import', 'creator', 'builtin', 'local'].includes(rec.origin)) continue;
-        out[id] = {
-          origin: rec.origin,
-          at: typeof rec.at === 'string' ? rec.at.slice(0, 32) : '',
-          // Which CATALOG version this package was last installed from — see
-          // recordWidgetOrigin. Same charset the SDK accepts for a version.
-          catalogVersion: (typeof rec.catalogVersion === 'string' && /^[0-9A-Za-z._+-]{1,32}$/.test(rec.catalogVersion))
-            ? rec.catalogVersion : '',
-        };
+        out[id] = { origin: rec.origin, at: typeof rec.at === 'string' ? rec.at.slice(0, 32) : '' };
       }
     }
     return out;
@@ -810,47 +542,16 @@ function widgetOriginOf(id) {
   const rec = _widgetOrigins[id];
   return rec ? rec.origin : 'unknown';
 }
-// The catalog-entry version this package was last installed from ('' when it
-// never came from the catalog, or predates this record).
-function widgetCatalogVersionOf(id) {
-  const rec = _widgetOrigins[id];
-  return (rec && rec.catalogVersion) || '';
-}
 function widgetExportable(id) {
   return sdkWidgets.originExportable(widgetOriginOf(id));
 }
 // origin: 'import' | 'creator' | 'builtin' | 'local' to set a record, or
 // 'forget' to drop it (on package removal). Advisory store — a write failure
 // never fails an install.
-//
-// `catalogVersion` is the version of the CATALOG ENTRY this install came from,
-// which is NOT the same number as the package manifest's version: the entry is
-// versioned by whoever publishes it, the manifest by whoever builds it. When
-// they disagree, comparing them produces an update that can never be applied —
-// a package whose manifest reads '0.1.2-sdk3e' against a catalog entry at
-// '0.1.2' parses as a prerelease, so it counts as older, forever. Every open of
-// the Store re-offered it, installing it changed nothing, and the badge came
-// back. Recording what the catalog CALLED this install lets the check compare
-// like with like; without a record it falls back to the manifest as before.
-async function recordWidgetOrigin(id, origin, catalogVersion) {
+async function recordWidgetOrigin(id, origin) {
   const prev = _widgetOrigins[id];
-  const ver = (typeof catalogVersion === 'string' && /^[0-9A-Za-z._+-]{1,32}$/.test(catalogVersion)) ? catalogVersion : '';
   if (origin === 'forget') { if (!prev) return; delete _widgetOrigins[id]; }
-  else {
-    // Unchanged origin AND unchanged catalog version → nothing to persist.
-    if (prev && prev.origin === origin && (prev.catalogVersion || '') === ver) return;
-    _widgetOrigins[id] = {
-      origin,
-      at: new Date().toISOString(),
-      // The stamp describes the LAST install. A stamp-less install REPLACED the
-      // package files with a build the catalog didn't describe (pasted code,
-      // bundle, local rebuild), so the old stamp must clear — keeping it made a
-      // later catalog "update" silently downgrade a newer imported build (the
-      // stale stamp compared below the new entry version while the manifest on
-      // disk was actually ahead).
-      catalogVersion: ver,
-    };
-  }
+  else { if (prev && prev.origin === origin) return; _widgetOrigins[id] = { origin, at: new Date().toISOString() }; }
   try { await writeFileAtomic(WIDGET_ORIGINS_FILE, JSON.stringify(_widgetOrigins, null, 2)); }
   catch { /* origin records are advisory — never fail an install over them */ }
 }
@@ -883,31 +584,15 @@ function sdkHookGateOk(key) {
 // kill-switch: with it off, no SDK ingress (fetch proxy, webhooks, deck macros)
 // may act, even if stale grants linger in settings.json.
 function sdkFeatureEnabled() {
-  // Safe mode is an EFFECTIVE off for every SDK surface, server side included:
-  // without this, deck MACROS (executed here via /actions/run), the fetch proxy
-  // and webhooks kept acting for "paused" third-party packages — a false
-  // negative in the exact triage safe mode exists for. The stored enabled flag
-  // and grants stay untouched, matching the client's sdk() mask.
-  if (_serverHubSettings && _serverHubSettings.safeMode === true) return false;
   const sw = _serverHubSettings && _serverHubSettings.sdkWidgets;
   return !!(sw && sw.enabled === true);
 }
 
-// A package the user paused from the Store's Installed tab. Server-side twin of
-// the client's isSuspended: the suspend card promises "its Deck keys are paused
-// too", which must cover server-executed macro steps, not only handler frames.
-function sdkPkgSuspended(pkgId) {
-  const sw = _serverHubSettings && _serverHubSettings.sdkWidgets;
-  const s = sw && Array.isArray(sw.suspended) ? sw.suspended : [];
-  return typeof pkgId === 'string' && s.includes(pkgId);
-}
-
 // The user's per-package SDK grants (client-owned schema, round-tripped through
 // settings). Read defensively — a malformed blob collapses to "nothing granted".
-// A disabled SDK (or a suspended package) grants nothing, so every server-side
-// consent check fails closed.
+// A disabled SDK grants nothing, so every server-side consent check fails closed.
 function sdkGrantsFor(pkgId) {
-  if (!sdkFeatureEnabled() || sdkPkgSuspended(pkgId)) return { actions: [], hosts: [], hooks: [], handlers: [], userHosts: {} };
+  if (!sdkFeatureEnabled()) return { actions: [], hosts: [], hooks: [], handlers: [] };
   const sw = _serverHubSettings && _serverHubSettings.sdkWidgets;
   const g = sw && sw.grants && typeof sw.grants === 'object' ? sw.grants[pkgId] : null;
   return {
@@ -915,139 +600,7 @@ function sdkGrantsFor(pkgId) {
     hosts: (g && Array.isArray(g.hosts)) ? g.hosts : [],
     hooks: (g && Array.isArray(g.hooks)) ? g.hooks : [],
     handlers: (g && Array.isArray(g.handlers)) ? g.handlers : [],
-    storage: !!(g && g.storage === true),
-    secrets: !!(g && g.secrets === true),
-    // Raw addresses the user typed into the manifest's userHosts slots. Passed
-    // to sdkWidgets.resolveUserHosts, which is what validates them — never read
-    // as an allowlist directly.
-    userHosts: (g && g.userHosts && typeof g.userHosts === 'object' && !Array.isArray(g.userHosts)) ? g.userHosts : {},
   };
-}
-
-// ── SDK persistent store + secret vault (per-package, host-mediated) ─────────
-// The sandbox denies widgets localStorage/cookies (opaque origin), so these two
-// on-disk stores are their ONLY persistence — and they live OUTSIDE the package
-// folder (server/data/widget-store, /widget-secrets), so the updater that
-// overwrites server/data/widgets/<id>/ never touches user data, and an exported
-// package (readPackagePayload only walks the package folder) can never ship a
-// stored key. sdk-store.js holds the pure validation; here we add the fs +
-// grant/rate gates. Small in-memory caches keep the hot get/set paths off disk;
-// writes are atomic + change-driven.
-const SDK_STORE_DIR = path.join(DATA_DIR, 'widget-store');
-const SDK_SECRETS_DIR = path.join(DATA_DIR, 'widget-secrets');
-const _sdkStoreCache = new Map();     // namespace → map (lazy, kept in sync on write)
-const _sdkSecretCache = new Map();    // pkgId → map
-// A namespace ('g:<group>' or '<pkgId>') → a Windows-safe filename. The colon in
-// a group namespace is illegal on NTFS, so map by kind; both id halves are the
-// [a-z0-9-] package-id charset, so the result is always a safe leaf name.
-function sdkStoreFile(ns) {
-  const s = String(ns || '');
-  const leaf = s.startsWith('g:') ? 'group_' + s.slice(2) : 'pkg_' + s;
-  return path.join(SDK_STORE_DIR, leaf + '.json');
-}
-function readJsonMapSync(file) {
-  try {
-    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
-    return (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
-  } catch { return {}; }
-}
-function sdkStoreLoad(ns) {
-  if (_sdkStoreCache.has(ns)) return _sdkStoreCache.get(ns);
-  const map = readJsonMapSync(sdkStoreFile(ns));
-  _sdkStoreCache.set(ns, map);
-  return map;
-}
-async function sdkStoreSave(ns, map) {
-  _sdkStoreCache.set(ns, map);
-  try { await fs.promises.mkdir(SDK_STORE_DIR, { recursive: true }); await writeFileAtomic(sdkStoreFile(ns), JSON.stringify(map)); }
-  catch { /* store is best-effort local data — never throw into the bridge */ }
-}
-function sdkSecretsLoad(pkgId) {
-  if (_sdkSecretCache.has(pkgId)) return _sdkSecretCache.get(pkgId);
-  const map = readJsonMapSync(path.join(SDK_SECRETS_DIR, pkgId + '.json'));
-  _sdkSecretCache.set(pkgId, map);
-  return map;
-}
-async function sdkSecretsSave(pkgId, map) {
-  _sdkSecretCache.set(pkgId, map);
-  try { await fs.promises.mkdir(SDK_SECRETS_DIR, { recursive: true, mode: 0o700 }); await writeFileAtomic(path.join(SDK_SECRETS_DIR, pkgId + '.json'), JSON.stringify(map)); }
-  catch { /* best-effort */ }
-}
-
-// Per-package write-rate floor for the store/secret bridges — same shape as the
-// fetch/hook gates: a chatty widget can't turn set() into a disk-write flood.
-const _sdkStoreGate = new Map();   // pkgId → last-accept ts
-function sdkStoreGateOk(pkgId) {
-  const now = Date.now();
-  if (now - (_sdkStoreGate.get(pkgId) || 0) < 100) return false;
-  if (_sdkStoreGate.size > 512) _sdkStoreGate.clear();
-  _sdkStoreGate.set(pkgId, now);
-  return true;
-}
-
-// ── SDK map-tile cache (GET /sdk/tile/<pkg>?u=…) ────────────────────────────
-// A radar/map widget needs many small image tiles from a tile server — over the
-// postMessage fetch bridge that means base64 round-trips at ~1 req/s, unusable
-// for a slippy map. Instead the widget points an <img>/Leaflet layer straight at
-// the SAME-ORIGIN /sdk/tile route, which the CSP already allows (`img-src
-// 'self'`) with NO relaxation. The route re-uses the exact proxy trust boundary
-// (allowlisted + granted host, guardedLookup SSRF block, size cap) and adds a
-// bounded LRU + coalescing so panning a map doesn't re-hammer the origin. Only
-// image/* responses are cached/served — the tile route is images, not a second
-// data channel. Secrets are NEVER injected here (that's the fetch bridge only).
-const SDK_TILE_CACHE_MAX = 256;         // ~a few screenfuls of tiles
-const SDK_TILE_TTL_MS = 10 * 60 * 1000; // radar frames refresh on the order of minutes
-const _sdkTileCache = new Map();        // url → { at, contentType, buffer }
-const _sdkTileInflight = new Map();     // url → Promise (coalesce concurrent misses)
-function sdkTileCacheGet(url) {
-  const hit = _sdkTileCache.get(url);
-  if (!hit) return null;
-  if (Date.now() - hit.at > SDK_TILE_TTL_MS) { _sdkTileCache.delete(url); return null; }
-  // LRU touch: re-insert so eviction drops the least-recently used.
-  _sdkTileCache.delete(url);
-  _sdkTileCache.set(url, hit);
-  return hit;
-}
-function sdkTileCachePut(url, contentType, buffer) {
-  _sdkTileCache.set(url, { at: Date.now(), contentType, buffer });
-  while (_sdkTileCache.size > SDK_TILE_CACHE_MAX) {
-    const oldest = _sdkTileCache.keys().next().value;
-    if (oldest === undefined) break;
-    _sdkTileCache.delete(oldest);
-  }
-}
-// Per-package tile gate — a miss costs an outbound fetch, so bound both live
-// concurrency and a rolling rate so a widget can't turn the tile route into a
-// scraper. Cache HITS are free and never gated. Returns a release fn, or null
-// when over budget (→ 429). Maps are bounded by the ≤32-package install cap.
-const _sdkTileConc = new Map();   // pkgId → inflight miss count
-const _sdkTileRate = new Map();   // pkgId → { windowStart, count }
-function sdkTileGate(pkgId) {
-  const conc = _sdkTileConc.get(pkgId) || 0;
-  if (conc >= 6) return null;
-  const now = Date.now();
-  let r = _sdkTileRate.get(pkgId);
-  if (!r || now - r.windowStart > 10000) { r = { windowStart: now, count: 0 }; _sdkTileRate.set(pkgId, r); }
-  if (r.count >= 120) return null;
-  r.count++;
-  _sdkTileConc.set(pkgId, conc + 1);
-  return () => { _sdkTileConc.set(pkgId, Math.max(0, (_sdkTileConc.get(pkgId) || 1) - 1)); };
-}
-
-// Fetch (or coalesce onto an in-flight fetch of) one tile through the hardened
-// proxy. Resolves { contentType, buffer } for an image, or throws.
-function sdkTileFetch(url) {
-  const inflight = _sdkTileInflight.get(url);
-  if (inflight) return inflight;
-  const p = (async () => {
-    const r = await sdkProxy.proxyFetch({ url, method: 'GET', headers: {}, body: '' });
-    const ct = String(r.contentType || '');
-    if ((r.status || 0) >= 400 || !/^image\//i.test(ct)) { const e = new Error('not_a_tile'); e.status = r.status; throw e; }
-    sdkTileCachePut(url, ct, r.buffer);
-    return { contentType: ct, buffer: r.buffer };
-  })().finally(() => { _sdkTileInflight.delete(url); });
-  _sdkTileInflight.set(url, p);
-  return p;
 }
 
 // ── SDK handler actions (deck keys answered by widget code) ─────────────────
@@ -1144,10 +697,9 @@ function acceptSdkDeckStates(body) {
 // create_widget tool both land here, so validateWidgetPayload stays the one
 // trust boundary in front of the filesystem. Never grants, never assigns.
 // `origin` ('import' | 'creator') feeds the redistribution-policy record above:
-// imports default fail-closed, and mergeOrigin keeps ownership sticky BOTH ways —
-// own work is never demoted, and an already-imported id can't be relabelled
-// 'creator' by a replayed install (no laundering someone else's widget).
-async function installWidgetPayload(payload, origin, catalogVersion) {
+// imports default fail-closed, and mergeOrigin keeps ownership sticky when the
+// id already belongs to the user (their own folder / creator build).
+async function installWidgetPayload(payload, origin) {
   const v = sdkWidgets.validateWidgetPayload(payload);
   if (!v.ok) return { ok: false, error: v.reason };
   try {
@@ -1163,7 +715,7 @@ async function installWidgetPayload(payload, origin, catalogVersion) {
       await fs.promises.mkdir(path.dirname(abs), { recursive: true });
       await fs.promises.writeFile(abs, f.bytes);
     }
-    await recordWidgetOrigin(v.id, sdkWidgets.mergeOrigin(existed ? widgetOriginOf(v.id) : null, origin), catalogVersion);
+    await recordWidgetOrigin(v.id, sdkWidgets.mergeOrigin(existed ? widgetOriginOf(v.id) : null, origin));
     await refreshSdkScan();
     return { ok: true, id: v.id, name: v.manifest.name, actions: v.manifest.actions, streams: v.manifest.streams, hosts: v.manifest.hosts };
   } catch {
@@ -1210,7 +762,7 @@ async function installWidgetPayload(payload, origin, catalogVersion) {
 // Shared-code bridge: expose packages/core to the browser under server/shared so
 // the existing static handler can serve /shared/* without reaching outside
 // __dirname. Normally created by `npm run link:shared` (postinstall); we re-create
-// it here best-effort so a fresh checkout or a self-update that skipped postinstall
+// it here best-effort so a fresh checkout that skipped postinstall
 // still serves the shared modules. The client also keeps inline fallbacks, so a
 // failure here never breaks the dashboard.
 (function ensureSharedLink() {
@@ -1260,15 +812,6 @@ const TILE_ASSET_MIME_BY_EXT = new Map([
   ['.webp', 'image/webp'], ['.gif', 'image/gif'],
 ]);
 const TILE_ASSET_EXT_BY_MIME = new Map([...TILE_ASSET_MIME_BY_EXT.entries()].map(([ext, mime]) => [mime, ext]));
-
-// Slideshow images. Same disk-backed, reference-counted model as tile decorations
-// (many images, no one-live-file policy), but referenced from hubSettings.slideshow
-// rather than the dashboard layout, and with their own `slideshow-*` name prefix so
-// the two GCs never reclaim each other's files. Animated GIFs are the whole point of
-// the widget and run large, so the per-file cap is roomier than a tile decoration's.
-const SLIDESHOW_ASSET_MAX_BYTES = 20 * 1024 * 1024;
-const SLIDESHOW_ASSET_MIME_BY_EXT = TILE_ASSET_MIME_BY_EXT;   // same image allowlist
-const SLIDESHOW_ASSET_EXT_BY_MIME = TILE_ASSET_EXT_BY_MIME;
 
 // CSV column indices for SoundVolumeView /scomma (no header row)
 const F = { NAME: 0, TYPE: 1, DIR: 2, DEVICE_NAME: 3, DEFAULT: 4, STATE: 7, MUTED: 8, VOL_PCT: 10, CLI_ID: 18, PROC_PATH: 19, PROC_ID: 20, WINDOW_TITLE: 21 };
@@ -1392,7 +935,6 @@ function runHelperOneShot(args, timeout = 8000) {
 // back to windows.ps1 transparently on ANY helper problem (missing, crashed,
 // bad output) — the PowerShell path is the permanent safety net.
 async function runWindowsTool(args, timeout) {
-  if (linuxCollectors) return linuxCollectors.windows(args[0], args[1]);
   if (fs.existsSync(HELPER_EXE)) {
     try { return await runHelperOneShot(['windows', ...args], timeout); }
     catch { /* fall through to the PowerShell path */ }
@@ -1571,11 +1113,6 @@ async function runCollector(scriptPath, args = [], timeout = 8000) {
   }
 }
 
-// Wireless peripheral battery (Corsair via the iCUE bridge + Bluetooth via the
-// battery.ps1 PnP collector). TTL-cached inside the monitor; consumed by
-// GET /api/battery, the SSE 'battery' tick and the get_battery_status AI tool.
-const batteryMonitor = createBatteryMonitor({ runScript: runPowerShellScript, lighting });
-
 // ── Persistent SMTC media host ────────────────────────────────────────────────
 // media.ps1 used to be spawned one-shot for EVERY media poll (the SSE stream
 // broadcasts media every 2s), paying ~150-300ms of CLR + WinRT startup each
@@ -1687,7 +1224,7 @@ function _ensureMediaHost() {
   return proc;
 }
 
-function runMediaHostRequest(action, timeout = 8000) {
+function runMediaHostRequest(action, timeout = 8000, extra = null) {
   return new Promise((resolve, reject) => {
     const proc = _ensureMediaHost();
     if (!proc) { reject(new Error('media host unavailable')); return; }
@@ -1698,7 +1235,7 @@ function runMediaHostRequest(action, timeout = 8000) {
     }, timeout);
     _mediaHost.pending.set(id, { resolve, reject, timer });
     try {
-      proc.stdin.write(JSON.stringify({ id, action, preferredSource: mediaPreferredSource || '' }) + '\n');
+      proc.stdin.write(JSON.stringify({ id, action, preferredSource: mediaPreferredSource || '', ...extra }) + '\n');
     } catch (e) {
       clearTimeout(timer);
       _mediaHost.pending.delete(id);
@@ -1780,6 +1317,97 @@ async function runMediaRequest(action, timeout = 8000) {
   }
 }
 
+// ── DDC/CI display control host ─────────────────────────────────────────────
+// ddc.ps1 -Serve reads/writes a monitor's hardware brightness/contrast/RGB gains
+// over DDC/CI, so the dashboard can dim the Xeneon Edge (or any DDC-capable
+// monitor Xenon is shown on) without iCUE. Like the media host it is ONE
+// persistent process — enumerating monitors and opening physical handles costs
+// real time, so we hold it open while the display panel is in use — but unlike
+// media it is demand-only: spawned on the first /display request and retired
+// after a minute of silence (or at shutdown), since nobody polls it. Values are
+// read on demand ('list') and written one VCP at a time ('set'); no periodic work.
+const DDC_SCRIPT = path.join(__dirname, 'ddc.ps1');
+const DDC_IDLE_MS = 60 * 1000;      // retire the worker after a minute of no display requests
+const DDC_FEATURES = new Set(['brightness', 'backlight', 'contrast', 'red', 'green', 'blue']);
+const _ddcHost = { proc: null, buf: '', nextId: 1, pending: new Map(), idleTimer: null };
+
+function _retireDdcHost(reason) {
+  const proc = _ddcHost.proc;
+  _ddcHost.proc = null;
+  _ddcHost.buf = '';
+  if (_ddcHost.idleTimer) { clearTimeout(_ddcHost.idleTimer); _ddcHost.idleTimer = null; }
+  for (const p of _ddcHost.pending.values()) {
+    clearTimeout(p.timer);
+    try { p.reject(new Error(reason || 'ddc host down')); } catch {}
+  }
+  _ddcHost.pending.clear();
+  if (!proc) return;
+  // Closing stdin ends the serve loop → the worker releases its monitor handles
+  // (DestroyPhysicalMonitors) cleanly; a hard kill only fires if it lingers.
+  try { proc.stdin.end(); } catch {}
+  const force = setTimeout(() => { try { proc.kill(); } catch {} }, 2000);
+  force.unref();
+  proc.once('exit', () => clearTimeout(force));
+}
+
+function _ensureDdcHost() {
+  if (_ddcHost.proc) return _ddcHost.proc;
+  let proc;
+  try {
+    proc = spawn('powershell.exe',
+      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', DDC_SCRIPT, '-Serve'],
+      { windowsHide: true });
+  } catch { return null; }
+  _ddcHost.proc = proc;
+  _ddcHost.buf = '';
+  proc.stdout.setEncoding('utf8');
+  proc.stdout.on('data', chunk => {
+    _ddcHost.buf += chunk;
+    let nl;
+    while ((nl = _ddcHost.buf.indexOf('\n')) !== -1) {
+      const line = _ddcHost.buf.slice(0, nl).trim();
+      _ddcHost.buf = _ddcHost.buf.slice(nl + 1);
+      if (!line.startsWith('XEDDC ')) continue; // ignore any stray output
+      let env;
+      try { env = JSON.parse(Buffer.from(line.slice(6), 'base64').toString('utf8')); }
+      catch { continue; }
+      const p = _ddcHost.pending.get(env.id);
+      if (!p) continue;
+      clearTimeout(p.timer);
+      _ddcHost.pending.delete(env.id);
+      p.resolve(env);
+    }
+  });
+  proc.stderr.on('data', () => {}); // the host traps its own errors; ignore
+  proc.on('error', () => _retireDdcHost('ddc host spawn error'));
+  proc.on('exit', () => { if (_ddcHost.proc === proc) _retireDdcHost('ddc host exited'); });
+  proc.unref(); // never keep the event loop alive on the host's account
+  return proc;
+}
+
+function _ddcArmIdle() {
+  if (_ddcHost.idleTimer) clearTimeout(_ddcHost.idleTimer);
+  _ddcHost.idleTimer = setTimeout(() => _retireDdcHost('idle'), DDC_IDLE_MS);
+  _ddcHost.idleTimer.unref();
+}
+
+function runDdcRequest(payload, timeout = 8000) {
+  return new Promise((resolve, reject) => {
+    const proc = _ensureDdcHost();
+    if (!proc) { reject(new Error('ddc host unavailable')); return; }
+    const id = _ddcHost.nextId++;
+    const timer = setTimeout(() => {
+      _ddcHost.pending.delete(id);
+      _retireDdcHost('ddc host timeout');
+      reject(new Error('ddc host timeout'));
+    }, timeout);
+    _ddcHost.pending.set(id, { resolve, reject, timer });
+    _ddcArmIdle();
+    try { proc.stdin.write(JSON.stringify({ ...payload, id }) + '\n'); }
+    catch (e) { clearTimeout(timer); _ddcHost.pending.delete(id); reject(e); }
+  });
+}
+
 function cpuSnapshot() {
   return os.cpus().map(cpu => {
     const times = cpu.times;
@@ -1804,37 +1432,8 @@ setInterval(() => {
     cachedCpuUsage = pct;
   }
 }, 1500).unref();
-// A collector reading → number, or null when the sensor reported nothing.
-// Number(null) and Number('') are BOTH 0, so a bare Number.isFinite(Number(v))
-// turns an absent sensor into a real "0 W" reading — the widgets would render
-// a phantom 0 instead of their empty state.
-const collectorNum = (v) => {
-  if (v === null || v === undefined || v === '') return null;
-  const n = Number(v);
-  return Number.isFinite(n) ? n : null;
-};
-
-// The GPU collector's per-fan RPM list → a clean [{name, rpm}], or null when the
-// collector sent no `gpuFans` key at all (a failed/legacy read — the caller keeps
-// whatever it had). An EMPTY array is a real answer, not a gap: it means the card
-// reported no fan sensor, and it must clear the previous list rather than freeze
-// stale RPM on screen forever. 0 RPM is likewise a real reading — a card in idle
-// zero-RPM mode has genuinely stopped its fans — so it is kept.
-function normalizeGpuFans(raw) {
-  if (raw === null || raw === undefined) return null;
-  // Windows PowerShell 5.1 unwraps a single-element array on serialize, so a
-  // one-fan card arrives as a bare object.
-  const list = Array.isArray(raw) ? raw : (typeof raw === 'object' ? [raw] : []);
-  return list
-    .filter(f => f && typeof f === 'object' && collectorNum(f.rpm) !== null)
-    .map(f => ({ name: String(f.name || 'GPU Fan').slice(0, 48), rpm: Math.round(collectorNum(f.rpm)) }));
-}
-
-let gpuCache = { gpu: null, gpuName: null, gpuTemp: null, vramUsed: null, vramTotal: null, gpuWatts: null, gpuFanRpm: null, gpuFanPct: null, gpuFans: [], updatedAt: 0 };
-let cpuTempCache = { cpuTemp: null, fans: [], cpuWatts: null, psuWatts: null, sensorAccess: null, updatedAt: 0 };
-// Why the LHM-backed sensors (fan RPM, CPU/PSU watts) are unavailable, so the
-// widgets can give the one hint that helps instead of guessing.
-const SENSOR_ACCESS = new Set(['ok', 'needs_admin', 'missing']);
+let gpuCache = { gpu: null, gpuName: null, gpuTemp: null, vramUsed: null, vramTotal: null, updatedAt: 0 };
+let cpuTempCache = { cpuTemp: null, updatedAt: 0 };
 let mediaCache = { data: null, updatedAt: 0 };
 // Weather responses cached per (lang|provider|mode|city). Different surfaces —
 // and the server's own AI calls — can ask with different languages; a single
@@ -1984,7 +1583,6 @@ function makeCsvPath() {
 }
 
 function readSoundVolumeRows() {
-  if (linuxCollectors) return linuxCollectors.audioRows();
   return new Promise((resolve, reject) => {
     const csv = makeCsvPath();
     execFile(SVV, ['/scomma', csv, '/AvoidPrompts'], { timeout: 6000 }, err => {
@@ -2418,7 +2016,7 @@ function normalizeWeather(raw, lang) {
 const WEATHER_PROVIDERS = new Set(['auto', 'open-meteo', 'metno', 'wttr']);
 
 // The met.no terms of service require an identifying User-Agent with contact.
-const METNO_HEADERS = { 'User-Agent': 'XenonEdgeHub/3.3 (github.com/marcimastro98/Xenon)' };
+const METNO_HEADERS = { 'User-Agent': 'XenonPersonalBuild/4.5' };
 
 // Canonical condition buckets → a representative wttr (WWO) code the client's
 // classifier already understands, plus a localized label. Providers map their
@@ -3008,25 +2606,9 @@ async function getCpuTemp() {
 
   cpuTempPending = (async () => {
     try {
-      const data = linuxCollectors ? await linuxCollectors.cpuTemp() : await runCollector(CPU_TEMP_SCRIPT, [], 10000);
-      // Windows PowerShell 5.1 can unwrap a single-element array on serialize.
-      let fans = data.fans;
-      if (fans && !Array.isArray(fans)) fans = [fans];
+      const data = await runCollector(CPU_TEMP_SCRIPT, [], 10000);
       cpuTempCache = {
         cpuTemp: data.cpuTemp === null || data.cpuTemp === undefined ? null : Number(data.cpuTemp),
-        fans: (Array.isArray(fans) ? fans : [])
-          .filter(f => f && typeof f === 'object' && collectorNum(f.rpm) !== null)
-          // `kind` says where the fan physically is ('psu' = the PSU's own fan,
-          // 'ctrl' = an AIO/fan-hub controller); anything the collector doesn't
-          // vouch for falls back to a motherboard header.
-          .map(f => ({
-            name: String(f.name || 'Fan').slice(0, 48),
-            rpm: Math.round(collectorNum(f.rpm)),
-            kind: f.kind === 'psu' || f.kind === 'ctrl' ? f.kind : 'mb',
-          })),
-        cpuWatts: collectorNum(data.cpuWatts),
-        psuWatts: collectorNum(data.psuWatts),
-        sensorAccess: SENSOR_ACCESS.has(data.sensorAccess) ? data.sensorAccess : null,
         updatedAt: Date.now(),
       };
     } catch {
@@ -3045,20 +2627,13 @@ async function getGpuInfo() {
   if (gpuPending) return gpuPending;
   gpuPending = (async () => {
   try {
-    const data = linuxCollectors ? await linuxCollectors.gpu() : await runCollector(GPU_SCRIPT, [], 12000);
+    const data = await runCollector(GPU_SCRIPT, [], 12000);
     gpuCache = {
       gpu: data.gpu === null || data.gpu === undefined ? gpuCache.gpu : data.gpu,
       gpuName: data.gpuName || gpuCache.gpuName || null,
       gpuTemp: (data.gpuTemp === null || data.gpuTemp === undefined) ? gpuCache.gpuTemp : data.gpuTemp,
       vramUsed: (data.vramUsed === null || data.vramUsed === undefined) ? gpuCache.vramUsed : data.vramUsed,
       vramTotal: (data.vramTotal === null || data.vramTotal === undefined) ? gpuCache.vramTotal : data.vramTotal,
-      gpuWatts: collectorNum(data.gpuWatts) ?? gpuCache.gpuWatts,
-      gpuFanRpm: collectorNum(data.gpuFanRpm) === null ? gpuCache.gpuFanRpm : Math.round(collectorNum(data.gpuFanRpm)),
-      gpuFanPct: collectorNum(data.gpuFanPct) === null ? gpuCache.gpuFanPct : Math.round(collectorNum(data.gpuFanPct)),
-      // Per-fan RPM straight from the card's tachometers. `null` means the read
-      // carried no answer at all (keep the last list); an empty array means the
-      // card reported no fans (drop it) — see normalizeGpuFans.
-      gpuFans: normalizeGpuFans(data.gpuFans) ?? gpuCache.gpuFans,
       updatedAt: Date.now(),
     };
   } catch {
@@ -3120,7 +2695,6 @@ let _diskLettersCache = { letters: null, at: 0 };
 const DISK_LETTERS_TTL = 60 * 1000;
 
 async function getAllDisksInfo() {
-  if (linuxCollectors) return linuxCollectors.disks();
   const drives = [];
   const details = await getDiskDetails();
   // Probing all 24 letters with statfs every cycle (~7s) is wasteful — valid
@@ -3231,39 +2805,6 @@ async function getSystemInfo() {
   const freeMem = os.freemem();
   const usedMem = totalMem - freeMem;
 
-  // Fans: motherboard/CPU headers from the cpu collector (RPM), plus the GPU's
-  // own fans — LHM gives RPM, nvidia-smi only a percent, so a fan entry carries
-  // either `rpm` or `pct` and the client renders unit-aware.
-  // `kind` is the typed discriminator clients key on ('mb' = a motherboard fan
-  // header, 'psu' = the power supply's own fan, 'gpu' = on the graphics card) —
-  // `name` is pure presentation, so a motherboard header literally named "GPU"
-  // must never match.
-  //
-  // Only fans wired to a motherboard header report a tachometer here: fans on an
-  // AIO pump, a Corsair Commander or any fan hub are invisible to the board, and
-  // fans daisy-chained onto one header report as a single reading. The list is
-  // therefore "what the hardware exposes", never "every fan in the case".
-  const fans = cpuTempCache.fans.map(f => ({ ...f }));
-  // Prefer each fan's real tachometer over nvidia-smi's fan.speed, which is the
-  // curve's TARGET: an idle card in zero-RPM mode reports a percent while the
-  // fans are stopped. The percent stays the fallback for cards LHM can't read.
-  if (Array.isArray(gpu.gpuFans) && gpu.gpuFans.length) {
-    gpu.gpuFans.forEach(f => fans.push({ name: f.name, kind: 'gpu', rpm: f.rpm }));
-  } else if (gpu.gpuFanRpm !== null && gpu.gpuFanRpm !== undefined) fans.push({ name: 'GPU', kind: 'gpu', rpm: gpu.gpuFanRpm });
-  else if (gpu.gpuFanPct !== null && gpu.gpuFanPct !== undefined) fans.push({ name: 'GPU', kind: 'gpu', pct: gpu.gpuFanPct });
-
-  // Power draw in watts. `total` is strictly CPU+GPU (labelled as such client-
-  // side — never a whole-system estimate); `psu` appears only when a digital
-  // PSU (Corsair HXi/RMi & co.) is visible to LHM.
-  const cpuWatts = cpuTempCache.cpuWatts;
-  const gpuWatts = gpu.gpuWatts === undefined ? null : gpu.gpuWatts;
-  const power = {
-    cpu: cpuWatts,
-    gpu: gpuWatts,
-    psu: cpuTempCache.psuWatts,
-    total: (cpuWatts !== null && gpuWatts !== null) ? Math.round((cpuWatts + gpuWatts) * 10) / 10 : null,
-  };
-
   return {
     now: new Date().toISOString(),
     hostname: os.hostname(),
@@ -3271,10 +2812,6 @@ async function getSystemInfo() {
     cpu: getCpuUsage(),
     cpuTemp,
     cpuName: getCpuName(),
-    // Why the LHM-backed readings (cpuTemp, `fans`, power.cpu/psu) may be empty:
-    // 'ok' | 'needs_admin' (LHM installed but unelevated → no kernel driver) |
-    // 'missing'. Lets the widgets name the actual fix instead of guessing.
-    sensorAccess: cpuTempCache.sensorAccess,
     memory: {
       used: usedMem,
       total: totalMem,
@@ -3287,8 +2824,6 @@ async function getSystemInfo() {
     gpuTemp: gpu.gpuTemp,
     vramUsed: gpu.vramUsed,
     vramTotal: gpu.vramTotal,
-    fans,
-    power,
     disks,
   };
 }
@@ -3310,7 +2845,7 @@ async function _getNetworkInfoRaw() {
   // worker, delaying every other queued sensor read.
   let skipFps = false;
   try { skipFps = fpsMonitor.isAvailable(); } catch { skipFps = false; }
-  const data = linuxCollectors ? await linuxCollectors.network() : await runCollector(NETWORK_SCRIPT, skipFps ? ['-SkipFps'] : [], 8000);
+  const data = await runCollector(NETWORK_SCRIPT, skipFps ? ['-SkipFps'] : [], 8000);
   const now = Date.now();
   const rx = Number(data.rxBytes) || 0;
   const tx = Number(data.txBytes) || 0;
@@ -3487,6 +3022,20 @@ function getMediaFallback(error) {
     });
 }
 
+// Move the player shown on the tile to `position` seconds.
+async function seekMedia(position, source) {
+  const preferredSource = String(source || mediaPreferredSource || '').slice(0, 240);
+  let data;
+  try {
+    data = parseJsonOutput(await runMediaHostRequest('seek', 5000, { preferredSource, position }));
+  } catch {
+    data = await runPowerShellScript(MEDIA_SCRIPT,
+      ['-Action', 'seek', '-Position', String(position), ...(preferredSource ? ['-PreferredSource', preferredSource] : [])], 5000);
+  }
+  mediaCache.updatedAt = 0;
+  return data;
+}
+
 async function mediaAction(action) {
   const data = await runMediaRequest(action, 5000);
   mediaCache.updatedAt = 0;
@@ -3612,19 +3161,15 @@ function setMicMute(mute) {
   // Use the cached mic CLI ID (resolved from SoundVolumeView output) so the call works
   // regardless of the Windows display language. Falls back silently if the cache is empty.
   if (cachedMicId) {
-    svvExec([action, cachedMicId]).catch(e => console.error(e.message));
+    execFile(SVV, [action, cachedMicId], err => { if (err) console.error(err.message); });
   } else if (cachedSpeakerName) {
     // Last-resort: try the generic 'DefaultCaptureDevice' selector understood by SVV
-    svvExec([action, 'DefaultCaptureDevice']).catch(e => console.error(e.message));
+    execFile(SVV, [action, 'DefaultCaptureDevice'], err => { if (err) console.error(err.message); });
   }
 }
 
-// Promise wrapper around a single SoundVolumeView call, and the ONE place that
-// knows SoundVolumeView is Windows-only: on Linux the same argv is translated to
-// wpctl. Every SVV call site goes through here, so there is no execFile shadow
-// and no platform check scattered through the audio code.
+// Promise wrapper around a single SoundVolumeView call.
 function svvExec(args) {
-  if (linuxCollectors) return linuxCollectors.audioCommand(args);
   return new Promise((resolve, reject) => execFile(SVV, args, e => (e ? reject(e) : resolve())));
 }
 
@@ -3876,18 +3421,11 @@ function buildHaDeckStates() {
 }
 
 // Build the payload for the selected entities (from settings) plus connection flag.
-// `energy` carries the Energy widget's own selection (power/energy sensors) so
-// the two surfaces share one SSE event without sharing one entity list.
 async function buildHaState() {
   const s = (await readHubSettings().catch(() => null)) || {};
   const ha = (s && s.homeAssistant) || {};
   const configured = !!(ha.url && ha.token);
-  return {
-    configured,
-    connected: configured && deckHa.isConnected(),
-    entities: configured ? deckHa.snapshot(ha.entities || []) : [],
-    energy: configured ? deckHa.snapshot(ha.energyEntities || []) : [],
-  };
+  return { configured, connected: configured && deckHa.isConnected(), entities: configured ? deckHa.snapshot(ha.entities || []) : [] };
 }
 
 // Change guard for the ha_states deck broadcast: the shared HA watch fires on
@@ -3926,7 +3464,7 @@ async function refreshHaWatch() {
   const s = (await readHubSettings().catch(() => null)) || {};
   const ha = (s && s.homeAssistant) || {};
   const want = !!(ha.url && ha.token) && sseClients.size > 0;
-  const sig = want ? [ha.url, ha.token, JSON.stringify(ha.entities || []), JSON.stringify(ha.energyEntities || [])].join(' ') : '';
+  const sig = want ? [ha.url, ha.token, JSON.stringify(ha.entities || [])].join(' ') : '';
   if (want && !haStopWatch) {
     haStopWatch = deckHa.watch(scheduleHaBroadcast);
   } else if (!want && haStopWatch) {
@@ -4211,18 +3749,6 @@ function resolveExecInDir(dir) {
   } catch { return ''; }
 }
 
-// Lock the Windows session. Single source of truth for the LockWorkStation call,
-// shared by the Deck lockWorkstation action, the AI lock_pc tool, the /lock
-// endpoint and the idle auto-lock flow. execFile with an argv array — never a
-// shell string.
-function lockWorkstation() {
-  return new Promise((resolve, reject) => {
-    execFile('rundll32.exe', ['user32.dll,LockWorkStation'], { windowsHide: true }, (err) => {
-      if (err) reject(err); else resolve();
-    });
-  });
-}
-
 // The Deck action dispatcher. Effects are injected here; security/validation
 // lives inside the registry. This is the only place key actions execute.
 // deckRegistryDeps is kept mutable so that deps created after this point
@@ -4230,15 +3756,39 @@ function lockWorkstation() {
 // by assigning to the object — the registry closes over the same reference.
 const deckRegistryDeps = {
   fileExists: (p) => { try { return fs.existsSync(p); } catch { return false; } },
-  lockWorkstation: () => lockWorkstation().then(() => ({ ok: true }), (err) => ({ ok: false, error: String(err) })),
-  // Apply a named SignalRGB scene (scene switcher, not a colour provider — see
-  // signalrgb.js). Gated on the user enabling SignalRGB in Settings → Lighting,
-  // so a stale Deck key can't drive it after the integration is turned off.
-  signalRgbEffect: (effect) => {
-    if (!(_serverHubSettings && _serverHubSettings.signalrgb && _serverHubSettings.signalrgb.enabled === true)) {
-      return Promise.resolve({ ok: false, error: 'disabled' });
-    }
-    return signalrgb.applyEffect(effect);
+  lockWorkstation: async () => {
+    return new Promise((resolve) => {
+      execFile('rundll32.exe', ['user32.dll,LockWorkStation'], { windowsHide: true }, (err) => {
+        if (err) resolve({ ok: false, error: String(err) });
+        else resolve({ ok: true });
+      });
+    });
+  },
+  signalRgbEffect: async (effectName) => {
+    const localAppData = process.env.LOCALAPPDATA;
+    if (!localAppData) throw new Error('env_unavailable');
+    const launcher = path.join(localAppData, 'VortxEngine', 'SignalRgbLauncher.exe');
+    if (!fs.existsSync(launcher)) throw new Error('launcher_not_found');
+    const arg = '--url=' + encodeURI('effect/apply/' + effectName + '?-silentlaunch-');
+    return new Promise((resolve) => {
+      execFile(launcher, [arg], { windowsHide: true }, (err) => {
+        if (err) resolve({ ok: false, error: String(err) });
+        else resolve({ ok: true });
+      });
+    });
+  },
+  signalRgbLayout: async (layoutName) => {
+    const localAppData = process.env.LOCALAPPDATA;
+    if (!localAppData) throw new Error('env_unavailable');
+    const launcher = path.join(localAppData, 'VortxEngine', 'SignalRgbLauncher.exe');
+    if (!fs.existsSync(launcher)) throw new Error('launcher_not_found');
+    const arg = '--url=' + encodeURI('layout/apply/' + layoutName + '?-silentlaunch-');
+    return new Promise((resolve) => {
+      execFile(launcher, [arg], { windowsHide: true }, (err) => {
+        if (err) resolve({ ok: false, error: String(err) });
+        else resolve({ ok: true });
+      });
+    });
   },
   openExternal: (p) => runPowerShellScript(DECK_ACTIONS_SCRIPT, ['open', p], 8000),
   // Run a user-configured .bat/.cmd/.ps1/.py (the runScript action), in a visible
@@ -4364,6 +3914,17 @@ const deckRegistryDeps = {
   // snippet like "--force" or "- item" would otherwise break binding. Base64
   // can never start with '-' and round-trips newlines/quotes exactly. Longer
   // timeout: typing is paced per character.
+  pasteText: async (text) => {
+    try {
+      const b64 = Buffer.from(String(text), 'utf8').toString('base64');
+      await new Promise((resolve, reject) => {
+        const cp = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `[System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${b64}')) | Set-Clipboard`]);
+        cp.on('exit', code => code === 0 ? resolve() : reject());
+      });
+      const r = await runPowerShellScript(DECK_HOTKEY_SCRIPT, ['-Keys', 'CTRL+V'], 6000);
+      return (r && r.ok === false) ? { ok: false, error: r.error || 'paste_failed' } : { ok: true };
+    } catch { return { ok: false, error: 'paste_failed' }; }
+  },
   typeText: async (text) => {
     try {
       const b64 = Buffer.from(String(text), 'utf8').toString('base64');
@@ -4473,26 +4034,6 @@ const deckRegistryDeps = {
     const args = sdkWidgets.validateHandlerArgs(handler, argsJson);
     if (args === null) return { ok: false, error: 'bad_args' };
     return sdkHandlerDispatch(pkgId, handlerId, args);
-  },
-  // Claude Code: start a run from a Deck key, or stop the one going. Both go
-  // through the SAME runner as the touchscreen panel, so the project id is
-  // re-checked against the server-built allowlist on every press and the run
-  // uses normal permission mode — a key can start work, never authorise it.
-  // Deliberately declared here rather than as a thin wrapper elsewhere: the
-  // registry is the single execution boundary and these are its side effects.
-  claudeRun: (opts) => _claudeRunner.start({
-    projectId: String((opts && opts.projectId) || ''),
-    prompt: String((opts && opts.prompt) || ''),
-    model: String((opts && opts.model) || ''),
-    resume: '',
-  }),
-  // Stops the newest run still going. "Newest" because a key press means "stop
-  // what I just started"; with nothing running it reports false so the key can
-  // say so rather than claiming it worked.
-  claudeStop: () => {
-    const running = _claudeRunner.snapshot().filter(r => r.state === 'running');
-    if (!running.length) return false;
-    return _claudeRunner.stop(running[running.length - 1].id);
   },
   // remote: injected below once remoteControl is created (see createRemoteControl call)
 };
@@ -4672,42 +4213,6 @@ function cleanupUnreferencedTileAssets(layout, presets) {
   )).catch(() => {});
 }
 
-// Slideshow images are the same kind of reference-counted upload as tile assets,
-// but their references live in hubSettings.slideshow.images[].uri (a `/uploads/
-// slideshow-*` string per image). Sweep the `slideshow-*` files no surviving image
-// still names, reusing the tile-asset grace window + throttle constants.
-function collectSlideshowAssetRefs(slideshow) {
-  const set = new Set();
-  const imgs = slideshow && Array.isArray(slideshow.images) ? slideshow.images : [];
-  for (const it of imgs) {
-    const src = it && typeof it.uri === 'string' ? it.uri : '';
-    const m = src.match(/^\/uploads\/(slideshow-[A-Za-z0-9._-]+)$/);
-    if (m) set.add(m[1]);
-  }
-  return set;
-}
-let _slideshowAssetGcSig = null;
-let _slideshowAssetGcAt = 0;
-function cleanupUnreferencedSlideshowAssets(slideshow) {
-  const referenced = collectSlideshowAssetRefs(slideshow);
-  const sig = [...referenced].sort().join('|');
-  const now = Date.now();
-  if (sig === _slideshowAssetGcSig && (now - _slideshowAssetGcAt) < TILE_ASSET_GC_MIN_INTERVAL_MS) return;
-  _slideshowAssetGcSig = sig;
-  _slideshowAssetGcAt = now;
-  const cutoff = now - TILE_ASSET_GC_GRACE_MS;
-  fs.promises.readdir(UPLOADS_DIR).then(files => Promise.all(files
-    .filter(f => f.startsWith('slideshow-') && !referenced.has(f))
-    .map(async (f) => {
-      try {
-        const p = path.join(UPLOADS_DIR, f);
-        const st = await fs.promises.stat(p);
-        if (st.mtimeMs < cutoff) await fs.promises.unlink(p).catch(() => {});
-      } catch { /* file vanished mid-sweep — fine */ }
-    })
-  )).catch(() => {});
-}
-
 // ── Screen enumeration + capture (shared by /api/screens, /api/screenshot,
 //    and the AI capture_screen function) ───────────────────────────────────
 async function listScreens() {
@@ -4760,7 +4265,7 @@ function _duckSpeakerVolume() {
   if (!_duckActive && cachedSpeakerId) {
     _duckSavedVolume = _lastSpeakerVolume;
     _duckActive = true;
-    svvExec(['/SetVolume', cachedSpeakerId, '30']).catch(() => {});
+    execFile(SVV, ['/SetVolume', cachedSpeakerId, '30'], () => {});
     process.stdout.write(`[Duck] volume ${_duckSavedVolume} → 30\n`);
   }
 }
@@ -4769,7 +4274,7 @@ function _restoreSpeakerVolume() {
     const vol = _duckSavedVolume != null ? _duckSavedVolume : 70;
     _duckActive = false;
     _duckSavedVolume = null;
-    svvExec(['/SetVolume', cachedSpeakerId, String(vol)]).catch(() => {});
+    execFile(SVV, ['/SetVolume', cachedSpeakerId, String(vol)], () => {});
     process.stdout.write(`[Duck] restored → ${vol}\n`);
   }
 }
@@ -5078,48 +4583,7 @@ async function executeAiTool(fnName, fnArgs, deps) {
         .filter(a => !a.hidden)
         .map(a => ({ type: a.type, params: a.params.map(p => p.kind === 'select' ? { name: p.name, options: p.options } : { name: p.name }) }));
       const dm = require('./js/deck-model.js');
-      fnResult = { ok: true, actions: catalog, stateSources: dm.DECK_STATE_SOURCES, liveSources: dm.DECK_LIVE_SOURCES, sensorMetrics: dm.DECK_SENSOR_METRICS, sliderTargets: dm.SLIDER_TARGETS };
-    } else if (fnName === 'xenon_knowledge') {
-      // Read-only grounding about Xenon itself (setup, features, troubleshooting)
-      // so app questions get answered from curated facts, not guesses.
-      fnResult = require('./ai-knowledge.js').lookup(fnArgs.query || fnArgs.topic || '');
-    } else if (fnName === 'sdk_reference') {
-      // Read-only grounding for create_widget: the code-authoritative SDK
-      // allowlists plus docs/WIDGET_SDK.md by section.
-      fnResult = await require('./ai-knowledge.js').getSdkReference(fnArgs.section || '');
-    } else if (fnName === 'marketplace_search') {
-      const out = await communityCatalog.fetchVisibleCatalog(false);
-      if (!out.ok) {
-        fnResult = { ok: false, error: 'catalog_unreachable' };
-      } else {
-        const q = String(fnArgs.query || '').toLowerCase();
-        const kind = String(fnArgs.kind || '');
-        const list = out.entries
-          .filter(e => (!kind || e.kind === kind))
-          .filter(e => !q || [e.name, e.author, e.description, e.publisher && e.publisher.handle, ...(e.tags || [])].filter(Boolean).join(' ').toLowerCase().includes(q))
-          .slice(0, 20)
-          .map(e => ({ id: e.id, kind: e.kind, name: e.name, author: (e.publisher && e.publisher.handle) || e.author || '', version: e.version || '', description: e.description || '', locked: !!e.locked }));
-        fnResult = { ok: true, results: list };
-      }
-    } else if (fnName === 'marketplace_install') {
-      // Resolve the entry's share code, then hand it to the CLIENT import flow:
-      // the user always sees the normal per-kind review dialog — never a silent
-      // apply, exactly like pasting the code by hand.
-      const out = await communityCatalog.fetchVisibleCatalog(false);
-      const entry = out.ok ? out.entries.find(e => e.id === String(fnArgs.id || '')) : null;
-      if (!entry) {
-        fnResult = { ok: false, error: 'not_found' };
-      } else if (entry.locked) {
-        fnResult = { ok: false, error: 'locked', hint: 'This entry is protected with access codes — the user needs one (usually a supporter perk) and can import it from the community gallery.' };
-      } else {
-        const code = entry.code ? { ok: true, code: entry.code } : await communityCatalog.fetchCode(entry.id);
-        if (!code.ok) {
-          fnResult = { ok: false, error: 'code_unreachable' };
-        } else {
-          clientActions.push({ action: 'marketplace_open_import', args: { code: code.code } });
-          fnResult = { ok: true, note: 'The import review dialog is now open — the user confirms what gets applied/installed there.' };
-        }
-      }
+      fnResult = { ok: true, actions: catalog, stateSources: dm.DECK_STATE_SOURCES, liveSources: dm.DECK_LIVE_SOURCES, sliderTargets: dm.SLIDER_TARGETS };
     } else if (fnName === 'open_virtual_deck') {
       fnResult = await openDeckPopupWindow(String(fnArgs.instance || ''), fnArgs.topmost !== false);
     } else if (fnName === 'guardian_report') {
@@ -5153,24 +4617,32 @@ async function executeAiTool(fnName, fnArgs, deps) {
     } else if (fnName === 'set_volume') {
       const vol = Math.max(0, Math.min(100, parseInt(fnArgs.level || 50)));
       if (cachedSpeakerId) {
-        await svvExec(['/SetVolume', cachedSpeakerId, String(vol)]);
+        await new Promise((resolve, reject) => {
+          execFile(SVV, ['/SetVolume', cachedSpeakerId, String(vol)], e => e ? reject(e) : resolve());
+        });
       }
       fnResult = { ok: true, level: vol };
     } else if (fnName === 'toggle_speaker_mute') {
       if (!cachedSpeakerId) { fnResult = { error: 'audio not ready' }; }
       else {
-        await svvExec(['/Switch', cachedSpeakerId]);
+        await new Promise((resolve, reject) => {
+          execFile(SVV, ['/Switch', cachedSpeakerId], e => e ? reject(e) : resolve());
+        });
         fnResult = { ok: true };
       }
     } else if (fnName === 'set_mic_volume') {
       const micVol = Math.max(0, Math.min(100, parseInt(fnArgs.level || 50)));
       if (!cachedMicId) { fnResult = { error: 'mic not ready' }; }
       else {
-        await svvExec(['/SetVolume', cachedMicId, String(micVol)]);
+        await new Promise((resolve, reject) => {
+          execFile(SVV, ['/SetVolume', cachedMicId, String(micVol)], e => e ? reject(e) : resolve());
+        });
         fnResult = { ok: true, level: micVol };
       }
     } else if (fnName === 'lock_pc') {
-      await lockWorkstation();
+      await new Promise((resolve, reject) => {
+        exec('rundll32.exe user32.dll,LockWorkStation', e => e ? reject(e) : resolve());
+      });
       fnResult = { ok: true };
     } else if (fnName === 'capture_screen') {
       if (latestLooksLikeClothingWeather && !latestExplicitlyWantsScreen) {
@@ -5282,37 +4754,8 @@ async function executeAiTool(fnName, fnArgs, deps) {
       fnResult = { ok: true, enabled: !!fnArgs.enabled, status: lighting.getStatus() };
     } else if (fnName === 'show_sensor') {
       const sys = await getSystemInfo().catch(() => null);
-      // One flat metric map over the assembled system payload — the same
-      // projections the Deck's live 'sensor' keys use.
-      let value = null;
-      if (sys) {
-        const p = sys.power || {};
-        const fans = Array.isArray(sys.fans) ? sys.fans : [];
-        // Same discriminator + spinning-fan preference as the Deck's live
-        // 'sensor' projection (deck-model.js sensorsFromSystem) — the AI and a
-        // Deck key bound to the same metric must report the same fan.
-        const gpuFan = fans.find(f => f && f.kind === 'gpu');
-        const cpuFan = fans.find(f => f && f.kind !== 'gpu' && Number(f.rpm) > 0) || fans.find(f => f && f.kind !== 'gpu');
-        const metrics = {
-          cpuTemp: sys.cpuTemp, gpuTemp: sys.gpuTemp, cpu: sys.cpu, gpu: sys.gpu,
-          cpuFan: cpuFan ? cpuFan.rpm : null,
-          gpuFan: gpuFan ? (gpuFan.rpm != null ? gpuFan.rpm + ' RPM' : (gpuFan.pct != null ? gpuFan.pct + '%' : null)) : null,
-          cpuWatts: p.cpu, gpuWatts: p.gpu, totalWatts: p.total, psuWatts: p.psu,
-        };
-        value = Object.prototype.hasOwnProperty.call(metrics, fnArgs.sensor) ? metrics[fnArgs.sensor] : null;
-      }
+      const value = (fnArgs.sensor === 'cpuTemp' && sys) ? sys.cpuTemp : null;
       fnResult = { sensor: fnArgs.sensor, value, lightingAvailable: lighting.getStatus().available };
-    } else if (fnName === 'get_battery_status') {
-      const bat = await batteryMonitor.getDevices().catch(() => null);
-      fnResult = bat || { devices: [], sources: { corsair: false, bluetooth: false } };
-    } else if (fnName === 'get_energy_status') {
-      const sys = await getSystemInfo().catch(() => null);
-      const ha = await buildHaState().catch(() => null);
-      fnResult = {
-        pc: (sys && sys.power) || { cpu: null, gpu: null, psu: null, total: null },
-        home: (ha && Array.isArray(ha.energy)) ? ha.energy.map(e => ({ name: e.name, value: e.state, unit: e.unit || '', deviceClass: e.deviceClass || '' })) : [],
-        homeConfigured: !!(ha && ha.configured),
-      };
     } else if (fnName === 'get_weather') {
       fnResult = await getWeather(uiLang, null);
     } else if (fnName === 'get_stock_quote') {
@@ -5808,7 +5251,7 @@ async function executeAiTool(fnName, fnArgs, deps) {
           if (!match || !match.id) {
             fnResult = { error: 'not_found', available: list.map(d => d.label || d.name).slice(0, 24) };
           } else {
-            await svvExec(['/SetDefault', match.id, 'all']);
+            await new Promise((resolve, reject) => execFile(SVV, ['/SetDefault', match.id, 'all'], e => e ? reject(e) : resolve()));
             if (kind === 'speaker') cachedSpeakerId = match.id;
             else { cachedMicId = match.id; if (isMuted) setMicMute(true); }
             fnResult = { ok: true, kind: kind === 'speaker' ? 'speaker' : 'microphone', device: match.label || match.name };
@@ -5954,7 +5397,7 @@ async function transcodeMp4BackgroundToWebm(sourcePath, targetPath) {
 
 const DashboardInstances = require('./js/dashboard-instances.js');
 
-const DASHBOARD_WIDGET_IDS = Object.freeze(['media', 'agenda', 'mic', 'audio', 'system', 'notes', 'tasks', 'calendar', 'timer', 'chat', 'deck', 'remote', 'twitch', 'obs', 'youtube', 'discord', 'spotify', 'browser', 'secondscreen', 'weather', 'smarthome', 'streamerbot', 'wavelink', 'lighting', 'notifications', 'stocks', 'football', 'news', 'claude', 'vitals', 'unifi', 'slideshow', 'fans', 'power', 'battery', 'custom']);
+const DASHBOARD_WIDGET_IDS = Object.freeze(['media', 'agenda', 'mic', 'audio', 'system', 'notes', 'tasks', 'calendar', 'timer', 'chat', 'deck', 'remote', 'twitch', 'obs', 'youtube', 'discord', 'spotify', 'browser', 'secondscreen', 'weather', 'smarthome', 'streamerbot', 'wavelink', 'lighting', 'notifications', 'stocks', 'football', 'news', 'claude', 'vitals', 'unifi', 'custom', 'digitalclock', 'lockpc']);
 const DASHBOARD_PAGE_IDS = Object.freeze(['dashboard']);
 const DASHBOARD_TAB_IDS = Object.freeze(['main', 'net']);
 const CALENDAR_TAB_IDS = Object.freeze(['calendar', 'tasks', 'timer']);
@@ -6015,11 +5458,9 @@ const DEFAULT_DASHBOARD_LAYOUT = Object.freeze({
     claude:   Object.freeze({ x: 16, y: 28, w: 8, h: 10, visible: false, page: 'dashboard' }),
     vitals:   Object.freeze({ x: 8, y: 38, w: 8, h: 8, visible: false, page: 'dashboard' }),
     unifi:    Object.freeze({ x: 8, y: 18, w: 8, h: 8, visible: false, page: 'dashboard' }),
-    slideshow: Object.freeze({ x: 0, y: 48, w: 8, h: 8, visible: false, page: 'dashboard' }),
-    fans:     Object.freeze({ x: 16, y: 38, w: 8, h: 8, visible: false, page: 'dashboard' }),
-    power:    Object.freeze({ x: 16, y: 46, w: 8, h: 8, visible: false, page: 'dashboard' }),
-    battery:  Object.freeze({ x: 0, y: 56, w: 8, h: 8, visible: false, page: 'dashboard' }),
     custom:   Object.freeze({ x: 0, y: 28, w: 8, h: 8, visible: false, page: 'dashboard' }),
+    digitalclock: Object.freeze({ x: 0, y: 0, w: 6, h: 6, visible: false, page: 'dashboard' }),
+    lockpc: Object.freeze({ x: 0, y: 0, w: 4, h: 4, visible: false, page: 'dashboard' }),
   }),
   groups: Object.freeze({
     'media-group': Object.freeze({ id: 'media-group', members: Object.freeze(['media', 'chat']), active: 'media', x: 0, y: 0, w: 8, h: 8, page: 'dashboard', seeded: true, autoTabByMedia: true }),
@@ -6081,27 +5522,15 @@ const WEATHER_FIELDS_ALL_ON = Object.freeze(
 
 const DEFAULT_HUB_SETTINGS = Object.freeze({
   appearance: 'dark',
-  autoPalette: false,
-  styleMode: 'glass', // 'glass' | 'retro' | 'comic' — dashboard style language (Pixel Retro / Comic Book skins)
+  styleMode: 'glass', // 'glass' | 'retro' — dashboard style language (Pixel Retro-gaming skin)
   retroScanlines: true, // retro-only CRT scanline overlay sub-toggle
   accent: '#1ed760',
   dynamicAlbumTheme: true, // tint the accent from the now-playing album art
   background: '#070808',
-  surface: null,
-  surfaceAlt: null,
-  controlColor: null,
   text: '#f0f3f1',
-  accentText: null,
-  successColor: null,
-  warningColor: null,
-  dangerColor: null,
-  infoColor: null,
-  contrastGuard: true,
   panelAlpha: 0.94,
   bgDim: 0.48,
   bgBlur: 0,
-  idleAnimationPause: true, // pause ambient FX + decorative loops when idle (client-applied)
-  hybridGpuAnimationPause: true, // freeze ambient FX + animated bg + Deck decor on a hybrid-GPU native session (client-applied)
   // Extended theme tokens (full Aspetto editor). Defaults reproduce the stock
   // Liquid Glass look; the client applies them (glass-only). Mirror of settings.js.
   uiRoundness: 1,
@@ -6118,7 +5547,6 @@ const DEFAULT_HUB_SETTINGS = Object.freeze({
   ambientMode: Object.freeze({ enabled: true, idleMinutes: 0, sceneId: 'builtin' }),
   // Native canvas Ambient scenes (client-owned, like customThemes).
   ambientScenes: Object.freeze([]),
-  contentInstalls: Object.freeze([]),
   weather: Object.freeze({ mode: 'auto', city: '', provider: 'auto', refreshMin: 30, forecastDays: 3, tile: Object.freeze({ metrics: true, hourly: true, forecast: true, fields: WEATHER_FIELDS_ALL_ON }) }),
   tempUnit: 'c', // 'c' | 'f' — weather temperature display unit
   clockFormat: 'auto', // 'auto' | '12' | '24' — auto follows the UI language
@@ -6159,18 +5587,6 @@ const DEFAULT_HUB_SETTINGS = Object.freeze({
   // intent (default on); the actual scheduled task is registered/removed by
   // /startup/auto-open and only ever for real-browser use, never Xeneon Edge.
   autoOpenBrowser: true,
-  // Anonymous version ping — ON by default for installs made from v4.8.0 onwards;
-  // the switch is in Settings → Generale → Aggiornamenti. Sends only {version, os}
-  // on the update check the app already makes; never the install id. See
-  // server/version-ping.js and docs/privacy.html.
-  //
-  // These defaults are read ONLY when settings.json does not exist yet (see the
-  // `|| { ...DEFAULT_HUB_SETTINGS }` fallbacks), so this reaches a fresh install
-  // and nothing else. `normalizeHubSettings` deliberately keeps the strict
-  // `=== true` test, which means an existing install whose blob predates the key
-  // stays OFF instead of being switched on by an update — it was documented to
-  // those users as off-unless-you-choose. Do not relax that test to `!== false`.
-  versionPing: true,
   // Opt-in ad-blocker for the Browser tile (Settings → Browser). OFF by default;
   // when on, the server loads an unpacked uBOL MV3 extension into the tile's Edge.
   browserAdblock: false,
@@ -6243,7 +5659,7 @@ const DEFAULT_HUB_SETTINGS = Object.freeze({
   // Static premium background (0 animations). style: none|nebulosa|prisma|halo.
   bgStatic: Object.freeze({ style: 'none', intensity: 70 }),
   // Code-defined animated background (sandboxed iframe on the client). Off by default.
-  bgCustom: Object.freeze({ enabled: false, name: '', code: '', assets: Object.freeze({}), fps: 30 }),
+  bgCustom: Object.freeze({ enabled: false, name: '', code: '', assets: Object.freeze({}) }),
   lighting: Object.freeze({
     enabled: false,            // master OFF by default — explicit opt-in, zero cost
     brightness: 1.0,
@@ -6466,25 +5882,12 @@ function normalizeBgCustom(value) {
     name: typeof source.name === 'string' ? source.name.trim().slice(0, 60) : '',
     code,
     assets: sanitizeBgAssets(source.assets),
-    // Frame-rate cap (paints per second) — rule owner is custom-bg.js, exactly
-    // like the assets above, so client/server/sandbox can never drift.
-    fps: sanitizeBgFps(source.fps),
   };
   // Redistribution marker: set when the background arrived via a share code, so
   // exports can be limited to the user's own creations. Cleared client-side when
   // the user replaces the code with their own.
   if (source.imported === true && code) out.imported = true;
-  if (out.imported && contentInstalls.INSTALL_ID_RE.test(String(source.installId || ''))) {
-    out.installId = String(source.installId);
-  }
   return out;
-}
-
-// Slideshow widget config. Rules (MIME allowlist + caps + interval clamp + fit)
-// are owned by js/slideshow-widget.js and shared with the client, so the two can
-// never drift — exactly like sanitizeBgAssets above.
-function normalizeSlideshow(value) {
-  return sanitizeSlideshow(value);
 }
 
 function normalizeBgGrid(value) {
@@ -6567,7 +5970,6 @@ function normalizeDashboardPages(value) {
     const page = { id, name: String(p.name == null ? '' : p.name).trim().slice(0, 40) };
     if (p.nameKey) page.nameKey = String(p.nameKey).slice(0, 64);
     if (p.imported === true) page.imported = true;   // arrived via a shared preset → not re-exportable
-    if (page.imported && contentInstalls.INSTALL_ID_RE.test(String(p.installId || ''))) page.installId = String(p.installId);
     out.push(page);
   });
   return out.length ? out.slice(0, DASHBOARD_PAGES_MAX) : seed;
@@ -6938,7 +6340,7 @@ function normalizeTopbarRails(value) {
 // flags. Rebuild from the canonical id set (drop unknown/dupes, append missing
 // in default order) — never spread untrusted input. Migrates the earlier
 // {date,weather} booleans onto their items when `items` is absent.
-const TOPBAR_ISLAND_IDS = ['time', 'date', 'weather', 'vitals', 'dots', 'badges', 'claude'];
+const TOPBAR_ISLAND_IDS = ['time', 'date', 'weather', 'vitals', 'dots'];
 function normalizeTopbarClock(value) {
   const v = value && typeof value === 'object' ? value : {};
   const align = ['center', 'left', 'right'].includes(v.align) ? v.align : 'center';
@@ -6997,8 +6399,7 @@ function normalizeHubSettings(value) {
   const resetLayout = layoutVersion < DASHBOARD_LAYOUT_VERSION;
   return {
     appearance: ['light', 'dark', 'auto'].includes(source.appearance) ? source.appearance : DEFAULT_HUB_SETTINGS.appearance,
-    autoPalette: source.autoPalette === true || (source.autoPalette == null && source.appearance === 'auto'),
-    styleMode: ['glass', 'retro', 'comic'].includes(source.styleMode) ? source.styleMode : 'glass',
+    styleMode: source.styleMode === 'retro' ? 'retro' : 'glass',
     retroScanlines: source.retroScanlines !== false,
     accent: normalizeHex(source.accent, DEFAULT_HUB_SETTINGS.accent),
     // Album-art accent toggle. Must be round-tripped here (mirrors the client's
@@ -7006,25 +6407,10 @@ function normalizeHubSettings(value) {
     // so the feature re-enabled itself on every restart. Default ON via !== false.
     dynamicAlbumTheme: source.dynamicAlbumTheme !== false,
     background: normalizeHex(source.background, DEFAULT_HUB_SETTINGS.background),
-    surface: normalizeHex(source.surface, null),
-    surfaceAlt: normalizeHex(source.surfaceAlt, null),
-    controlColor: normalizeHex(source.controlColor, null),
     text: normalizeHex(source.text, DEFAULT_HUB_SETTINGS.text),
-    accentText: normalizeHex(source.accentText, null),
-    successColor: normalizeHex(source.successColor, null),
-    warningColor: normalizeHex(source.warningColor, null),
-    dangerColor: normalizeHex(source.dangerColor, null),
-    infoColor: normalizeHex(source.infoColor, null),
-    // Dual-palette theme ({ light, dark }). Both sides persist the field, so both
-    // rebuild it through the same engine — otherwise a restart, another surface or
-    // a backup restore would strip or corrupt the pair.
-    paletteVariants: themePalette.normalizeVariants(source.paletteVariants),
-    contrastGuard: source.contrastGuard !== false,
     panelAlpha: clampNumber(source.panelAlpha, SETTINGS_MIN_PANEL_ALPHA, 1, DEFAULT_HUB_SETTINGS.panelAlpha),
     bgDim: clampNumber(source.bgDim, 0.05, 0.9, DEFAULT_HUB_SETTINGS.bgDim),
     bgBlur: clampNumber(source.bgBlur, 0, 24, DEFAULT_HUB_SETTINGS.bgBlur),
-    idleAnimationPause: source.idleAnimationPause !== false,
-    hybridGpuAnimationPause: source.hybridGpuAnimationPause !== false,
     uiRoundness: clampNumber(source.uiRoundness, 0, 2, DEFAULT_HUB_SETTINGS.uiRoundness),
     glassBlur: clampNumber(source.glassBlur, 0, 40, DEFAULT_HUB_SETTINGS.glassBlur),
     glassSaturate: clampNumber(source.glassSaturate, 100, 220, DEFAULT_HUB_SETTINGS.glassSaturate),
@@ -7039,7 +6425,7 @@ function normalizeHubSettings(value) {
     weather: normalizeSettingsWeather(source.weather),
     tempUnit: source.tempUnit === 'f' ? 'f' : 'c',
     clockFormat: ['auto', '12', '24'].includes(source.clockFormat) ? source.clockFormat : 'auto',
-    topbarStyle: source.topbarStyle === 'minimal' ? 'minimal' : 'full',
+    topbarStyle: source.topbarStyle === 'minimal' ? 'minimal' : (source.topbarStyle === 'hidden' ? 'hidden' : 'full'),
     topbarRails: normalizeTopbarRails(source.topbarRails),
     topbarRailsAutoHide: source.topbarRailsAutoHide !== false,
     topbarClock: normalizeTopbarClock(source.topbarClock),
@@ -7049,7 +6435,6 @@ function normalizeHubSettings(value) {
     nativeZoom: clampNumber(source.nativeZoom, 0.6, 1.6, DEFAULT_HUB_SETTINGS.nativeZoom),
     hideOnRdp: source.hideOnRdp === true,
     autoOpenBrowser: source.autoOpenBrowser !== false,
-    versionPing: source.versionPing === true,
     browserAdblock: source.browserAdblock === true,
     dashboardLayout: resetLayout
       ? cloneDashboardLayout(DEFAULT_DASHBOARD_LAYOUT)
@@ -7064,7 +6449,6 @@ function normalizeHubSettings(value) {
     // so they survive a restart instead of being stripped.
     customThemes: sanitizeCustomThemes(source.customThemes),
     ambientScenes: sanitizeAmbientScenes(source.ambientScenes),
-    contentInstalls: contentInstalls.normalizeContentInstalls(source.contentInstalls),
     geminiApiKey: String(source.geminiApiKey || '').trim().slice(0, 200),
     obsHost: String(source.obsHost || '').trim().slice(0, 200),
     obsPort: Math.max(1, Math.min(65535, parseInt(source.obsPort, 10) || 4455)),
@@ -7104,9 +6488,6 @@ function normalizeHubSettings(value) {
 
     aiFeatures: normalizeServerAiFeatures(source.aiFeatures),
     sensorHistory: normalizeSensorHistory(source.sensorHistory),
-    // User fan names for the Fans widget ("mb|Fan #3" → "Radiatore alto").
-    // Client-owned but flat enough to validate explicitly at this boundary.
-    fanLabels: normalizeServerFanLabels(source.fanLabels),
     proactive: normalizeProactive(source.proactive),
     notifications: normalizeNotifications(source.notifications),
     vitals: normalizeVitals(source.vitals),
@@ -7117,7 +6498,6 @@ function normalizeHubSettings(value) {
     bgGrid: normalizeBgGrid(source.bgGrid),
     bgStatic: normalizeBgStatic(source.bgStatic),
     bgCustom: normalizeBgCustom(source.bgCustom),
-    slideshow: normalizeSlideshow(source.slideshow),
     lighting: normalizeLighting(source.lighting),
     calendarFeeds: icsFeeds.normalizeCalendarFeeds(source.calendarFeeds, CALENDAR_FEED_PALETTE),
     stocks: stocks.normalizeStocks(source.stocks),
@@ -7134,17 +6514,12 @@ function normalizeHubSettings(value) {
     // Razer Chroma / Elgato Wave Link — local hardware SDKs, opt-in (no secrets,
     // just an enable flag; Wave Link optionally pins a port, 0 = auto-scan).
     chroma: { enabled: !!(source.chroma && source.chroma.enabled === true) },
-    // SignalRGB scene switcher — opt-in enable flag (Windows-only; no secrets).
-    signalrgb: { enabled: !!(source.signalrgb && source.signalrgb.enabled === true) },
     wavelink: normalizeWaveLinkSettings(source.wavelink),
     remoteControl: normalizeRemoteControl(source.remoteControl),
     // Client-managed settings (the client owns their full schema and re-validates
     // on load): round-trip them so they survive a server restart instead of being
     // stripped. A bounded passthrough keeps settings.json safe.
     gameMode: typeof source.gameMode === 'boolean' ? source.gameMode : true,
-    // Safe mode: temporarily disables third-party widgets and custom theming
-    // (nothing is uninstalled). Client-enforced; persisted so it survives restarts.
-    safeMode: source.safeMode === true,
     performance: sanitizeServerPassthrough(source.performance),
     // Smart context profiles (client-owned schema; the client re-validates on load).
     contextProfiles: sanitizeServerPassthrough(source.contextProfiles),
@@ -7165,23 +6540,6 @@ function normalizeHubSettings(value) {
     // user's choice survives a browser-storage reset (e.g. a Windows restart).
     language: WEATHER_LANGS.has(source.language) ? source.language : '',
   };
-}
-
-// Mirror of the client's normalizeFanLabels (settings.js): explicit bounded
-// rebuild of the flat { "<kind>|<sensor name>": "label" } rename map.
-function normalizeServerFanLabels(value) {
-  const v = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
-  const out = {};
-  let n = 0;
-  for (const key of Object.keys(v)) {
-    if (n >= 64) break;
-    if (typeof key !== 'string' || key.length > 60 || !key.includes('|')) continue;
-    const label = typeof v[key] === 'string' ? v[key].trim().slice(0, 32) : '';
-    if (!label) continue;
-    out[key] = label;
-    n++;
-  }
-  return out;
 }
 
 function normalizeServerBrowserTiles(value) {
@@ -7206,20 +6564,15 @@ function normalizeServerBrowserTiles(value) {
 // multi-tab shape here (keeping only { url }) wiped every tab on a settings save.
 // URLs are re-validated by the relay before navigating.
 function normalizeServerBrowserTileEntry(entry) {
-  // chromeHidden (toolbar hidden) is a per-tile UI pref that MUST round-trip so a
-  // "hide toolbar" set on one surface syncs to the others (this is the authoritative
-  // copy other surfaces hydrate). It was dropped here, so the Edge kept its toolbar
-  // out of step with the browser (GitHub #101).
-  const chromeHidden = !!entry.chromeHidden;
   if (Array.isArray(entry.tabs)) {
     const tabs = entry.tabs.slice(0, 6).map((tb) => ({ url: String((tb && tb.url) || '').slice(0, 2048) }));
     if (!tabs.length) return null;
-    if (tabs.length === 1 && !tabs[0].url && !chromeHidden) return null;
+    if (tabs.length === 1 && !tabs[0].url) return null;
     const active = Math.max(0, Math.min(tabs.length - 1, parseInt(entry.active, 10) || 0));
-    return { tabs, active, chromeHidden };
+    return { tabs, active };
   }
   const url = String(entry.url || '').slice(0, 2048);
-  return (url || chromeHidden) ? { url, chromeHidden } : null;
+  return url ? { url } : null;
 }
 
 function normalizeServerBrowserFavorites(value) {
@@ -7311,9 +6664,6 @@ function sanitizeCustomThemes(value) {
             name: typeof cb.name === 'string' ? cb.name : '',
             code: typeof cb.code === 'string' ? cb.code : '',
             assets: {},
-            fps: sanitizeBgFps(cb.fps),
-            ...(cb.imported === true ? { imported: true } : {}),
-            ...(contentInstalls.INSTALL_ID_RE.test(String(cb.installId || '')) ? { installId: String(cb.installId) } : {}),
           },
         };
       }
@@ -7460,26 +6810,7 @@ async function writeHubSettings(settings) {
   // windowed so a just-uploaded asset isn't swept before its layout save lands).
   // Saved presets count as references too — inserting one must still find its images.
   cleanupUnreferencedTileAssets(safe.dashboardLayout, safe.dashboardPresets);
-  // Slideshow images are disk-backed uploads too, referenced from safe.slideshow.
-  cleanupUnreferencedSlideshowAssets(safe.slideshow);
-  // A folder-source slideshow keeps its enumeration in memory; pointing the setting
-  // at a different folder must show the new count now, not up to a TTL later.
-  slideshowFolder.invalidate();
-  _slideshowDirCache = (safe.slideshow && typeof safe.slideshow.folder === 'string') ? safe.slideshow.folder : '';
   return safe;
-}
-
-// The slideshow tile requests /slideshow/file every few seconds per surface, and
-// each request only needs ONE string from settings. Re-reading + re-normalizing
-// the whole settings blob per image was steady synchronous event-loop work on
-// the same loop that serves SSE. The cache is refreshed on every settings write
-// above (the sole writer), so it can never serve a stale folder.
-let _slideshowDirCache = null;   // '' = no folder configured; null = not loaded yet
-async function getSlideshowDir() {
-  if (_slideshowDirCache !== null) return _slideshowDirCache;
-  const s = (await readHubSettings().catch(() => null)) || {};
-  _slideshowDirCache = (s.slideshow && typeof s.slideshow.folder === 'string') ? s.slideshow.folder : '';
-  return _slideshowDirCache;
 }
 
 // ── settings store: serialized read-modify-write ────────────────────────────
@@ -7946,11 +7277,6 @@ const remoteControl = createRemoteControl({
 // assignment is immediately visible to subsequent deckRegistry.run() calls.
 deckRegistryDeps.remote = remoteControl;
 
-// Self-update (safe two-step): prepare downloads+validates a new release into
-// DATA_DIR without touching the live install; apply hands off to an external
-// elevated applier. Disabled on a git checkout.
-const selfUpdate = createSelfUpdate({ root: path.join(__dirname, '..'), dataDir: DATA_DIR });
-
 // Guardian — opt-in hardware-health history. The interval only does real work
 // while the user has enabled the feature in Settings → Funzioni AI; collection
 // is local and free, the AI reads the digest via the guardian_report tool.
@@ -8218,7 +7544,7 @@ async function refreshDiscordWatch() {
 // on the default port: http://127.0.0.1:3030/stream/spotify/callback.
 function spotifyRedirectUri(req) {
   const host = String((req && req.headers && req.headers.host) || '').trim();
-  const port = (host.match(/:(\d+)$/) || [])[1] || '3030';
+  const port = (host.match(/:(\d+)$/) || [])[1] || String(PORT);
   return 'http://127.0.0.1:' + port + '/stream/spotify/callback';
 }
 
@@ -8849,54 +8175,6 @@ let _claudeCache = { data: null, sig: '', refreshedAt: 0 };
 let _claudeRefreshing = false;
 let _claudeLastFetch = 0;
 
-// ── the live bridge ──────────────────────────────────────────────────────────
-// Where the transcript reader above infers activity from file mtimes, the bridge
-// is told: Claude Code itself POSTs its statusline payload and its lifecycle
-// hooks here (see claude-link.js for how that config is installed). It supplies
-// the two things the filesystem cannot — the real subscription quota, and a
-// blocking permission request the user answers from the touchscreen.
-const _claudeBridge = claudeBridge.createBridge({ onChange: () => _claudeBridgeChanged() });
-let _claudeBridgeToken = '';        // resolved once at boot from DATA_DIR
-let _claudeBridgePushTimer = null;
-
-// Runs the dashboard starts itself. It shares the bridge's repaint throttle
-// because a run and the permission requests it triggers are one story on screen.
-// The runs go through Claude Code's NORMAL permission mode, so every tool call
-// comes back through the bridge as a card the user answers here.
-// Files handed to a run from the touchscreen. They live under DATA_DIR, which is
-// never HTTP-reachable; only their path travels, and only into the prompt.
-const _claudeAttach = claudeAttach.createAttachments({ dir: path.join(DATA_DIR, 'claude-attach') });
-
-const _claudeRunner = claudeRun.createRunner({
-  projectsDir: () => claudeUsage.resolveProjectsDir(),
-  onChange: () => _claudeBridgeChanged(),
-});
-
-// Bridge-driven repaints are throttled (a busy session fires Pre/PostToolUse per
-// tool call) but NOT gated on the widget being on the dashboard the way the
-// filesystem scan is: a pending approval must reach the fullscreen overlay even
-// when the user never added the tile, and a push costs no disk I/O.
-function _claudeBridgeChanged() {
-  if (_claudeBridgePushTimer || sseClients.size === 0) return;
-  _claudeBridgePushTimer = setTimeout(() => {
-    _claudeBridgePushTimer = null;
-    try { _claudeBroadcast(); } catch { /* a repaint must never break ingest */ }
-  }, 300);
-  if (typeof _claudeBridgePushTimer.unref === 'function') _claudeBridgePushTimer.unref();
-}
-
-// Constant-time compare so the token can't be probed byte-by-byte.
-function _claudeBridgeAuth(req) {
-  const got = String(req.headers['x-xenon-bridge'] || '');
-  if (!_claudeBridgeToken || got.length !== _claudeBridgeToken.length) return false;
-  try { return crypto.timingSafeEqual(Buffer.from(got), Buffer.from(_claudeBridgeToken)); }
-  catch { return false; }
-}
-
-// Resolve (or mint) the bridge token once at boot. Until it lands, both ingest
-// endpoints reject — which is the safe direction, and the window is a few ms.
-claudeLink.ensureToken(DATA_DIR).then((t) => { _claudeBridgeToken = t; }).catch(() => {});
-
 function _claudeSettings() {
   const s = _serverHubSettings && _serverHubSettings.claude;
   return (s && typeof s === 'object') ? s : claudeUsage.DEFAULT_CLAUDE;
@@ -8909,13 +8187,6 @@ function _claudePayload(usage) {
   const cfg = _claudeSettings();
   return {
     usage,
-    // Live state straight from Claude Code (quota, sessions, pending approvals).
-    // Null-safe for every consumer: the widget falls back to the transcript
-    // aggregate whenever the user hasn't linked Claude Code yet.
-    live: _claudeBridge.snapshot(),
-    // Runs the dashboard started itself, so the tile can show progress and offer
-    // a stop. Empty for every user who never uses the feature.
-    runs: _claudeRunner.snapshot(),
     budget: {
       weekly: claudeUsage.effectiveWeeklyBudget(cfg),
       plan: cfg.plan,
@@ -8926,43 +8197,19 @@ function _claudePayload(usage) {
   };
 }
 
-// Every read path must rebuild the live block rather than serve the copy stored
-// in the cache: bridge changes are only broadcast while an SSE client is
-// connected, so the cached `live` can be arbitrarily old. Serving it would let a
-// dashboard seed itself with an empty approvals list while Claude Code is
-// actually blocked waiting for a tap.
-function _claudeFresh() {
-  return _claudePayload(_claudeCache.data ? _claudeCache.data.usage : null);
-}
-
-// Single exit point for both feeds. `usage` defaults to whatever the last
-// filesystem scan produced, so a bridge-only change (a tool call, an approval)
-// repaints without re-reading any transcript.
-function _claudeBroadcast(usage) {
-  const u = usage !== undefined ? usage : (_claudeCache.data ? _claudeCache.data.usage : null);
-  const payload = _claudePayload(u);
-  // Change detection folds in the budget so a settings edit repaints too, the
-  // bridge signature so live state does as well — not just token activity — and
-  // the runs, without which a run the dashboard just started would sit in the
-  // payload and never be pushed: nothing else about the payload changes when a
-  // run appears, so the broadcast was suppressed and the tile showed nothing.
-  // Elapsed time is deliberately NOT in the signature; a still-running run must
-  // not force a repaint every tick.
-  const runSig = payload.runs.map(r => `${r.id}:${r.state}:${r.output.length}`).join(',');
-  const fullSig = `${u ? u.sig : ''}|${payload.budget.weekly}|${payload.budget.plan}|${payload.live.sig}|${runSig}`;
-  const changed = fullSig !== _claudeCache.sig;
-  _claudeCache = { data: payload, sig: fullSig, refreshedAt: payload.refreshedAt };
-  if (changed) broadcastSSE('claude', payload);
-  return payload;
-}
-
 async function refreshClaude() {
   if (_claudeRefreshing) return _claudeCache;
   _claudeRefreshing = true;
   _claudeLastFetch = Date.now();
   try {
     const usage = await _claudeReader.getUsage(Date.now());
-    _claudeBroadcast(usage);
+    const payload = _claudePayload(usage);
+    // Change detection folds in the budget so a settings edit repaints too, not
+    // just new token activity.
+    const fullSig = `${usage.sig}|${payload.budget.weekly}|${payload.budget.plan}`;
+    const changed = fullSig !== _claudeCache.sig;
+    _claudeCache = { data: payload, sig: fullSig, refreshedAt: payload.refreshedAt };
+    if (changed) broadcastSSE('claude', payload);
   } catch { /* keep last good cache */ }
   finally { _claudeRefreshing = false; }
   return _claudeCache;
@@ -8986,8 +8233,7 @@ setInterval(() => {
 // level, so DNS-rebinding / Host-spoofing attacks from non-loopback IPs are blocked.
 const LOOPBACK_IPS = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const ALLOWED_HOSTS = new Set([
-  '127.0.0.1:' + PORT, 'localhost:' + PORT, '[::1]:' + PORT,
-  '127.0.0.1:3030', 'localhost:3030', '[::1]:3030',
+  `127.0.0.1:${PORT}`, `localhost:${PORT}`, `[::1]:${PORT}`,
   '127.0.0.1', 'localhost', '[::1]',
 ]);
 
@@ -9011,10 +8257,6 @@ function isJsonpAllowed(pathname) {
 // sends no Origin, so the loopback/Origin checks below can't catch it. They are
 // guarded by the Sec-Fetch-Site check in the request handler.
 const CSRF_MUTATION_PATHS = new Set([
-  // Raises a UAC prompt and changes the startup task's run level. POST-only, but
-  // guarded here too: a cross-site drive-by must not be able to make the local
-  // server throw an administrator prompt at the user.
-  '/system/enable-sensors',
   '/toggle', '/mic/volume', '/volume/set', '/speaker/mute',
   '/audio/app/volume', '/audio/app/mute',
   // The iCUE widget saves notes via GET (?save=1&data=) over JSONP <script>. That
@@ -9022,53 +8264,129 @@ const CSRF_MUTATION_PATHS = new Set([
   // with one note — so it must be Sec-Fetch-Site-guarded like the other controls.
   '/notes',
   '/media/source', '/media/playpause', '/media/next', '/media/previous',
-  // GET but not purely read-only: ?refresh=1 busts the catalog TTL cache and
-  // forces an outbound fetch (throttled to 1/min). Guarded here so a cross-site
-  // <img>/<script> drive-by can't make the local server hit the network.
-  '/api/community/catalog',
-  // Same property, worse economics: every cache-missed id is an outbound HTTPS
-  // request for codes/<id>.txt with no refresh throttle — a cross-site <img>
-  // loop over ids would turn the local server into a request pump without this.
-  '/api/community/code',
-  // POST-only, but it triggers an outbound request to the supporter hub AND a
-  // successful call consumes one of the code's device activations — a cross-site
-  // drive-by (or a sandboxed iframe posting with Origin: null) must not be able
-  // to burn a user's activations or pump the hub.
-  '/api/community/redeem',
-  // Automatic limited stock is a read, but a cache miss reaches the Hub.
-  '/api/community/limited-status',
-  // Ratings: the GET's cache miss triggers an outbound hub fetch (same rationale
-  // as /api/community/catalog); the POST casts a vote under THIS install's id —
-  // a drive-by must be able to do neither.
-  '/api/community/ratings',
-  '/api/community/rate',
-  // POST-only pack installs (the 'icons' / 'sounds' preset kinds). Belt-and-
-  // suspenders like /api/community/redeem: an Origin:null frame must not be
-  // able to write a pack folder behind the user's back — installs go through
-  // the import dialog.
-  '/icon-pack',
-  '/sound-pack',
-  // Downloads a native DLL from an external release and drops it where the
-  // server will later load it as code. A drive-by page must not be able to start
-  // that: the fetch is pinned and hash-checked, but the decision to run it is the
-  // user's. POST-only already; listed so an Origin:null frame is refused too.
-  '/api/lighting/sdk-install',
-  // Claude Code bridge. The two ingest paths are POSTed by the `claude` process
-  // itself (which sends no Sec-Fetch-Site, so this never blocks them) and are
-  // additionally token-gated; listing them stops a browser page from POSTing
-  // fabricated sessions or, worse, fabricated permission requests at the
-  // touchscreen. /decide answers a real one and /link writes Claude Code's own
-  // settings.json — neither may ever be reachable from a drive-by or from an
-  // Origin:null sandboxed iframe.
-  '/api/claude/event',
-  '/api/claude/permission',
-  '/api/claude/decide',
-  '/api/claude/link',
-  '/api/claude/unlink',
-  '/api/claude/run',
-  '/api/claude/run/stop',
-  '/api/claude/attach',
 ]);
+
+async function scanSignalRgbEffects() {
+  const localAppData = process.env.LOCALAPPDATA;
+  if (!localAppData) return [];
+
+  const list = [];
+  const processedNames = new Set();
+
+  const extractTitle = (filePath) => {
+    try {
+      const fd = fs.openSync(filePath, 'r');
+      const buffer = Buffer.alloc(8192);
+      const bytesRead = fs.readSync(fd, buffer, 0, 8192, 0);
+      fs.closeSync(fd);
+      const content = buffer.toString('utf8', 0, bytesRead);
+      const m = content.match(/<title>\s*([^<]+)\s*<\/title>/i);
+      return m ? m[1].trim() : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const scanDir = (dir, type) => {
+    if (!fs.existsSync(dir)) return;
+    const files = [];
+    const findHtml = (d) => {
+      let entries;
+      try {
+        entries = fs.readdirSync(d, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const entry of entries) {
+        const fullPath = path.join(d, entry.name);
+        if (entry.isDirectory()) {
+          findHtml(fullPath);
+        } else if (entry.isFile() && entry.name.toLowerCase().endsWith('.html')) {
+          files.push(fullPath);
+        }
+      }
+    };
+    findHtml(dir);
+
+    for (const file of files) {
+      const effectName = extractTitle(file);
+      if (effectName && !processedNames.has(effectName)) {
+        processedNames.add(effectName);
+        list.push({
+          value: effectName,
+          label: effectName + ' (' + type + ')'
+        });
+      }
+    }
+  };
+
+  const vortxDir = path.join(localAppData, 'VortxEngine');
+  if (fs.existsSync(vortxDir)) {
+    let files;
+    try {
+      files = fs.readdirSync(vortxDir);
+    } catch {}
+    if (files) {
+      const appDirs = files.filter(f => f.startsWith('app-') && fs.statSync(path.join(vortxDir, f)).isDirectory());
+      appDirs.sort((a, b) => b.localeCompare(a));
+      if (appDirs.length > 0) {
+        const builtInDir = path.join(vortxDir, appDirs[0], 'Signal-x64', 'effects');
+        scanDir(builtInDir, 'Built-in');
+      }
+    }
+  }
+
+  const home = os.homedir();
+  const docsDir = path.join(home, 'Documents', 'WhirlwindFX', 'Effects');
+  if (fs.existsSync(docsDir)) {
+    scanDir(docsDir, 'Custom');
+  } else {
+    const oneDriveDocsDir = path.join(home, 'OneDrive', 'Documents', 'WhirlwindFX', 'Effects');
+    if (fs.existsSync(oneDriveDocsDir)) {
+      scanDir(oneDriveDocsDir, 'Custom');
+    }
+  }
+
+  const localCacheDir = path.join(localAppData, 'WhirlwindFX', 'SignalRgb', 'cache', 'effects');
+  if (fs.existsSync(localCacheDir)) {
+    scanDir(localCacheDir, 'Downloaded');
+  }
+
+  const roamingAppData = process.env.APPDATA;
+  if (roamingAppData) {
+    const roamingCacheDir = path.join(roamingAppData, 'WhirlwindFX', 'SignalRgb', 'cache', 'effects');
+    if (fs.existsSync(roamingCacheDir)) {
+      scanDir(roamingCacheDir, 'Downloaded');
+    }
+  }
+
+  list.sort((a, b) => a.value.localeCompare(b.value));
+  return list;
+}
+
+async function scanSignalRgbLayouts() {
+  const list = [];
+  try {
+    const stdout = await new Promise((resolve) => {
+      exec('reg query "HKCU\\Software\\WhirlwindFX\\SignalRgb\\layouts"', { windowsHide: true }, (err, stdout) => {
+        if (err) resolve('');
+        else resolve(stdout);
+      });
+    });
+
+    const prefix = 'HKEY_CURRENT_USER\\Software\\WhirlwindFX\\SignalRgb\\layouts\\';
+    for (const line of stdout.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (trimmed.startsWith(prefix) && trimmed.length > prefix.length) {
+        const layoutName = trimmed.substring(prefix.length);
+        list.push({ value: layoutName, label: layoutName });
+      }
+    }
+  } catch (e) {}
+
+  list.sort((a, b) => a.value.localeCompare(b.value));
+  return list;
+}
 
 function isAllowedRequest(req) {
   // Layer 1: TCP source IP must be loopback (blocks LAN spoofing regardless of Host)
@@ -9517,22 +8835,9 @@ const server = http.createServer(async (req, res) => {
   // accepts `Origin: null` (Qt WebEngine) — so a hostile page's sandboxed iframe
   // (opaque origin → Origin: null) could otherwise reach them. Prefix match:
   // /sdk/hook carries a /<pkg>/<id> tail. Loopback tools send no Sec-Fetch-Site.
-  const isSdkSensitive = reqPath === '/sdk/fetch' || reqPath.startsWith('/sdk/hook/') || reqPath === '/sdk/handler-ack' || reqPath === '/sdk/deck-states' || reqPath === '/sdk/store' || reqPath === '/sdk/secret';
-  // Pack DELETE carries a /<id> tail (not an exact CSRF_MUTATION_PATHS entry),
-  // so guard it by prefix — the same belt-and-suspenders the POST installs get,
-  // so an Origin:null iframe can never remove a user's installed packs even if
-  // the CORS method allowlist ever widens.
-  const isPackMutation = req.method === 'DELETE' && (reqPath.startsWith('/icon-pack/') || reqPath.startsWith('/sound-pack/'));
-  // A top-level NAVIGATION to any of these has no legitimate caller: every one is
-  // a fetch/JSONP/POST endpoint, never a page a browser should land on. The
-  // Sec-Fetch-Site layer alone misses that shape, because a browser-INITIATED
-  // navigation stamps `none` rather than `cross-site` — which is exactly what a
-  // CDP-driven navigate sends, so the embedded browser tile could otherwise be
-  // pointed at every GET mutator above (`/notes?save=` replaces the whole notes
-  // store). Absent header = non-browser caller, still allowed.
-  const isTopLevelNav = String(req.headers['sec-fetch-mode'] || '').toLowerCase() === 'navigate';
-  if ((CSRF_MUTATION_PATHS.has(reqPath) || isSdkSensitive || isPackMutation) &&
-      (String(req.headers['sec-fetch-site'] || '').toLowerCase() === 'cross-site' || isTopLevelNav)) {
+  const isSdkSensitive = reqPath === '/sdk/fetch' || reqPath.startsWith('/sdk/hook/') || reqPath === '/sdk/handler-ack' || reqPath === '/sdk/deck-states';
+  if ((CSRF_MUTATION_PATHS.has(reqPath) || isSdkSensitive) &&
+      String(req.headers['sec-fetch-site'] || '').toLowerCase() === 'cross-site') {
     res.writeHead(403, { 'Content-Type': 'text/plain' });
     res.end('Forbidden');
     return;
@@ -9608,24 +8913,6 @@ const server = http.createServer(async (req, res) => {
   } else if (reqPath === '/system' && req.method === 'GET') {
     try   { json(await getSystemInfo()); }
     catch (e) { err500(e.message); }
-
-  } else if (reqPath === '/api/battery' && req.method === 'GET') {
-    // Read-only seed for the battery widget / deck editor (SSE 'battery'
-    // pushes updates afterwards). Never a JSONP candidate.
-    try   { json(await batteryMonitor.getDevices()); }
-    catch (e) { err500(e.message); }
-
-  } else if (reqPath === '/system/enable-sensors' && req.method === 'POST') {
-    // One-tap repair for `sensorAccess: 'needs_admin'`: raise the startup task to
-    // RunLevel Highest through a UAC prompt, so LHM can load its kernel driver and
-    // CPU temperature / fan RPM / CPU watts start working. Fixed argv, no request
-    // value ever reaches a command line; the UAC prompt is the real gate, so the
-    // worst a drive-by achieves is a prompt the user declines. POST-only, never
-    // JSONP, and listed in CSRF_MUTATION_PATHS.
-    try {
-      const out = await runPowerShellScript(ENABLE_SENSORS_SCRIPT, [], 120000);
-      json(out && typeof out === 'object' ? out : { ok: false, status: 'failed', message: 'no result' });
-    } catch (e) { json({ ok: false, status: 'failed', message: e.message }); }
 
   } else if (reqPath === '/network' && req.method === 'GET') {
     try   { json(await getNetworkInfo()); }
@@ -9826,7 +9113,7 @@ const server = http.createServer(async (req, res) => {
         // user never learns it was Bit. Falls back to an immediate lock if the
         // client sent no text (older dashboards).
         if (text) spawnNag(['-AllScreens']);
-        setTimeout(() => { lockWorkstation().catch(() => {}); }, text ? 3500 : 0);
+        setTimeout(() => { exec('rundll32.exe user32.dll,LockWorkStation', () => {}); }, text ? 3500 : 0);
         json({ ok: true });
       } else {
         json({ ok: false, error: 'unknown_action' });
@@ -9896,19 +9183,6 @@ const server = http.createServer(async (req, res) => {
       } else {
         json({ ok: false, error: 'no download url' });
       }
-    } catch (e) { json({ ok: false, error: e.message }); }
-
-  } else if (reqPath === '/api/lighting/sdk-install' && req.method === 'POST') {
-    // Fetches the CORSAIR iCUE SDK client component from Corsair's official
-    // release (pinned version + SHA-256, both in icue-sdk-update.ps1). The
-    // installer does this too, but an existing install never re-runs it, so
-    // without this button a self-updated install has no route to CORSAIR RGB.
-    // Never throws: a failed fetch is a message the lighting page shows.
-    try {
-      const r = await icueSdkInstall.install();
-      // The memoized DLL probe would keep reporting "missing" for its whole TTL.
-      if (r.ok) lighting.refreshAvailability();
-      json({ ok: r.ok, status: r.status, error: r.ok ? null : r.detail, lighting: lighting.getStatus() });
     } catch (e) { json({ ok: false, error: e.message }); }
 
   } else if (reqPath === '/api/guardian/history' && req.method === 'GET') {
@@ -10045,6 +9319,15 @@ const server = http.createServer(async (req, res) => {
     try   { json(await mediaAction('previous')); }
     catch (e) { err500(e.message); }
 
+  } else if (reqPath === '/media/seek' && req.method === 'POST') {
+    try {
+      const body = JSON.parse(await readBody(req) || '{}');
+      if (typeof body.position !== 'number' || !Number.isFinite(body.position) || body.position < 0) {
+        res.writeHead(400); res.end('Invalid position'); return;
+      }
+      json(await seekMedia(body.position, body.source));
+    } catch (e) { err500(e.message); }
+
   } else if (reqPath === '/windows' && req.method === 'GET') {
     try   { json(await runWindowsTool(['list'], 12000)); }
     catch (e) { err500(e.message); }
@@ -10093,7 +9376,9 @@ const server = http.createServer(async (req, res) => {
       }
       const vol = Math.max(0, Math.min(100, parseInt(level)));
       if (!cachedSpeakerId) { err500('Cache not ready'); return; }
-      svvExec(['/SetVolume', cachedSpeakerId, String(vol)]).then(() => json({ ok: true, level: vol }), e => err500(e.message));
+      execFile(SVV, ['/SetVolume', cachedSpeakerId, String(vol)], e => {
+        if (e) err500(e.message); else json({ ok: true, level: vol });
+      });
     } catch (e) { err500(e.message); }
 
   } else if (reqPath === '/mic/volume' && (req.method === 'POST' || req.method === 'GET')) {
@@ -10107,14 +9392,19 @@ const server = http.createServer(async (req, res) => {
       const vol = Math.max(0, Math.min(100, parseInt(level)));
       if (!cachedMicId) { err500('Cache not ready'); return; }
       // Natural behaviour: 0 = silent (muted), >0 = audible at that level.
-      svvExec(['/SetVolume', cachedMicId, String(vol)])
-        .then(() => svvExec([vol === 0 ? '/Mute' : '/Unmute', cachedMicId]))
-        .then(() => json({ ok: true, level: vol }), e => err500(e.message));
+      execFile(SVV, ['/SetVolume', cachedMicId, String(vol)], e1 => {
+        if (e1) { err500(e1.message); return; }
+        execFile(SVV, [vol === 0 ? '/Mute' : '/Unmute', cachedMicId], e => {
+          if (e) err500(e.message); else json({ ok: true, level: vol });
+        });
+      });
     } catch (e) { err500(e.message); }
 
   } else if (reqPath === '/speaker/mute' && (req.method === 'POST' || req.method === 'GET')) {
     if (!cachedSpeakerId) { err500('Cache not ready'); return; }
-    svvExec(['/Switch', cachedSpeakerId]).then(() => json({ ok: true }), e => err500(e.message));
+    execFile(SVV, ['/Switch', cachedSpeakerId], e => {
+      if (e) err500(e.message); else json({ ok: true });
+    });
 
   } else if (reqPath === '/audio/app/volume' && (req.method === 'POST' || req.method === 'GET')) {
     try {
@@ -10132,9 +9422,12 @@ const server = http.createServer(async (req, res) => {
       const target = proc ? appAudioTarget(proc) : id;
       const vol = Math.max(0, Math.min(100, parseInt(level)));
       // Natural behaviour: 0 = silent (muted) for that app, >0 = audible.
-      svvExec(['/SetVolume', target, String(vol)])
-        .then(() => svvExec([vol === 0 ? '/Mute' : '/Unmute', target]))
-        .then(() => json({ ok: true, level: vol }), e => err500(e.message));
+      execFile(SVV, ['/SetVolume', target, String(vol)], e1 => {
+        if (e1) { err500(e1.message); return; }
+        execFile(SVV, [vol === 0 ? '/Mute' : '/Unmute', target], e => {
+          if (e) err500(e.message); else json({ ok: true, level: vol });
+        });
+      });
     } catch (e) { err500(e.message); }
 
   } else if (reqPath === '/audio/app/mute' && (req.method === 'POST' || req.method === 'GET')) {
@@ -10154,7 +9447,9 @@ const server = http.createServer(async (req, res) => {
       const action = muted === undefined || muted === null
         ? '/Switch'
         : ((muted === true || muted === 'true' || muted === '1') ? '/Mute' : '/Unmute');
-      svvExec([action, target]).then(() => json({ ok: true }), e => err500(e.message));
+      execFile(SVV, [action, target], e => {
+        if (e) err500(e.message); else json({ ok: true });
+      });
     } catch (e) { err500(e.message); }
 
   } else if (reqPath === '/audio/apps' && req.method === 'GET') {
@@ -10197,14 +9492,7 @@ const server = http.createServer(async (req, res) => {
         '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.oga': 'audio/ogg',
         '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.flac': 'audio/flac', '.opus': 'audio/opus', '.weba': 'audio/webm',
       };
-      // Two accepted shapes: an absolute local path (the user's own machine-
-      // local clip — same trust level as open-file keys), or a PACK-RELATIVE
-      // ref ('packs/<packId>/<clipId>.<ext>') resolved under the sounds dir.
-      // The pack shape is what shared Deck profiles carry (machine-independent)
-      // and is validated segment-by-segment + prefix-asserted in sound-packs.js
-      // BEFORE path.resolve can ever see it.
-      const rawPath = urlObj.searchParams.get('path') || '';
-      const abs = soundPackStore.resolve(rawPath) || path.resolve(rawPath);
+      const abs = path.resolve(urlObj.searchParams.get('path') || '');
       const mime = SOUND_MIME[path.extname(abs).toLowerCase()];
       if (!mime) { res.writeHead(415); res.end(); return; }
       const stat = await fs.promises.stat(abs);
@@ -10354,17 +9642,20 @@ const server = http.createServer(async (req, res) => {
   } else if (reqPath === '/speaker/set' && req.method === 'POST') {
     try {
       const { id } = JSON.parse(await readBody(req));
-      svvExec(['/SetDefault', id, 'all']).then(() => { cachedSpeakerId = id; json({ ok: true }); }, e => err500(e.message));
+      execFile(SVV, ['/SetDefault', id, 'all'], e => {
+        if (e) err500(e.message); else { cachedSpeakerId = id; json({ ok: true }); }
+      });
     } catch (e) { err500(e.message); }
 
   } else if (reqPath === '/mic/set' && req.method === 'POST') {
     try {
       const { id } = JSON.parse(await readBody(req));
-      svvExec(['/SetDefault', id, 'all']).then(() => {
+      execFile(SVV, ['/SetDefault', id, 'all'], e => {
+        if (e) { err500(e.message); return; }
         cachedMicId = id;
         if (isMuted) setMicMute(true);
         json({ ok: true });
-      }, e => err500(e.message));
+      });
     } catch (e) { err500(e.message); }
 
   } else if (reqPath === '/actions/run' && req.method === 'POST') {
@@ -10431,18 +9722,7 @@ const server = http.createServer(async (req, res) => {
       // lighting — the iCUE bridge, an external provider with devices, or Chroma.
       const ls = lighting.getStatus();
       const lightingConfigured = !!(ls.available || (ls.devices && ls.devices.length) || (ls.providers && ls.providers.some((p) => (p.devices || []).length)));
-      // Capability probe: on Linux there is no PowerShell and no SoundVolumeView,
-      // but the audio actions still work when a PipeWire mixer answers, so report
-      // what is actually usable rather than the Windows assumption.
-      // Claude Code keys are offered only once the hooks are installed. Without
-      // them a run's permission prompts land in a terminal the user isn't
-      // looking at, and a key that starts invisible work is worse than no key.
-      const claudeLinked = await claudeLink.status(DATA_DIR, PORT).then(r => !!(r && r.linked)).catch(() => false);
-      const powershellAvailable = process.platform === 'win32';
-      const audioControlAvailable = linuxCollectors
-        ? await linuxCollectors.audioAvailable()
-        : fs.existsSync(SVV);
-      json({ catalog: ACTION_CATALOG, capabilities: { powershell: powershellAvailable, soundVolumeView: audioControlAvailable, obsConfigured: !!s.obsHost || obsLocalWanted, streamerbotConfigured: !!s.streamerbotHost, remoteConfigured, twitchConnected: !!tw.connected, youtubeConnected: !!yt.connected, discordConnected: !!dc.connected, spotifyConnected: !!sp.connected, homeAssistantConfigured: !!(haCfg.url && haCfg.token), chromaEnabled: !!(s.chroma && s.chroma.enabled === true), wavelinkEnabled: !!(s.wavelink && s.wavelink.enabled === true), signalrgbEnabled: !!(s.signalrgb && s.signalrgb.enabled === true), lightingConfigured, claudeLinked } });
+      json({ catalog: ACTION_CATALOG, capabilities: { powershell: true, soundVolumeView: fs.existsSync(SVV), obsConfigured: !!s.obsHost || obsLocalWanted, streamerbotConfigured: !!s.streamerbotHost, remoteConfigured, twitchConnected: !!tw.connected, youtubeConnected: !!yt.connected, discordConnected: !!dc.connected, spotifyConnected: !!sp.connected, homeAssistantConfigured: !!(haCfg.url && haCfg.token), chromaEnabled: !!(s.chroma && s.chroma.enabled === true), wavelinkEnabled: !!(s.wavelink && s.wavelink.enabled === true), lightingConfigured } });
     } catch (e) { err500(e.message); }
 
   } else if (reqPath === '/api/wavelink/state' && req.method === 'GET') {
@@ -10464,38 +9744,6 @@ const server = http.createServer(async (req, res) => {
   } else if (reqPath === '/api/chroma/test' && req.method === 'POST') {
     // Settings "Test connection": init a Chroma session then release it.
     try { json(await deckChroma.test()); } catch (e) { json({ ok: false, error: 'chroma_failed' }); }
-
-  } else if (reqPath === '/api/signalrgb/status' && req.method === 'GET') {
-    // SignalRGB card in Settings → Lighting: whether the launcher is installed on
-    // this PC and whether the user has enabled the integration. Windows-only;
-    // elsewhere `installed` is simply false and the card shows the "not found" hint.
-    const s = _serverHubSettings || {};
-    json({ ok: true, installed: signalrgb.isInstalled(), enabled: !!(s.signalrgb && s.signalrgb.enabled === true) });
-
-  } else if (reqPath === '/api/signalrgb/config' && req.method === 'POST') {
-    // Toggle the SignalRGB integration on/off (persisted like the chroma flag).
-    try {
-      const body = JSON.parse(await readBody(req, 4096) || '{}');
-      const enabled = body.enabled === true;
-      await withHubSettingsLock(async () => {
-        _serverHubSettings = await writeHubSettings({ ..._serverHubSettings, signalrgb: { enabled } });
-      });
-      signalrgb.clearCache();   // a fresh enable should re-scan, not serve a stale/empty list
-      json({ ok: true, installed: signalrgb.isInstalled(), enabled });
-    } catch (e) { json({ ok: false, error: (e && e.message) || 'save_failed' }); }
-
-  } else if (reqPath === '/api/signalrgb/effects' && req.method === 'GET') {
-    // Effect list for the Deck picker. Empty unless the integration is enabled AND
-    // installed; the scan is async + cached in signalrgb.js so repeated opens of
-    // the Deck editor don't re-walk the disk.
-    try {
-      const s = _serverHubSettings || {};
-      const enabled = !!(s.signalrgb && s.signalrgb.enabled === true);
-      const effects = (enabled && signalrgb.isInstalled()) ? await signalrgb.scanEffects() : [];
-      json({ ok: true, effects });
-    } catch (e) {
-      json({ ok: false, effects: [], error: String((e && e.message) || e) });
-    }
 
   } else if (reqPath === '/embedded-browser/available' && req.method === 'GET') {
     // Lets the Browser widget render a friendly "Edge not found" state instead of
@@ -10544,6 +9792,22 @@ const server = http.createServer(async (req, res) => {
       json({ ok: true, sources });
     } catch (e) {
       json({ ok: false, sources: [], error: String((e && e.message) || e) });
+    }
+
+  } else if (reqPath === '/api/signalrgb/effects' && req.method === 'GET') {
+    try {
+      const effects = await scanSignalRgbEffects();
+      json({ ok: true, effects });
+    } catch (e) {
+      json({ ok: false, effects: [], error: String(e.message || e) });
+    }
+
+  } else if (reqPath === '/api/signalrgb/layouts' && req.method === 'GET') {
+    try {
+      const layouts = await scanSignalRgbLayouts();
+      json({ ok: true, layouts });
+    } catch (e) {
+      json({ ok: false, layouts: [], error: String(e.message || e) });
     }
 
   } else if (reqPath === '/streamerbot/actions' && req.method === 'GET') {
@@ -10639,84 +9903,70 @@ const server = http.createServer(async (req, res) => {
         .catch(e => err500(e.message));
     } catch (e) { err500(e.message); }
 
+  } else if (reqPath === '/display/monitors' && req.method === 'GET') {
+    // DDC/CI: enumerate monitors and the hardware controls each one exposes.
+    // Fail-soft — an empty list (worker missing / no DDC monitors) just hides
+    // the panel rather than erroring.
+    // Generous timeout: the FIRST list pays the host's whole cold start —
+    // PowerShell launch + Add-Type C# compile + enumerating every monitor and
+    // reading each VCP over DDC/CI (inherently slow, ~9s with several panels).
+    // The 8s default tripped here and, because a timeout retires (kills) the
+    // host, every retry re-paid the cold start and never warmed up. Once warm,
+    // set/reset keep the fast default.
+    try {
+      const env = await runDdcRequest({ action: 'list' }, 25000);
+      json({ ok: true, monitors: Array.isArray(env.monitors) ? env.monitors : [] });
+    } catch (e) { json({ ok: false, error: e.message, monitors: [] }); }
+
+  } else if (reqPath === '/display/set' && req.method === 'POST') {
+    // DDC/CI: set one hardware control on one monitor. POST-only (Origin-guarded
+    // by isAllowedRequest); the feature name is checked against a fixed allowlist
+    // so no arbitrary VCP code can be written, and the worker re-clamps to the
+    // monitor's own max.
+    try {
+      const body = JSON.parse(await readBody(req));
+      const key = String(body.key || '');
+      const feature = String(body.feature || '');
+      const value = Number(body.value);
+      if (!key || !DDC_FEATURES.has(feature) || !Number.isFinite(value)) {
+        json({ ok: false, error: 'bad_request' }); return;
+      }
+      const env = await runDdcRequest({ action: 'set', key, feature, value: Math.round(value) });
+      json(env.ok ? { ok: true, feature: env.feature, value: env.value }
+                  : { ok: false, error: env.err || 'set_failed' });
+    } catch (e) { json({ ok: false, error: e.message }); }
+
+  } else if (reqPath === '/display/reset' && req.method === 'POST') {
+    // DDC/CI: restore one monitor's factory defaults (the safety net). Returns the
+    // monitor's re-read values so the sliders snap back to what the panel applied.
+    try {
+      const body = JSON.parse(await readBody(req));
+      const key = String(body.key || '');
+      if (!key) { json({ ok: false, error: 'bad_request' }); return; }
+      const env = await runDdcRequest({ action: 'reset', key });
+      json(env.ok ? { ok: true, features: env.features || null }
+                  : { ok: false, error: env.err || 'reset_failed' });
+    } catch (e) { json({ ok: false, error: e.message }); }
+
   } else if (reqPath === '/version' && req.method === 'GET') {
     json({ version: APP_VERSION });
 
   } else if (reqPath === '/whatsnew' && req.method === 'GET') {
-    // Curated highlights for the running version (see loadWhatsNew). Static and
-    // shipped with the build; the client gates display on the `id`.
-    try { json(await loadWhatsNew()); } catch (e) { err500(e.message); }
+    json({ id: '', title: '', url: '', footer: '', highlights: [] });
 
   } else if (reqPath === '/update/check' && req.method === 'GET') {
-    // Latest released version vs the running one (probed at most daily,
-    // fail-silent — offline simply reports no update). `?force=1` bypasses the
-    // cache for the manual "check now" button.
-    try {
-      const u = await checkLatestRelease(urlObj.searchParams.get('force') === '1');
-      json({
-        current: APP_VERSION,
-        latest: u.ok ? u.latest : '',
-        url: u.ok ? u.url : '',
-        notes: u.ok ? u.notes : '',
-        name: u.ok ? u.name : '',
-        publishedAt: u.ok ? u.publishedAt : '',
-        mediaTypes: u.ok ? (u.mediaTypes || {}) : {},
-        updateAvailable: !!(u.ok && semverNewer(u.latest, APP_VERSION)),
-      });
-      // Opt-in anonymous version ping, off by default. Deliberately piggybacks
-      // on this check so enabling it adds no new outbound request, and is
-      // fire-and-forget so it can never delay or fail the update response.
-      versionPing.maybePing({
-        dataDir: DATA_DIR,
-        version: APP_VERSION,
-        enabled: !!(_serverHubSettings && _serverHubSettings.versionPing === true),
-      }).catch(() => { /* best-effort: a failed ping is never user-visible */ });
-    } catch (e) { err500(e.message); }
+    json({
+      current: APP_VERSION, latest: '', url: '', notes: '', name: '', publishedAt: '',
+      mediaTypes: {}, updateAvailable: false,
+    });
 
   } else if (reqPath === '/update/self-status' && req.method === 'GET') {
-    // Whether one-click self-update is possible here (not a git checkout, applier
-    // present), and whether a validated build is already staged and ready to apply.
-    // `lastResult` is the machine-readable outcome update-apply.ps1 persists to
-    // DATA_DIR/update-result.json (success or rollback + reason), so the dashboard
-    // can explain a failed apply instead of spinning to a blind timeout. Read
-    // fresh per request — the applier writes it while we are down.
-    try {
-      let lastResult = null;
-      // Absent (old applier or no update yet) → null; readPwshJson also strips
-      // the PS5 UTF-8 BOM older applier builds wrote.
-      const m = await readPwshJson(path.join(DATA_DIR, 'update-result.json'));
-      if (m && typeof m.ok === 'boolean') {
-        lastResult = {
-          ok: m.ok,
-          reason: String(m.reason || ''),
-          rolledBack: m.rolledBack !== false,
-          rollbackVerified: m.rollbackVerified !== false,
-          from: String(m.from || ''),
-          to: String(m.to || ''),
-          at: String(m.at || ''),
-        };
-      }
-      json({ supported: selfUpdate.supported(), staged: selfUpdate.staged(), lastResult });
-    } catch (e) { err500(e.message); }
+    json({ supported: false, staged: null, lastResult: null });
 
-  } else if (reqPath === '/update/prepare' && req.method === 'POST') {
-    // Non-destructive: download + extract + validate the latest release into
-    // DATA_DIR. The live install is never touched here.
+  } else if ((reqPath === '/update/prepare' || reqPath === '/update/apply') && req.method === 'POST') {
     try {
       await readBody(req);
-      if (!selfUpdate.supported()) { json({ ok: false, error: 'unsupported' }); return; }
-      const u = await checkLatestRelease(true);
-      if (!u.ok || !semverNewer(u.latest, APP_VERSION)) { json({ ok: false, error: 'no_update' }); return; }
-      const r = await selfUpdate.prepare({ tag: u.tag, version: u.latest });
-      json(r);
-    } catch (e) { json({ ok: false, error: String(e && e.message || e) }); }
-
-  } else if (reqPath === '/update/apply' && req.method === 'POST') {
-    // Hand off to the external applier (elevated, detached). Only valid once a
-    // build is staged; from here the swap happens outside this process.
-    try {
-      await readBody(req);
-      json(selfUpdate.apply());
+      json({ ok: false, error: 'updates_disabled' });
     } catch (e) { err500(e.message); }
 
   } else if (reqPath === '/api/native/status' && req.method === 'GET') {
@@ -10733,21 +9983,24 @@ const server = http.createServer(async (req, res) => {
       // 'installed' must reflect the app actually on disk, NOT just the chosen-
       // surface marker: uninstalling the native app leaves the marker as 'native',
       // so keying the promo off the marker alone kept it hidden after an uninstall.
-      // The kiosk installs per-user to %LOCALAPPDATA%\Xenon\xenon-native.exe.
+      // Installs are per-user: this fork's own app, or the original one.
       let installed = false;
       if (process.platform === 'win32' && process.env.LOCALAPPDATA) {
-        try {
-          await fs.promises.access(path.join(process.env.LOCALAPPDATA, 'Xenon', 'xenon-native.exe'));
-          installed = true;
-        } catch { /* exe absent -> not installed */ }
+        for (const dir of ['Xenon Personal Build', 'Xenon']) {
+          try {
+            await fs.promises.access(path.join(process.env.LOCALAPPDATA, dir, 'xenon-native.exe'));
+            installed = true;
+            break;
+          } catch { /* exe absent -> try the next one */ }
+        }
       }
       json({ mode, installed });
     } catch (e) { err500(e.message); }
 
   } else if (reqPath === '/api/native/install' && req.method === 'POST') {
     // One-click install of the native kiosk app from the dashboard (offered to
-    // iCUE/browser users). Hands off to install-native.ps1, which downloads the
-    // latest signed installer from the GitHub release and launches it in the
+    // iCUE/browser users). Hands off to install-native.ps1, which runs the
+    // installer built locally from this fork (it never downloads one) in the
     // interactive user session (needed when we run as the LocalSystem service).
     // Fire-and-forget + fail-soft: the helper does the heavy lifting on its own.
     // Do NOT pass detached:true here — Windows PowerShell (powershell.exe) fails to
@@ -10845,9 +10098,8 @@ const server = http.createServer(async (req, res) => {
       // documented residual), but the assigned rev must be strictly higher than
       // the stored one, so the broadcast below always exceeds every stale local
       // rev and the losing surface re-hydrates instead of silently diverging.
-      // Shared with POST /api/weather/config — see settings-rev.js for why the
-      // rule must live in ONE place.
-      incoming.rev = nextSettingsRev(prev && prev.rev, incoming.rev);
+      const prevRev = (prev && Number(prev.rev)) || 0;
+      if (!(Number(incoming.rev) > prevRev)) incoming.rev = prevRev + 1;
       // Grid-units guard: a dashboard left open across the v4 update (typically
       // the Xeneon Edge screen or an iCUE-mode page) still runs pre-24-column
       // client JS — its normalizer strips layout.gridCols and clamps every tile
@@ -10871,7 +10123,7 @@ const server = http.createServer(async (req, res) => {
           && Number(prev.dashboardLayout.gridCols) === DASHBOARD_GRID_COLUMNS
           && Number(incoming.dashboardLayout && incoming.dashboardLayout.gridCols) !== DASHBOARD_GRID_COLUMNS) {
         console.warn('[settings] Save from a pre-24-column (stale) client: keeping stored layout/presets and prev-filling sections it omitted. That page needs a reload to edit the layout again.');
-        incoming = { ...prev, ...incoming, dashboardLayout: prev.dashboardLayout, dashboardPresets: prev.dashboardPresets, customThemes: prev.customThemes, ambientScenes: prev.ambientScenes, contentInstalls: prev.contentInstalls };
+        incoming = { ...prev, ...incoming, dashboardLayout: prev.dashboardLayout, dashboardPresets: prev.dashboardPresets, customThemes: prev.customThemes, ambientScenes: prev.ambientScenes };
       }
       // lighting.providers / deviceModes are bridge-owned (set only via
       // /api/lighting/*) and the client mirror never carries them — refill them
@@ -10916,16 +10168,6 @@ const server = http.createServer(async (req, res) => {
           ...(incoming.news && typeof incoming.news === 'object' ? incoming.news : {}),
           feeds: prev.news.feeds,
         };
-      }
-      // Lighting is bridge-owned: every change goes through /api/lighting/* (or
-      // the AI tools), which persist via _persistLighting WITHOUT bumping the
-      // browser mirrors. A surface's mirror therefore holds whatever lighting
-      // blob it hydrated at boot, and echoing it here reverted toggles flipped
-      // on the lighting page since (empirically: "Album → LED" kept turning
-      // itself back on, painting the LEDs with the cover colour while the
-      // checkbox showed off). Keep the persisted copy.
-      if (prev && prev.lighting && typeof prev.lighting === 'object') {
-        incoming.lighting = prev.lighting;
       }
       // Vitals state is widget-owned and monotonic: a refill stamps "now", XP
       // only grows, the daily counter resets on a new day. A stale settings
@@ -10975,17 +10217,6 @@ const server = http.createServer(async (req, res) => {
             mem: vitalsPetCore.mergeVitalsMem(prevState.mem, inState.mem),
           },
         };
-      }
-      // Weather is edited only through the dedicated POST /api/weather/config
-      // (which bumps rev + broadcasts so peer surfaces refetch the new location,
-      // GitHub #72). Keep the persisted copy on the generic settings save so a
-      // background whole-blob push — a Vitals/Bit heartbeat, or the unload beacon —
-      // from a surface that still holds the OLD location can't clobber it via
-      // last-writer-wins (the "XENON stays on the wrong weather location" bug,
-      // GitHub #109). The backup-import path sets weather deliberately and does not
-      // pass through this guard.
-      if (prev && prev.weather && typeof prev.weather === 'object') {
-        incoming.weather = prev.weather;
       }
       const settings = await writeHubSettings(incoming);
       _serverHubSettings = settings;
@@ -11046,84 +10277,7 @@ const server = http.createServer(async (req, res) => {
       // this save with their own stale copy on their next edit. Clients ignore
       // the event when the rev isn't newer than their local one (their own save).
       broadcastSSE('settings', { rev: settings.rev });
-      // Slim ack on purpose — no settings echo. The client already holds the
-      // exact blob it just posted (same normalizers both sides), nobody ever
-      // read the echoed copy, and with imported themes the echo reached
-      // multi-MB: a client that discarded it unread left the response stream
-      // permanently backpressured, burning one pooled connection per save
-      // until the page's 6-per-host pool starved and the dashboard went deaf
-      // (the "app disconnected after importing a heavy theme" wedge).
-      json({ ok: true, rev: settings.rev, savedAt: Date.now(), lightingApplied });
-    } catch (e) { err500(e.message); }
-
-  } else if (reqPath === '/api/community/catalog' && req.method === 'GET') {
-    // Community gallery catalog — proxied from the project site with a TTL
-    // cache + ETag revalidation (see server/community-catalog.js). Read-only
-    // GET: not a CSRF_MUTATION_PATHS candidate, NEVER a JSONP candidate.
-    try {
-      const out = await communityCatalog.fetchVisibleCatalog(urlObj.searchParams.has('refresh'));
-      // Annotate version gating server-side with the same semver helpers the
-      // update checker uses, so the client never grows its own comparator.
-      if (out && Array.isArray(out.entries)) {
-        out.entries = out.entries.map(e => (e && e.appVersionMin)
-          ? { ...e, needsNewerApp: semverNewer(e.appVersionMin, APP_VERSION) } : e);
-      }
-      json(out);
-    } catch (e) { err500(e.message); }
-
-  } else if (reqPath === '/api/community/code' && req.method === 'GET') {
-    // One entry's share code (codes/<id>.txt on the site). The id is validated
-    // against a strict charset before it ever reaches the URL. The code itself
-    // stays untrusted — the client feeds it to the normal import pipeline.
-    try {
-      const out = await communityCatalog.fetchCode(urlObj.searchParams.get('id'));
-      json(out);
-    } catch (e) { err500(e.message); }
-
-  } else if (reqPath === '/api/community/redeem' && req.method === 'POST') {
-    // Supporter-code redemption for v2 remote-locked drops. This server only
-    // validates shape, attaches the persisted install id and forwards to the
-    // author-owned hub (see server/supporter-redeem.js) — the one-time /
-    // 3-device policy is enforced hub-side. In CSRF_MUTATION_PATHS.
-    try {
-      const body = JSON.parse(await readBody(req) || '{}');
-      json(await supporterRedeem.redeem({
-        entryId: body.entryId, code: body.code, dataDir: DATA_DIR,
-      }));
-    } catch (e) { err500(e.message); }
-
-  } else if (reqPath === '/api/community/limited-status' && req.method === 'GET') {
-    // Live stock for automatic limited drops. The local proxy pins the Hub
-    // origin and validates every id; the browser never receives a configurable
-    // backend URL from catalog data.
-    try {
-      json(await communityLimited.fetchStatus(urlObj.searchParams.get('ids')));
-    } catch (e) { err500(e.message); }
-
-  } else if (reqPath === '/api/community/ratings' && req.method === 'GET') {
-    // Star-rating aggregates for gallery entries, proxied from the hub with a
-    // TTL cache + in-flight dedup (community-ratings.js). ?mine=1 additionally
-    // attaches THIS install's id server-side so the vote control can highlight
-    // the current choice — the browser never supplies the id. In
-    // CSRF_MUTATION_PATHS (a cache miss triggers an outbound fetch).
-    try {
-      json(await communityRatings.fetchRatings({
-        ids: urlObj.searchParams.get('ids'),
-        mine: urlObj.searchParams.has('mine'),
-        dataDir: DATA_DIR,
-      }));
-    } catch (e) { err500(e.message); }
-
-  } else if (reqPath === '/api/community/rate' && req.method === 'POST') {
-    // Cast/replace this install's 1–5 star vote on a catalog entry. Shape is
-    // validated here, the install id attached server-side, and the hub
-    // re-validates + rate-limits. In CSRF_MUTATION_PATHS (drive-by pages must
-    // not pump the hub or forge votes), never JSONP.
-    try {
-      const body = JSON.parse(await readBody(req) || '{}');
-      json(await communityRatings.submitRating({
-        entryId: body.entryId, stars: body.stars, dataDir: DATA_DIR,
-      }));
+      json({ ok: true, settings: redactSettingsSecrets(settings), savedAt: Date.now(), lightingApplied });
     } catch (e) { err500(e.message); }
 
   } else if (reqPath === '/api/stocks' && req.method === 'GET') {
@@ -11197,38 +10351,6 @@ const server = http.createServer(async (req, res) => {
       });
     } catch (e) { err500(e.message); }
 
-  } else if (reqPath === '/api/weather/config' && req.method === 'POST') {
-    // Weather location/config, edited from Settings on any surface. It is
-    // deliberately NOT persisted through the whole-settings blob: that transport
-    // is shared with high-frequency automatic saves (a Vitals/Bit heartbeat) and
-    // the unload beacon, either of which — coming from a surface that still holds
-    // the OLD location — would clobber a change just made elsewhere via
-    // last-writer-wins (the "XENON stays on the wrong weather location" bug,
-    // GitHub #109). Persisted like the stocks watchlist: a dedicated writer the
-    // generic POST /settings then preserves (keep-prev). Unlike the watchlist it
-    // also bumps the settings rev and broadcasts, because a peer surface only
-    // refetches the new location once its settings hydrate updates its own
-    // hubSettings.weather (GitHub #72). writeHubSettings normalizes the whole
-    // object, so the incoming weather block is validated server-side here.
-    try {
-      await withHubSettingsLock(async () => {          // serialized with every other settings writer
-      const body = JSON.parse(await readBody(req));
-      const cur = (await readHubSettings().catch(() => null)) || { ...DEFAULT_HUB_SETTINGS };
-      const nextWeather = (body && body.weather && typeof body.weather === 'object') ? body.weather : {};
-      // Exact same monotonic rule as POST /settings, through the shared helper:
-      // re-deriving the rev from the stored copy alone left this endpoint BELOW
-      // the client's rev (the city field bumps it per keystroke, only the last
-      // debounced save reaches us), and a broadcast under a surface's own rev is
-      // ignored by its hydrate — so that surface stopped adopting a location set
-      // elsewhere (the "browser keeps auto location" residual of GitHub #109).
-      const rev = nextSettingsRev(cur.rev, body && body.rev);
-      const saved = await writeHubSettings({ ...cur, weather: { ...(cur.weather || {}), ...nextWeather }, rev });
-      _serverHubSettings = saved;
-      broadcastSSE('settings', { rev: saved.rev });   // peers re-hydrate → refetch the new location
-      json({ ok: true, weather: saved.weather, rev: saved.rev });
-      });
-    } catch (e) { err500(e.message); }
-
   } else if (reqPath === '/api/claude' && req.method === 'GET') {
     // Local Claude Code usage aggregate + the budget config the reactor renders.
     // No key, no network — reads ~/.claude transcripts. Ensures the cache is warm
@@ -11238,7 +10360,7 @@ const server = http.createServer(async (req, res) => {
       // Widget just (re)added after a gated-idle stretch: serve the cache now,
       // catch up in background; the SSE push repaints when it lands.
       else if (Date.now() - _claudeCache.refreshedAt > 5 * 60 * 1000) refreshClaude().catch(() => {});
-      json(_claudeFresh());        // never the cached `live` block — see _claudeFresh
+      json(_claudeCache.data || _claudePayload(null));
     } catch (e) { err500(e.message); }
 
   } else if (reqPath === '/api/claude/budget' && req.method === 'POST') {
@@ -11258,142 +10380,6 @@ const server = http.createServer(async (req, res) => {
       refreshClaude().catch(() => {});
       json({ ok: true, budget: { weekly: claudeUsage.effectiveWeeklyBudget(saved.claude), plan: saved.claude.plan, weeklyTokenBudget: saved.claude.weeklyTokenBudget }, tile: saved.claude.tile });
       });
-    } catch (e) { err500(e.message); }
-
-  } else if (reqPath === '/api/claude/event' && req.method === 'POST') {
-    // Ingest from Claude Code: the statusline payload (X-Xenon-Source: statusline)
-    // or a non-blocking lifecycle hook. Answers 204 with NO body on purpose — a
-    // hook response body is parsed as a decision, and this endpoint must never
-    // accidentally influence what Claude Code does.
-    if (!_claudeBridgeAuth(req)) { res.writeHead(403, { 'Content-Type': 'text/plain' }); res.end('Forbidden'); return; }
-    try {
-      const data = JSON.parse(await readBody(req));
-      if (String(req.headers['x-xenon-source'] || '') === 'statusline') _claudeBridge.applyStatus(data);
-      else _claudeBridge.applyHook(data);
-    } catch { /* a malformed event must never fail the caller's tool call */ }
-    res.writeHead(204); res.end();
-
-  } else if (reqPath === '/api/claude/permission' && req.method === 'POST') {
-    // The blocking one. Claude Code holds its tool call open while this request
-    // is unanswered, so the user can decide on the Xeneon Edge instead of at the
-    // keyboard. Every path that is not an explicit tap answers 2xx with an EMPTY
-    // object, which means "no decision" and hands the prompt back to Claude
-    // Code's own terminal UI — this endpoint can never auto-approve anything.
-    if (!_claudeBridgeAuth(req)) { res.writeHead(403, { 'Content-Type': 'text/plain' }); res.end('Forbidden'); return; }
-    try {
-      const data = JSON.parse(await readBody(req));
-      const pendingReq = _claudeBridge.requestPermission(data);
-      if (!pendingReq) { json({}); return; }        // too many already waiting
-      // Claude Code gave up (Ctrl-C, or its own hook timeout): stop showing a
-      // card nobody can answer any more.
-      const onGone = () => _claudeBridge.cancel(pendingReq.id);
-      res.on('close', onGone);
-      const verdict = await pendingReq.promise;
-      res.off('close', onGone);
-      // The wait can end because the caller vanished (Ctrl-C), in which case the
-      // socket is already gone and writing would throw from inside the catch.
-      if (res.writableEnded || res.destroyed) return;
-      if (verdict === 'allow' || verdict === 'deny') {
-        json({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: verdict } } });
-      } else {
-        json({});                                    // timed out → ask in the terminal
-      }
-    } catch { try { if (!res.writableEnded && !res.destroyed) json({}); } catch { /* caller already gone */ } }
-
-  } else if (reqPath === '/api/claude/decide' && req.method === 'POST') {
-    // The touchscreen answering a pending request. Browser-originated, so it is
-    // CSRF-guarded rather than token-gated.
-    try {
-      const body = JSON.parse(await readBody(req));
-      const ok = _claudeBridge.decide(String(body && body.id || ''), body && body.behavior === 'allow' ? 'allow' : 'deny');
-      // ok:false means the request already expired or was answered on another
-      // surface — the widget tells the user rather than silently doing nothing.
-      json({ ok });
-    } catch (e) { err500(e.message); }
-
-  } else if (reqPath === '/api/claude/link' && req.method === 'GET') {
-    try { json(await claudeLink.status(DATA_DIR, PORT)); }
-    catch (e) { err500(e.message); }
-
-  } else if (reqPath === '/api/claude/link' && req.method === 'POST') {
-    // Writes the hub's hooks + statusline into the user's Claude Code
-    // settings.json (backed up first, existing statusline chained, not lost).
-    try {
-      const st = await claudeLink.link(DATA_DIR, PORT);
-      _claudeBridgeToken = await claudeLink.ensureToken(DATA_DIR);
-      json({ ok: true, ...st });
-    } catch (e) { err500(e.message); }
-
-  } else if (reqPath === '/api/claude/unlink' && req.method === 'POST') {
-    try { json({ ok: true, ...(await claudeLink.unlink(DATA_DIR, PORT)) }); }
-    catch (e) { err500(e.message); }
-
-  } else if (reqPath === '/api/claude/projects' && req.method === 'GET') {
-    // The places the dashboard is allowed to start work in: read out of Claude
-    // Code's own transcripts, so it is exactly the set of projects the user
-    // already works in. The client picks one by id — it never sends a path.
-    try {
-      const list = await _claudeRunner.listProjects(urlObj.searchParams.has('refresh'));
-      json({ projects: list.map(p => ({ id: p.id, name: p.name, path: p.path })) });
-    } catch (e) { err500(e.message); }
-
-  } else if (reqPath === '/api/claude/transcript' && req.method === 'GET') {
-    // The last turns of one session, so a follow-up is not written blind. Pure
-    // read, and the session id is matched against a strict shape before it is
-    // ever used to look for a file.
-    try {
-      const out = await claudeTranscript.readTail(
-        claudeUsage.resolveProjectsDir(),
-        urlObj.searchParams.get('session') || '');
-      json(out);
-    } catch (e) { err500(e.message); }
-
-  } else if (reqPath === '/api/claude/attach' && req.method === 'POST') {
-    // One file, raw bytes, with the browser's filename in the query string as a
-    // LABEL: the module validates its extension and builds the name that lands
-    // on disk, so nothing the page sends is ever used as a path component.
-    try {
-      const data = await readBodyBuffer(req, claudeAttach.MAX_BYTES);
-      json(await _claudeAttach.save(urlObj.searchParams.get('name') || '', data));
-    } catch (e) { err500(e.message); }
-
-  } else if (reqPath === '/api/claude/run' && req.method === 'POST') {
-    // Starts a Claude Code run from the touchscreen. Browser-originated, so it
-    // is CSRF-guarded like /decide. The runner refuses anything it cannot vouch
-    // for (unknown project, malformed session/model, empty prompt) and never
-    // takes a filesystem path from this body.
-    try {
-      const body = JSON.parse(await readBody(req));
-      const resume = String(body && body.resume || '');
-      let projectId = String(body && body.projectId || '');
-      // Continuing a session: the folder is the session's own, so resolve it
-      // here from the live bridge rather than trusting the client to have
-      // matched it. The client only ever saw the folder's NAME, which is not
-      // unique — two checkouts can both be called `xenon`, and a session Xenon
-      // learned about late has no name at all. Matching on the real path picks
-      // the right project or none.
-      if (resume) {
-        const cwd = _claudeBridge.cwdFor(resume);
-        if (cwd) {
-          const want = path.resolve(cwd).toLowerCase();
-          const hit = (await _claudeRunner.listProjects(false))
-            .find(p => path.resolve(p.path).toLowerCase() === want);
-          if (hit) projectId = hit.id;
-        }
-      }
-      const out = await _claudeRunner.start({
-        projectId,
-        prompt: String(body && body.prompt || ''),
-        model: String(body && body.model || ''),
-        resume,
-      });
-      json(out);
-    } catch (e) { err500(e.message); }
-
-  } else if (reqPath === '/api/claude/run/stop' && req.method === 'POST') {
-    try {
-      const body = JSON.parse(await readBody(req));
-      json({ ok: _claudeRunner.stop(String(body && body.id || '')) });
     } catch (e) { err500(e.message); }
 
   } else if (reqPath === '/api/football' && req.method === 'GET') {
@@ -11895,7 +10881,9 @@ const server = http.createServer(async (req, res) => {
     } catch (e) { err500(e.message); }
 
   } else if (reqPath === '/lock' && req.method === 'POST') {
-    lockWorkstation().then(() => json({ ok: true }), e => err500(e.message));
+    exec('rundll32.exe user32.dll,LockWorkStation', e => {
+      if (e) err500(e.message); else json({ ok: true });
+    });
 
   } else if (reqPath === '/api/companion/insight' && req.method === 'POST') {
     // Game Companion (opt-in, Settings → Funzioni AI): capture the primary
@@ -12186,7 +11174,7 @@ const server = http.createServer(async (req, res) => {
           name: 'query_sensor_history',
           description: 'GUARDIAN: get the recorded history of ONE sensor broken down for comparison — today vs yesterday, last 24h, 7-day and 30-day averages, the peak day of the last 30 days, and the last 7 daily points. Use this (not guardian_report) for specific time comparisons like "was my GPU hotter yesterday than today", "what was my worst day this month", "how has my CPU temp trended this week".',
           parameters: { type: 'OBJECT', properties: {
-            metric: { type: 'STRING', description: 'Which sensor: "cpu" (load %), "cpuTemp", "gpu" (load %), "gpuTemp", "mem" (RAM %), "cpuWatts" or "gpuWatts" (power draw). Friendly names like "gpu temp", "ram" or "cpu power" also work.' },
+            metric: { type: 'STRING', description: 'Which sensor: "cpu" (load %), "cpuTemp", "gpu" (load %), "gpuTemp", or "mem" (RAM %). Friendly names like "gpu temp" or "ram" also work.' },
           }, required: ['metric'] },
         });
         _guardianText = ' GUARDIAN (hardware health history) is ENABLED: when the user asks about PC health, temperatures, or long-term trends, call guardian_report and base your analysis ONLY on its real data — mention notable maxima and 7d-vs-30d trends, suggest practical fixes (dust, fan curve, background apps) only when the data justifies them, and say so plainly when everything looks healthy. For a SPECIFIC time comparison or a single sensor over time (today vs yesterday, worst day this month, this week\'s trend), call query_sensor_history with the metric instead. If collectedDays is low, note that the history is still short.';
@@ -12232,14 +11220,12 @@ const server = http.createServer(async (req, res) => {
         '  • Productivity: read/replace notes; list/create/complete/delete tasks (and clear all); list/create/delete calendar events (and clear all); start/list/delete countdown timers.' +
         '  • RGB lighting: set a manual colour, clear it, enable/disable reactive effects, configure event-flash effects, and turn the whole lighting bridge on/off.' +
         '  • System & apps: read live CPU/GPU/RAM/disk stats and individual sensors (e.g. CPU temp), open or close any app/website/file on Windows, lock the PC, and turn Performance Mode on/off.' +
-        '  • Appearance: change the theme/skin by name OR set exact semantic hex colours for the app canvas, panels, nested surfaces, controls, primary/muted text, borders, accent foreground and success/warning/error/info states via customize_appearance; Light/Dark/Auto seed a coherent palette and unsafe contrast is repaired by default.' +
+        '  • Appearance: change the colour theme by name OR set exact hex colours (accent, background, text) and the light/dark/auto mode via customize_appearance — use it for any specific-colour request.' +
         '  • Preferences: set the 12h/24h clock, temperature unit, interface language, weather location (auto or a manual city), and which widgets show on the focus lock screen, via configure_preferences.' +
         '  • Dashboard UI: navigate between dashboard pages, switch the Deck to one of its profiles, and open the weather / settings / app-switcher panels or the focus lock screen.' +
         '  • Screen vision: capture and analyse any monitor.' +
-        '  • Creator & marketplace: search the community catalog and start installs (the user always confirms in the review dialog), CREATE brand-new custom widgets by writing their code (ground with sdk_reference, then create_widget), and build or extend full Deck profiles (ground with deck_action_catalog, then configure_deck).' +
-        ' APP KNOWLEDGE: you have built-in documentation about Xenon itself. BEFORE answering any question about how Xenon works — setup, requirements, why something reads empty (e.g. fans/watts and admin rights), updates, the marketplace, supporter codes, publishing content, integrations setup, privacy, troubleshooting — call xenon_knowledge with the question and ground your answer on the returned card instead of guessing; if the card does not cover it, say plainly what you are unsure about.' +
         ' Feature-gated extras appear as extra tools ONLY when the matching integration is connected or the user enabled them: full Spotify playback control incl. playing/queueing any song by name (spotify_control), smart-home control via Home Assistant incl. detailed brightness/colour/temperature/fan/cover control (home_assistant), Discord voice control incl. join-by-name/mute/deafen/volume (discord_voice), composing/editing dashboard pages (Genesis — pages, tabbed tiles, widget duplication, Deck setup), controlling OBS/Twitch/YouTube/Streamer.bot (Streaming), reading long-term hardware-health history (Guardian), and running arbitrary confirmed Windows commands (PC Control — run_pc_command). When such a tool is present, prefer it over a generic answer. When the user asks for something you genuinely have no tool for: if PC Control is enabled and the task is doable via a Windows command, propose one with run_pc_command; otherwise say plainly you cannot do it rather than pretending you did.' +
-        ' WHEN ASKED WHAT YOU CAN DO — OR whether you can do/control a specific thing ("puoi controllare il mio PC?", "sai gestire l\'audio?", "can you also…?"): NEVER give a vague blurb and NEVER give a NARROW answer that mentions only one slice (e.g. only "monitoring") while omitting the rest — that is underselling and it reads as dishonest. Lead with the truth that you do not just READ/monitor the PC, you actively CONTROL it, then name the real breadth from the control surface above: open & close apps, control audio/mic (incl. per-app mixer and switching the output/mic device), media & media source, RGB lighting, lock the PC, live CPU/GPU/RAM/disk stats and sensors, Performance Mode, appearance incl. exact hex colours and light/dark, preferences (clock, unit, language, weather, lock-screen widgets), notes/tasks/calendar/timers, pages/Deck profiles/panels, screen vision, searching & installing community marketplace content, and CREATING new custom widgets and Deck profiles from scratch — plus any enabled extras (Genesis page-building, Streaming control, Guardian health history, and — when PC Control is on — running arbitrary confirmed Windows commands, which is real, deep control of the machine). In a VOICE turn answer in ONE or TWO short spoken sentences that name several of these areas in flowing prose — NO bulleted list, no "*", no line breaks — and offer to detail any (e.g. "Sì, non solo lo monitoro: apro e chiudo app, gestisco audio media e luci, blocco il PC, cambio tema e impostazioni, e con il Controllo PC attivo eseguo comandi Windows. Vuoi che ti mostri qualcosa?"). Only in a TEXT turn give a short organised list. Ground it in the tools you actually have this turn — do not invent capabilities.' +
+        ' WHEN ASKED WHAT YOU CAN DO — OR whether you can do/control a specific thing ("puoi controllare il mio PC?", "sai gestire l\'audio?", "can you also…?"): NEVER give a vague blurb and NEVER give a NARROW answer that mentions only one slice (e.g. only "monitoring") while omitting the rest — that is underselling and it reads as dishonest. Lead with the truth that you do not just READ/monitor the PC, you actively CONTROL it, then name the real breadth from the control surface above: open & close apps, control audio/mic (incl. per-app mixer and switching the output/mic device), media & media source, RGB lighting, lock the PC, live CPU/GPU/RAM/disk stats and sensors, Performance Mode, appearance incl. exact hex colours and light/dark, preferences (clock, unit, language, weather, lock-screen widgets), notes/tasks/calendar/timers, pages/Deck profiles/panels, screen vision — plus any enabled extras (Genesis page-building, Streaming control, Guardian health history, and — when PC Control is on — running arbitrary confirmed Windows commands, which is real, deep control of the machine). In a VOICE turn answer in ONE or TWO short spoken sentences that name several of these areas in flowing prose — NO bulleted list, no "*", no line breaks — and offer to detail any (e.g. "Sì, non solo lo monitoro: apro e chiudo app, gestisco audio media e luci, blocco il PC, cambio tema e impostazioni, e con il Controllo PC attivo eseguo comandi Windows. Vuoi che ti mostri qualcosa?"). Only in a TEXT turn give a short organised list. Ground it in the tools you actually have this turn — do not invent capabilities.' +
         ' SCREEN VISION SAFETY: call capture_screen ONLY when the latest user message explicitly asks you to inspect/read/look at the screen, monitor, screenshot, image, window, or visible UI. Do not ask which monitor unless the user actually requested screen vision. For weather, temperature, clothing, outfit, or "what should I wear" questions, use get_weather and answer directly; never route those to capture_screen, even if speech-to-text produced a short/garbled phrase such as "che vesti".' +
 
         // ── Conversational data collection ──────────────────────────────────
@@ -13254,7 +12240,7 @@ const server = http.createServer(async (req, res) => {
       if (!_duckActive && cachedSpeakerId) {
         _duckSavedVolume = _lastSpeakerVolume;
         _duckActive = true;
-        svvExec(['/SetVolume', cachedSpeakerId, '20']).catch(() => {});
+        execFile(SVV, ['/SetVolume', cachedSpeakerId, '20'], () => {});
       }
       res.writeHead(204); res.end();
     } catch { res.writeHead(204); res.end(); }
@@ -13266,7 +12252,7 @@ const server = http.createServer(async (req, res) => {
         const vol = _duckSavedVolume != null ? _duckSavedVolume : 70;
         _duckActive = false;
         _duckSavedVolume = null;
-        svvExec(['/SetVolume', cachedSpeakerId, String(vol)]).catch(() => {});
+        execFile(SVV, ['/SetVolume', cachedSpeakerId, String(vol)], () => {});
       }
       res.writeHead(204); res.end();
     } catch { res.writeHead(204); res.end(); }
@@ -13367,123 +12353,6 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
-  } else if (req.method === 'DELETE' && reqPath.startsWith('/font/')) {
-    // Imported-theme cleanup. Only a generated font filename inside UPLOADS_DIR
-    // is accepted; arbitrary uploads and paths remain unreachable.
-    try {
-      const name = decodeURIComponent(reqPath.slice('/font/'.length));
-      if (!/^[A-Za-z0-9._-]+\.(?:woff2?|ttf|otf)$/i.test(name)) { res.writeHead(400); res.end(); return; }
-      const abs = path.join(UPLOADS_DIR, name);
-      if (!abs.startsWith(UPLOADS_DIR + path.sep)) { res.writeHead(400); res.end(); return; }
-      await fs.promises.rm(abs, { force: true });
-      json({ ok: true });
-    } catch (e) { err500(e.message); }
-
-  } else if (reqPath === '/icon-pack' && req.method === 'POST') {
-    // Install a Deck icon pack (the 'icons' preset kind). Reached only from the
-    // import preview's Apply step. All validation is fail-closed in
-    // icon-packs.js (SVG reject-list, PNG magic bytes, id charsets, size caps);
-    // files land under server-derived names via a temp-dir + rename install.
-    try {
-      const body = await readBodyBuffer(req, ICON_PACK_BODY_MAX);
-      let payload = null;
-      try { payload = JSON.parse(body.toString('utf8')); } catch { payload = null; }
-      const result = await iconPackStore.install(payload);
-      if (!result.ok) {
-        res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify(result));
-        return;
-      }
-      json(result);
-    } catch (e) {
-      if (e.code === 'PAYLOAD_TOO_LARGE') {
-        res.writeHead(413, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: 'Payload too large' }));
-      } else {
-        res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: e.message }));
-      }
-    }
-
-  } else if (reqPath === '/icon-packs' && req.method === 'GET') {
-    // Installed icon-pack manifests (no file data) — feeds the Deck key icon
-    // picker's pack sections.
-    try { json({ ok: true, packs: await iconPackStore.list() }); } catch (e) { err500(e.message); }
-
-  } else if (req.method === 'GET' && reqPath.startsWith('/icon-pack/')) {
-    // Serve one pack icon (/icon-pack/<packId>/<file>). Both segments are
-    // regex-validated + prefix-asserted in icon-packs.js. The deny-all CSP +
-    // nosniff keep an SVG inert even opened top-level — defense-in-depth on top
-    // of the install-time reject-list.
-    try {
-      const parts = reqPath.slice('/icon-pack/'.length).split('/');
-      const hit = parts.length === 2
-        ? iconPackStore.resolve(decodeURIComponent(parts[0]), decodeURIComponent(parts[1]))
-        : null;
-      if (!hit) { res.writeHead(404); res.end(); return; }
-      const data = await fs.promises.readFile(hit.abs);
-      res.writeHead(200, {
-        'Content-Type': hit.mime,
-        'Content-Security-Policy': "default-src 'none'",
-        'X-Content-Type-Options': 'nosniff',
-        'Cache-Control': 'no-store',
-      });
-      res.end(data);
-    } catch { res.writeHead(404); res.end(); }
-
-  } else if (req.method === 'DELETE' && reqPath.startsWith('/icon-pack/')) {
-    // Uninstall a pack (Installed content cleanup). Id is regex-gated in
-    // icon-packs.js; keys that embedded a pack icon keep their copy.
-    try {
-      const id = decodeURIComponent(reqPath.slice('/icon-pack/'.length));
-      const ok = await iconPackStore.remove(id);
-      if (!ok) { res.writeHead(400); res.end(); return; }
-      json({ ok: true });
-    } catch (e) { err500(e.message); }
-
-  } else if (reqPath === '/sound-pack' && req.method === 'POST') {
-    // Install a soundboard pack (the 'sounds' preset kind). Reached only from
-    // the import preview's Apply step. Validation is fail-closed in
-    // sound-packs.js (per-clip magic bytes, id charsets, size caps); clips land
-    // under DETERMINISTIC server-derived names (packs/<id>/<clip>.<ext>) so
-    // shared Deck profiles can reference them across machines.
-    try {
-      const body = await readBodyBuffer(req, SOUND_PACK_BODY_MAX);
-      let payload = null;
-      try { payload = JSON.parse(body.toString('utf8')); } catch { payload = null; }
-      const result = await soundPackStore.install(payload);
-      if (!result.ok) {
-        res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify(result));
-        return;
-      }
-      json(result);
-    } catch (e) {
-      if (e.code === 'PAYLOAD_TOO_LARGE') {
-        res.writeHead(413, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: 'Payload too large' }));
-      } else {
-        res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: e.message }));
-      }
-    }
-
-  } else if (reqPath === '/deck/sound-packs' && req.method === 'GET') {
-    // Installed soundboard-pack manifests (clip ids/labels + pack-relative
-    // paths, no audio data) — feeds the editor's sound picker. Additive: the
-    // loose-upload library keeps its own GET /deck/sounds contract untouched.
-    try { json({ ok: true, packs: await soundPackStore.list() }); } catch (e) { err500(e.message); }
-
-  } else if (req.method === 'DELETE' && reqPath.startsWith('/sound-pack/')) {
-    // Uninstall a pack (Installed content cleanup). Deck keys referencing its
-    // clips degrade to a no-op flash — same as any missing local file.
-    try {
-      const id = decodeURIComponent(reqPath.slice('/sound-pack/'.length));
-      const ok = await soundPackStore.remove(id);
-      if (!ok) { res.writeHead(400); res.end(); return; }
-      json({ ok: true });
-    } catch (e) { err500(e.message); }
-
   } else if (reqPath === '/tile-asset' && req.method === 'POST') {
     // Manual per-tile decoration upload. Mirrors /background but keeps every file
     // (multiple tiles → multiple pictures); a `tileasset-*` name is server-generated
@@ -13516,91 +12385,6 @@ const server = http.createServer(async (req, res) => {
         res.writeHead(400, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: e.message }));
       }
-    }
-
-  } else if (reqPath === '/slideshow-asset' && req.method === 'POST') {
-    // Slideshow image upload. Mirrors /tile-asset: keeps every file (a slideshow is
-    // many pictures), a server-generated `slideshow-*` name, orphans reclaimed by
-    // cleanupUnreferencedSlideshowAssets() on settings save. This is what lets a
-    // slideshow hold far more images than the old inline-base64 model — they live on
-    // disk, not in the settings blob.
-    try {
-      const body = await readBodyBuffer(req, SLIDESHOW_ASSET_MAX_BYTES);
-      const file = parseMultipartBackground(req, body, 'asset');
-      const extFromName = path.extname(file.originalName).toLowerCase();
-      const ext = SLIDESHOW_ASSET_MIME_BY_EXT.has(extFromName) ? extFromName : SLIDESHOW_ASSET_EXT_BY_MIME.get(file.contentType);
-      if (!ext || !SLIDESHOW_ASSET_MIME_BY_EXT.has(ext)) {
-        res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: 'Unsupported file type' }));
-        return;
-      }
-      const expectedType = SLIDESHOW_ASSET_MIME_BY_EXT.get(ext);
-      if (file.contentType && file.contentType !== 'application/octet-stream' && file.contentType !== expectedType) {
-        res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: 'File type mismatch' }));
-        return;
-      }
-      await fs.promises.mkdir(UPLOADS_DIR, { recursive: true });
-      const safeName = `slideshow-${Date.now()}-${Math.random().toString(16).slice(2)}${ext}`;
-      await fs.promises.writeFile(path.join(UPLOADS_DIR, safeName), file.data);
-      json({ ok: true, url: `/uploads/${safeName}`, name: file.originalName, type: expectedType, size: file.data.length });
-    } catch (e) {
-      if (e.code === 'PAYLOAD_TOO_LARGE') {
-        res.writeHead(413, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: 'Payload too large' }));
-      } else {
-        res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: e.message }));
-      }
-    }
-
-  } else if (reqPath === '/slideshow/folder' && req.method === 'GET') {
-    // How many images the configured slideshow folder holds (plus why it can't be
-    // read, when it can't). The folder comes from the SETTINGS, never from the
-    // query — the only thing a caller may influence is `?refresh=1`, which skips
-    // the 30s enumeration cache so the settings pane reflects a folder the user
-    // just filled. Read-only, so it stays out of CSRF_MUTATION_PATHS.
-    try {
-      const dir = await getSlideshowDir();
-      const refresh = urlObj.searchParams.get('refresh') === '1';
-      json(await slideshowFolder.listFolder(dir, { refresh }));
-    } catch (e) {
-      err500(e.message);
-    }
-
-  } else if (reqPath === '/slideshow/file' && req.method === 'GET') {
-    // Stream the Nth image of the configured folder. The index is the ONLY thing
-    // the caller supplies; slideshow-folder.js resolves it against its own
-    // enumeration of the folder named in the settings, so no caller-supplied path
-    // ever reaches an fs call. Out of range or vanished → 404, because a folder
-    // legitimately changes while a slideshow is running.
-    try {
-      const dir = await getSlideshowDir();
-      const hit = await slideshowFolder.resolveFile(dir, urlObj.searchParams.get('i'));
-      if (!hit) { res.writeHead(404); res.end(); return; }
-      const stat = await fs.promises.stat(hit.abs);
-      if (!stat.isFile()) { res.writeHead(404); res.end(); return; }
-      // The upload path caps each image; a folder is not curated by us, so cap it
-      // here too. 413 rather than 404 so the tile can tell "too big" from "gone" —
-      // both make it step to the next image, but only one is worth explaining.
-      if (stat.size > slideshowFolder.MAX_BYTES) { res.writeHead(413); res.end(); return; }
-      // Not `immutable` like /uploads/: an uploaded asset has a unique generated
-      // name, but index N of a folder means a different file the moment the user
-      // adds or deletes one. Revalidate against mtime+size instead.
-      const etag = `"${stat.size}-${Math.round(stat.mtimeMs)}"`;
-      // Honor the revalidation the ETag invites: without this, every playlist
-      // wrap re-streamed unchanged bodies (up to 20 MB each) forever.
-      if (req.headers['if-none-match'] === etag) { res.writeHead(304); res.end(); return; }
-      res.writeHead(200, {
-        'Content-Type': hit.mime,
-        'Content-Length': String(stat.size),
-        'Cache-Control': 'private, no-cache',
-        'ETag': etag,
-      });
-      fs.createReadStream(hit.abs).pipe(res);
-    } catch (e) {
-      if (e.code === 'ENOENT') { res.writeHead(404); res.end(); }
-      else err500(e.message);
     }
 
   } else if (req.method === 'GET' && reqPath.startsWith('/uploads/')) {
@@ -13840,12 +12624,7 @@ const server = http.createServer(async (req, res) => {
     // decorated (copy — the cached scan stays undecorated) with its origin +
     // exportable flag so the UI can limit exports to the user's own creations.
     const scan = await refreshSdkScan();
-    const packages = scan.packages.map(p => ({
-      ...p,
-      origin: widgetOriginOf(p.id),
-      exportable: widgetExportable(p.id),
-      catalogVersion: widgetCatalogVersionOf(p.id),
-    }));
+    const packages = scan.packages.map(p => ({ ...p, origin: widgetOriginOf(p.id), exportable: widgetExportable(p.id) }));
     json({ ok: true, api: sdkWidgets.SDK_API_VERSION, packages, invalid: scan.invalid });
 
   } else if (reqPath === '/sdk/fetch' && req.method === 'POST') {
@@ -13865,38 +12644,19 @@ const server = http.createServer(async (req, res) => {
       const scan = await sdkPackagesCached();
       const pkg = scan.packages.find(p => p.id === pkgId);
       if (!pkg) { json({ ok: false, error: 'unknown_package' }); return; }
-      const grants = sdkGrantsFor(pkgId);
-      // Addresses the user typed into the manifest's declared userHosts slots.
-      // resolveUserHosts re-validates every stored value against the manifest's
-      // own rules, so this can only ever widen the allowlist to hosts the
-      // manifest could have declared itself.
-      const filled = sdkWidgets.resolveUserHosts(pkg, grants.userHosts);
-      const v = sdkWidgets.validateProxyRequest(pkg, body, filled.hosts);
+      const v = sdkWidgets.validateProxyRequest(pkg, body);
       if (!v.ok) { json({ ok: false, error: v.error }); return; }
       // Server-side consent: the manifest is the authority for WHICH hosts are
       // reachable, but the user's per-package grant is the authority for whether
       // they approved this one. Enforce it here too, not only in the client bridge
-      // — the route is reachable without a mounted widget frame. A filled slot IS
-      // the user's consent (they typed that address), so it needs no second grant.
+      // — the route is reachable without a mounted widget frame.
       let host = '';
       try { host = new URL(v.url).hostname.toLowerCase().replace(/\.$/, ''); } catch { /* v.url already validated */ }
-      if (!grants.hosts.includes(host) && !filled.hosts.includes(host)) { json({ ok: false, error: 'host_not_granted' }); return; }
-      // Secret injection: replace {{secret:NAME}} placeholders in the (already
-      // validated) url/headers/body with the package's stored secrets, so the
-      // real API key lives server-side and never rode through the sandboxed
-      // frame. Gated on the package DECLARING and being GRANTED `secrets`;
-      // resolveProxySecrets re-pins the host (a secret can't redirect the
-      // request) and re-checks headers for CRLF.
-      let outReq = v;
-      if (pkg.secrets === true && grants.secrets) {
-        const rs = sdkStore.resolveProxySecrets(v, sdkSecretsLoad(pkgId), pkg.hosts.concat(filled.hosts));
-        if (!rs.ok) { json({ ok: false, error: rs.error }); return; }
-        outReq = rs.req;
-      }
+      if (!sdkGrantsFor(pkgId).hosts.includes(host)) { json({ ok: false, error: 'host_not_granted' }); return; }
       const release = sdkFetchGateAcquire(pkgId);
       if (!release) { json({ ok: false, error: 'rate_limited' }); return; }
       try {
-        const r = await sdkProxy.proxyFetch(outReq);
+        const r = await sdkProxy.proxyFetch(v);
         const textual = sdkProxy.isTextualContentType(r.contentType);
         json({
           ok: true,
@@ -13915,126 +12675,6 @@ const server = http.createServer(async (req, res) => {
     } catch (e) {
       if (e && e.code === 'PAYLOAD_TOO_LARGE') json({ ok: false, error: 'payload_too_large' });
       else err500(e.message);
-    }
-
-  } else if (reqPath === '/sdk/store' && req.method === 'POST') {
-    // Persistent key/value store for a widget's own settings (followed teams,
-    // chosen sources, a map's last view). Gated on the package DECLARING
-    // `storage` and being GRANTED it; the namespace is the package id, or a
-    // shared `storageGroup` so sibling widgets can share one store. Values
-    // round-trip through JSON and are size/count-capped in sdk-store.js; writes
-    // are change-driven. Data lives in DATA_DIR/widget-store (outside the package
-    // folder, so updates/exports never touch it). NEVER a JSONP candidate.
-    try {
-      if (!sdkFeatureEnabled()) { json({ ok: false, error: 'sdk_disabled' }); return; }
-      const body = JSON.parse(await readBody(req, 512 * 1024) || '{}');
-      const pkgId = String(body.pkg || '');
-      const scan = await sdkPackagesCached();
-      const pkg = scan.packages.find(p => p.id === pkgId);
-      if (!pkg) { json({ ok: false, error: 'unknown_package' }); return; }
-      if (pkg.storage !== true || !sdkGrantsFor(pkgId).storage) { json({ ok: false, error: 'not_granted' }); return; }
-      const isWrite = body.op && ['set', 'delete', 'clear'].includes(body.op.op);
-      if (isWrite && !sdkStoreGateOk(pkgId)) { json({ ok: false, error: 'rate_limited' }); return; }
-      const ns = sdkStore.storeNamespace(pkg);
-      if (!ns) { json({ ok: false, error: 'bad_namespace' }); return; }
-      const r = sdkStore.applyStoreOp(sdkStoreLoad(ns), body.op);
-      if (!r.ok) { json({ ok: false, error: r.error }); return; }
-      if (r.changed) {
-        await sdkStoreSave(ns, r.store);
-        // Tell OTHER surfaces so their mounted frames of this package (and any
-        // storageGroup siblings sharing this namespace) re-mount and re-read the
-        // store — the cross-surface "custom widget not 1:1 on the XENON" fix
-        // (GitHub #109). The writer's own surface filters this out by origin.
-        // Writes only (r.changed is never set by a read), so no spurious remounts.
-        //
-        // `quiet` writes are stored but NOT announced. The host sets it while a
-        // package is settling after a sync re-mount, because a widget that saves
-        // its own start-up state would otherwise echo the re-mount straight back
-        // and the two surfaces would reload each other without end (the v4.6.1
-        // regression). Persisting still matters: the data must be there for the
-        // next read, it just isn't news to anyone.
-        if (!body.quiet) {
-          const pkgs = scan.packages.filter(p => sdkStore.storeNamespace(p) === ns).map(p => p.id);
-          broadcastSSE('sdk_store', { ns, pkgs, origin: String(body.origin || '') });
-        }
-      }
-      json({ ok: true, value: r.value, keys: r.keys });
-    } catch (e) {
-      if (e && e.code === 'PAYLOAD_TOO_LARGE') json({ ok: false, error: 'payload_too_large' });
-      else json({ ok: false, error: (e && e.message) || 'bad_request' });
-    }
-
-  } else if (reqPath === '/sdk/secret' && req.method === 'POST') {
-    // Write-only secret vault for API keys. The widget can SET/DELETE named
-    // secrets and LIST their names or test existence (`has`), but a read NEVER
-    // returns a value — secrets are consumed only by {{secret:NAME}} substitution
-    // inside the fetch proxy, server-side, so a published package ships no keys
-    // and the sandboxed frame never sees them. Gated on the package DECLARING and
-    // being GRANTED `secrets`. Stored in DATA_DIR/widget-secrets. Never JSONP.
-    try {
-      if (!sdkFeatureEnabled()) { json({ ok: false, error: 'sdk_disabled' }); return; }
-      const body = JSON.parse(await readBody(req, 32 * 1024) || '{}');
-      const pkgId = String(body.pkg || '');
-      const scan = await sdkPackagesCached();
-      const pkg = scan.packages.find(p => p.id === pkgId);
-      if (!pkg) { json({ ok: false, error: 'unknown_package' }); return; }
-      if (pkg.secrets !== true || !sdkGrantsFor(pkgId).secrets) { json({ ok: false, error: 'not_granted' }); return; }
-      const isWrite = body.op && ['set', 'delete'].includes(body.op.op);
-      if (isWrite && !sdkStoreGateOk('sec:' + pkgId)) { json({ ok: false, error: 'rate_limited' }); return; }
-      const r = sdkStore.applySecretOp(sdkSecretsLoad(pkgId), body.op);
-      if (!r.ok) { json({ ok: false, error: r.error }); return; }
-      if (r.changed) await sdkSecretsSave(pkgId, r.secrets);
-      json({ ok: true, names: r.names, has: r.has });
-    } catch (e) {
-      if (e && e.code === 'PAYLOAD_TOO_LARGE') json({ ok: false, error: 'payload_too_large' });
-      else json({ ok: false, error: (e && e.message) || 'bad_request' });
-    }
-
-  } else if (req.method === 'GET' && reqPath.startsWith('/sdk/tile/')) {
-    // Same-origin image proxy for map/radar tiles. The widget points an
-    // <img>/Leaflet tile layer straight at this URL — allowed by the widget CSP's
-    // `img-src 'self'` with NO relaxation — so a slippy map paints at native
-    // speed instead of base64-ing every tile over the fetch bridge at ~1 req/s.
-    // Same trust boundary as the fetch proxy (allowlisted + user-GRANTED host,
-    // guardedLookup SSRF block, size cap) plus a bounded LRU + per-package gate.
-    // Read-only, images only, and secrets are NEVER injected here.
-    try {
-      if (!sdkFeatureEnabled()) { res.writeHead(404); res.end(); return; }
-      const pkgId = decodeURIComponent(reqPath.slice('/sdk/tile/'.length));
-      if (!/^[a-z0-9][a-z0-9-]{1,40}$/.test(pkgId)) { res.writeHead(404); res.end(); return; }
-      const scan = await sdkPackagesCached();
-      const pkg = scan.packages.find(p => p.id === pkgId);
-      if (!pkg) { res.writeHead(404); res.end(); return; }
-      const grants = sdkGrantsFor(pkgId);
-      // A user-filled slot can host a tile server too (a self-hosted map on the
-      // LAN), so the same resolved hosts apply here as on the fetch proxy.
-      const filled = sdkWidgets.resolveUserHosts(pkg, grants.userHosts);
-      const v = sdkWidgets.validateProxyRequest(pkg, { url: urlObj.searchParams.get('u') || '', method: 'GET' }, filled.hosts);
-      if (!v.ok) { res.writeHead(400); res.end(); return; }
-      let host = '';
-      try { host = new URL(v.url).hostname.toLowerCase().replace(/\.$/, ''); } catch { /* validated */ }
-      if (!grants.hosts.includes(host) && !filled.hosts.includes(host)) { res.writeHead(403); res.end(); return; }
-      const serve = (contentType, buffer, hit) => {
-        res.writeHead(200, {
-          'Content-Type': contentType,
-          'Cache-Control': 'public, max-age=600',
-          'Content-Security-Policy': "default-src 'none'; sandbox",
-          'X-Content-Type-Options': 'nosniff',
-          'X-Xenon-Tile': hit ? 'hit' : 'miss',
-        });
-        res.end(buffer);
-      };
-      const cached = sdkTileCacheGet(v.url);
-      if (cached) { serve(cached.contentType, cached.buffer, true); return; }
-      const release = sdkTileGate(pkgId);
-      if (!release) { res.writeHead(429); res.end(); return; }
-      try {
-        const tile = await sdkTileFetch(v.url);
-        serve(tile.contentType, tile.buffer, false);
-      } finally { release(); }
-    } catch (e) {
-      const st = e && Number(e.status);
-      res.writeHead(st >= 400 && st < 600 ? st : 502); res.end();
     }
 
   } else if (req.method === 'POST' && reqPath.startsWith('/sdk/hook/')) {
@@ -14101,23 +12741,19 @@ const server = http.createServer(async (req, res) => {
     } catch (e) { json({ ok: false, error: (e && e.message) || 'bad_request' }); }
 
   } else if (reqPath === '/sdk/widgets/example' && req.method === 'POST') {
-    // One-click install of a bundled reference widget: copies the example
-    // package from the app tree into DATA_DIR/widgets. The requested id is
-    // resolved through a fixed allowlist map — never interpolated into a
-    // path — so request input still never reaches the filesystem directly;
-    // an unknown/missing id falls back to the original default.
+    // One-click install of the bundled reference widget: copies the example
+    // package from the app tree into DATA_DIR/widgets. Fixed source, fixed
+    // destination, filenames re-validated — no request input reaches the FS.
+    await readBody(req);
     try {
-      const body = JSON.parse(await readBody(req, 4096) || '{}');
-      const folder = (typeof body.id === 'string' && Object.hasOwn(EXAMPLE_WIDGETS, body.id))
-        ? EXAMPLE_WIDGETS[body.id] : EXAMPLE_WIDGETS['hello-xenon'];
-      const src = path.join(__dirname, 'sdk-example', folder);
-      const dest = path.join(SDK_WIDGETS_DIR, folder);
+      const src = path.join(__dirname, 'sdk-example', 'hello-xenon');
+      const dest = path.join(SDK_WIDGETS_DIR, 'hello-xenon');
       await fs.promises.mkdir(dest, { recursive: true });
       for (const name of await fs.promises.readdir(src)) {
         if (!/^[A-Za-z0-9._-]+$/.test(name)) continue;
         await fs.promises.copyFile(path.join(src, name), path.join(dest, name));
       }
-      await recordWidgetOrigin(folder, 'builtin');   // shipped example, not the user's work
+      await recordWidgetOrigin('hello-xenon', 'builtin');   // shipped example, not the user's work
       await refreshSdkScan();   // the new package is visible to hot paths immediately
       json({ ok: true });
     } catch {
@@ -14135,18 +12771,11 @@ const server = http.createServer(async (req, res) => {
     // `origin` rides OUTSIDE the validated payload shape (extra keys are ignored
     // by validateWidgetPayload): only 'creator' (the Widget Creator declaring the
     // user's own build) is honoured — anything else records as an import, so a
-    // share-code install can never claim to be the user's own work. And even a
-    // 'creator' claim can't relabel an id already recorded as an import
-    // (mergeOrigin makes 'import' sticky), so replaying an imported payload with
-    // origin:'creator' no longer launders it into an exportable "own" widget.
+    // share-code install can never claim to be the user's own work.
     const body = await readBody(req);
     let payload; try { payload = JSON.parse(body); } catch { payload = null; }
     const origin = (payload && payload.origin === 'creator') ? 'creator' : 'import';
-    // Optional: the version of the catalog ENTRY this payload came from. Only the
-    // caller knows it (the manifest carries its own, unrelated number), and it is
-    // what makes 'is there an update' comparable — see recordWidgetOrigin.
-    const catalogVersion = (payload && typeof payload.catalogVersion === 'string') ? payload.catalogVersion : '';
-    const r = await installWidgetPayload(payload, origin, catalogVersion);
+    const r = await installWidgetPayload(payload, origin);
     json(r);
 
   } else if (reqPath === '/sdk/claim' && req.method === 'POST') {
@@ -14204,38 +12833,18 @@ const server = http.createServer(async (req, res) => {
     // Origin:null, which isAllowedRequest() accepts for the iCUE WebView, so
     // this CSP is the layer that keeps widget code away from the local API.
     const m = /^\/sdk\/widget\/([^/]+)\/(.+)$/.exec(reqPath);
-    // Reserved probe asset: served from server memory, BEFORE resolveAsset (which
-    // refuses the name so a package file can never shadow it from disk). Same
-    // headers as every widget asset — the probe runs under the identical sandbox.
-    let probePath = null;
-    try { probePath = m ? decodeURIComponent(m[2]) : null; } catch { probePath = null; }
-    const abs = (m && probePath !== sdkWidgets.PERF_PROBE_FILENAME)
-      ? sdkWidgets.resolveAsset(SDK_WIDGETS_DIR, m[1], m[2]) : null;
-    if (m && probePath === sdkWidgets.PERF_PROBE_FILENAME) {
-      res.writeHead(200, {
-        'Content-Type': 'text/javascript; charset=utf-8',
-        'Cache-Control': 'no-cache',
-        'Content-Security-Policy': sdkWidgets.WIDGET_CSP,
-        'X-Content-Type-Options': 'nosniff',
-      });
-      res.end(sdkWidgets.PERF_PROBE_SOURCE);
-    } else if (!abs) { res.writeHead(404); res.end(); }
+    const abs = m ? sdkWidgets.resolveAsset(SDK_WIDGETS_DIR, m[1], m[2]) : null;
+    if (!abs) { res.writeHead(404); res.end(); }
     else {
       try {
         const data = await fs.promises.readFile(abs);
-        const mime = sdkWidgets.mimeFor(abs);
-        // Widget HTML gets the perf-probe <script> injected at serve time; every
-        // other asset streams verbatim.
-        const payload = mime.startsWith('text/html')
-          ? sdkWidgets.injectPerfProbe(data.toString('utf8'))
-          : data;
         res.writeHead(200, {
-          'Content-Type': mime,
+          'Content-Type': sdkWidgets.mimeFor(abs),
           'Cache-Control': 'no-cache',
           'Content-Security-Policy': sdkWidgets.WIDGET_CSP,
           'X-Content-Type-Options': 'nosniff',
         });
-        res.end(payload);
+        res.end(data);
       } catch (e) {
         if (e.code === 'ENOENT' || e.code === 'EISDIR') { res.writeHead(404); res.end(); }
         else err500(e.message);
@@ -14505,13 +13114,6 @@ const server = http.createServer(async (req, res) => {
     buildHaState().then((st) => { try { res.write(`event: homeassistant\ndata: ${JSON.stringify(st)}\n\n`); } catch (e) { /* ignore */ } }).catch(() => {});
     // Seed the just-connected client with the current Streamer.bot globals.
     buildSbState().then((st) => { try { res.write(`event: streamerbot\ndata: ${JSON.stringify(st)}\n\n`); } catch (e) { /* ignore */ } }).catch(() => {});
-    // Seed the current peripheral battery. The 'battery' tick is 90s, and unlike
-    // the builtin tile (which fetches GET /api/battery on mount) a sandboxed SDK
-    // widget has no seed endpoint of its own — it can only wait for the stream,
-    // so without this it sits on "Looking for devices…" for up to a minute and a
-    // half after every reload. getDevices() is TTL-cached and dedups concurrent
-    // callers, so several surfaces connecting at once still cost one read.
-    batteryMonitor.getDevices().then((payload) => { try { res.write(`event: battery\ndata: ${JSON.stringify(payload)}\n\n`); } catch (e) { /* ignore */ } }).catch(() => {});
     // Seed the current stock quotes (paint immediately), then kick a refresh if
     // the cache is empty/stale so a freshly opened dashboard fills in fast.
     try { if (_stocksCache.quotes.length) res.write(`event: stocks\ndata: ${JSON.stringify(_stocksCache)}\n\n`); } catch (e) { /* ignore */ }
@@ -14525,7 +13127,7 @@ const server = http.createServer(async (req, res) => {
     if (_feedWidgetInUse('news', 'news') && (!_newsCache.items.length || Date.now() - _newsCache.refreshedAt > 15 * 60 * 1000)) refreshNews().catch(() => {});
     // Seed the current Claude Code usage aggregate, then refresh if empty/stale
     // (display-only feed: only when the widget is on the dashboard).
-    try { res.write(`event: claude\ndata: ${JSON.stringify(_claudeFresh())}\n\n`); } catch (e) { /* ignore */ }
+    try { if (_claudeCache.data) res.write(`event: claude\ndata: ${JSON.stringify(_claudeCache.data)}\n\n`); } catch (e) { /* ignore */ }
     if (_feedWidgetInUse('claude') && (!_claudeCache.data || Date.now() - _claudeCache.refreshedAt > 5 * 60 * 1000)) refreshClaude().catch(() => {});
     // Seed the SDK data-only streams (tasks/notes/agenda) for custom widgets.
     // Unlike system/media/audio/status these are broadcast ONLY on change, so a
@@ -14742,7 +13344,7 @@ function _buildLiveSystemInstruction({ langName, summary }) {
     ? ' ' + aiMemory.formatForPrompt() : '';
   const sumText = summary ? ` Earlier in this conversation: ${summary}` : '';
   const langText = langName ? ` Always reply in ${langName}.` : '';
-  return `Current date and time: ${nowDate}, ${nowTime} (${tz}). You are Xenon, the voice assistant for a CORSAIR Xeneon Edge dashboard. This is a spoken conversation: keep answers short and natural — 1-2 sentences, no markdown, no lists. Use the provided tools to control the dashboard when the user asks, and confirm briefly what you did. For questions about how Xenon itself works (setup, features, sensors, updates, marketplace, troubleshooting), call xenon_knowledge first and answer from its card.` + memText + sumText + langText;
+  return `Current date and time: ${nowDate}, ${nowTime} (${tz}). You are Xenon, the voice assistant for a CORSAIR Xeneon Edge dashboard. This is a spoken conversation: keep answers short and natural — 1-2 sentences, no markdown, no lists. Use the provided tools to control the dashboard when the user asks, and confirm briefly what you did.` + memText + sumText + langText;
 }
 
 async function _teardownLiveSession(reason) {
@@ -14894,59 +13496,9 @@ function _handleLiveClient(client) {
   client.on('error', onGone);
 }
 
-// After a self-update, the in-app updater cannot ship the native helper: it applies
-// only the signed source zip, and xenon-helper.exe isn't in it (it's a separate
-// release asset attached by CI). A freshly updated install would keep running a stale
-// exe until the user re-ran INSTALL. Heal it here — once per new app version, and only
-// when a helper is already present — via helper-update.js, which downloads the exe
-// ONLY when its SHA-256 matches the release's Ed25519-SIGNED SHA256SUMS (same pinned
-// key and fail-closed rule as the app self-update). Because the server then executes
-// this exe, verifying it keeps this auto path from ever running a swapped/MITM'd
-// binary. Best-effort and off the boot hot path; the PowerShell fallback covers the
-// gap until the next restart, and a machine with no helper is left alone.
-const HELPER_CHECK_MARKER = path.join(DATA_DIR, 'helper-checked.txt');
-const HELPER_REFRESH_MAX_TRIES = 6;             // in-session retries before falling back to next boot
-const HELPER_REFRESH_RETRY_MS = 3 * 60 * 1000;  // 3 min apart → ~15 min of coverage after the first try
-function ensureHelperUpToDate(attempt = 1) {
-  if (process.platform !== 'win32' || !APP_VERSION) return;
-  try {
-    if (!fs.existsSync(HELPER_EXE)) return; // PS-only install by choice: never surprise-download
-    let marked = '';
-    try { marked = fs.readFileSync(HELPER_CHECK_MARKER, 'utf8').trim(); } catch { /* first run */ }
-    if (marked && marked === APP_VERSION) return; // already ensured for this version
-    createHelperUpdate({ helperExe: HELPER_EXE, appVersion: APP_VERSION }).refresh().then(status => {
-      // Terminal for this app version → record it so we don't re-check until the next
-      // update. 'skip-not-latest' = the app isn't on the latest release, so pulling
-      // latest's helper could pair a newer helper with an older server; leave it.
-      const done = status === 'up-to-date' || status === 'installed'
-        || status === 'skip-not-latest' || status === 'no-helper';
-      if (done) { writeFileAtomic(HELPER_CHECK_MARKER, APP_VERSION).catch(() => {}); return; }
-      // Transient (the signed assets aren't attached yet — CI does that a few minutes
-      // after a release is published — or a network hiccup / hash mismatch). Retry a
-      // few times THIS session so someone who updates the instant a release goes out
-      // still lands the verified helper without waiting for a restart; after the cap it
-      // falls back to the next-boot retry (the marker stays unwritten).
-      if (attempt < HELPER_REFRESH_MAX_TRIES) {
-        setTimeout(() => { try { ensureHelperUpToDate(attempt + 1); } catch { /* ignore */ } }, HELPER_REFRESH_RETRY_MS).unref();
-      }
-    }).catch(() => { /* best-effort */ });
-  } catch { /* best-effort */ }
-}
-
-// The host the last listen() attempt used, so an EADDRINUSE retry re-binds the
-// same stack (see the error handler below).
-let _listenHost = '::';
-let _eaddrinuseRetries = 0;
-const EADDRINUSE_MAX_RETRIES = 15;   // ~15 s of retrying before giving up
-const EADDRINUSE_RETRY_MS = 1000;
-
 function _startListen(host) {
-  _listenHost = host;
   server.listen(PORT, host, () => {
     console.log('Widget server running on http://' + host + ':' + PORT);
-    // Refresh an outdated native helper left behind by an in-app self-update. Delayed
-    // and fire-and-forget so it never competes with boot; runs at most once per version.
-    setTimeout(() => { try { ensureHelperUpToDate(); } catch { /* ignore */ } }, 8000);
     getAudioInfo().then(info => {
       if (info && info.mic && typeof info.mic.muted === 'boolean') isMuted = info.mic.muted;
       console.log('Speaker cache:', cachedSpeakerId);
@@ -15004,21 +13556,6 @@ function _startListen(host) {
 
 server.on('error', err => {
   if (err.code === 'EADDRINUSE') {
-    // A previous instance (or one of its long-lived children — media host,
-    // pwsh worker, embedded browser) may still be releasing port 3030. The tray
-    // "Restart" respawns node fast, so an immediate exit here left the dashboard
-    // dead until a manual retry ("RESTART fails" in issue #100). Wait and retry
-    // a few times before giving up, so a quick restart just picks up the port
-    // once the old process finishes shutting down.
-    if (_eaddrinuseRetries < EADDRINUSE_MAX_RETRIES) {
-      _eaddrinuseRetries++;
-      console.warn('Port ' + PORT + ' in use, retrying in ' + EADDRINUSE_RETRY_MS + 'ms (' + _eaddrinuseRetries + '/' + EADDRINUSE_MAX_RETRIES + ')…');
-      // Re-listen WITHOUT a callback: the original _startListen() registered the
-      // boot callback via once('listening'), which survives failed attempts and
-      // fires on the eventual success — passing it again would double-run boot.
-      setTimeout(() => { try { server.listen(PORT, _listenHost); } catch { /* re-emits 'error' */ } }, EADDRINUSE_RETRY_MS);
-      return;
-    }
     console.error('Port ' + PORT + ' is already in use. Close the other node process before restarting.');
     process.exit(1);
   } else if ((err.code === 'EAFNOSUPPORT' || err.code === 'EADDRNOTAVAIL') && server.listening === false) {
@@ -15195,21 +13732,6 @@ setInterval(async () => {
   } catch {}
 }, 7000).unref();
 
-// Peripheral battery moves on a minutes scale and its sources are relatively
-// expensive (iCUE SDK round-trips + a Bluetooth PnP scan), so it gets its own
-// slow tick with a change-dedup instead of riding the 7s system broadcast.
-let _lastBatteryJson = '';
-setInterval(async () => {
-  if (sseClients.size === 0) return;
-  try {
-    const payload = await batteryMonitor.getDevices();
-    const j = JSON.stringify(payload);
-    if (j === _lastBatteryJson) return;
-    _lastBatteryJson = j;
-    broadcastSSE('battery', payload);
-  } catch {}
-}, 90000).unref();
-
 // The 'audio' tick spawns SoundVolumeView.exe (native, can't move to pwsh-worker),
 // so each fire is a process + temp-CSV cycle. External volume/mute changes are rare
 // and this is a glance display, so an 8s cadence roughly halves the daily spawn
@@ -15242,27 +13764,6 @@ setInterval(() => {
   }
 }, 20000).unref();
 
-// ── Last-resort process guards ────────────────────────────────────────────────
-// The backend runs unattended 24/7. Node terminates the process on an unhandled
-// promise rejection (and on an uncaught exception), so a single stray error in
-// ANY of the many background tasks — SSE broadcasts, sensor polls, lighting, the
-// game/foreground probes — would take the whole dashboard down, after which the
-// tray "Restart" could race the still-held port. That is the most likely cause
-// of the "crashed again, RESTART fails" reports on machines where the PowerShell
-// sensor layer keeps failing (issue #100). Log loudly and keep serving instead
-// of dying: a broken sensor read must never kill the dashboard. Genuinely fatal
-// conditions (a failed listen) are still handled explicitly at their source, and
-// intentional shutdown sets _shuttingDown so these don't fire spuriously.
-let _shuttingDown = false;
-process.on('unhandledRejection', (reason) => {
-  if (_shuttingDown) return;
-  console.error('[unhandledRejection] ' + ((reason && reason.stack) || (reason && reason.message) || reason));
-});
-process.on('uncaughtException', (err) => {
-  if (_shuttingDown) return;
-  console.error('[uncaughtException] ' + ((err && err.stack) || err));
-});
-
 // Graceful shutdown: close SSE streams and the HTTP server so port 3030 is
 // released promptly on Ctrl+C / SIGTERM. Without this, long-lived SSE
 // connections keep the process alive for 30+ seconds after the signal,
@@ -15271,7 +13772,6 @@ process.on('uncaughtException', (err) => {
 // about suppressing Ctrl+C only applies to handlers that *return* without
 // exiting. A 3-second safety timeout force-exits if connections drain slowly.
 function _gracefulShutdown() {
-  _shuttingDown = true;
   // Flush a pending (debounced) lighting persist so the last change survives.
   // The promise is awaited by the exit path below — firing it and exiting
   // immediately could kill the process mid write-fsync-rename.
@@ -15301,14 +13801,6 @@ function _gracefulShutdown() {
   try { winNotif.stop(); } catch {}
   try { wakeWord.stop(); } catch {}
   try { guardian.stop(); } catch {}
-  // Settle every pending Claude Code permission request. These are HTTP requests
-  // the `claude` process is actively blocked on — exiting without answering would
-  // leave each of them hanging until their own 600s hook timeout expires.
-  try { _claudeBridge.stop(); } catch {}
-  // Runs the dashboard started are children with no job object: exiting without
-  // this orphans a `claude` process (and the tool processes it spawned) with no
-  // terminal attached to stop it.
-  try { _claudeRunner.stopAll(); } catch {}
   // Kill any in-flight STT recorder: unlike the other children it has no stop
   // module, so Ctrl+C mid-recording would orphan an ffmpeg that keeps the mic
   // device open — blocking the wake word after restart.

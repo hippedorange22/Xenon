@@ -326,7 +326,7 @@ body:not([data-panel]) .side-panel .device-caption { display: none; }
 
 .qbtn-layout { color: var(--green); }
 .qbtn-layout.active {
-  color: var(--on-accent);
+  color: #0c1311;
   background: var(--green);
   border-color: rgba(var(--accent-rgb),0.38);
 }
@@ -520,11 +520,11 @@ body.topbar-minimal .layout-dock.is-dragging .layout-dock-bar { cursor: grabbing
 }
 
 .layout-chip.primary {
-  color: var(--on-accent);
+  color: #0c1311;
   background: var(--green);
 }
 
-.layout-chip.primary:hover { color: var(--on-accent); filter: brightness(1.08); }
+.layout-chip.primary:hover { color: #0c1311; filter: brightness(1.08); }
 .layout-chip.danger:hover { color: var(--red); }
 .layout-chip-icon { width: 31px; padding: 0; }
 
@@ -548,7 +548,7 @@ body[data-panel] .layout-controls {
    back; the editor's controls live in the dock below instead. A glass
    "Layout" button stays pinned in the corner so the editor is always
    reachable, and the dock carries "Mostra barra superiore" to bring it back. */
-body.topbar-hidden .topbar { display: none; }
+body.topbar-hidden .topbar { display: none !important; }
 /* Not editing → the pager fills the whole shell (no topbar/dock rows). */
 body.topbar-hidden:not(.layout-editing) .shell { grid-template-rows: minmax(0, 1fr); }
 /* Editing → only the dock row + pager (the empty topbar row is dropped). */
@@ -586,6 +586,8 @@ body.topbar-hidden.layout-editing .shell { grid-template-rows: auto minmax(0, 1f
 
 /* Visible only when the bar is hidden and not actively editing. */
 body.topbar-hidden:not(.layout-editing) .layout-fab { display: inline-flex; }
+/* When minimal mode is active, the layout button is tucked in the edge rail, so hide the redundant FAB. */
+body.topbar-minimal .layout-fab { display: none !important; }
 /* Lift the button clear of a bottom ticker so it never sits on the moving news. */
 body.xe-has-ticker.xe-ticker-bottom .layout-fab { bottom: calc(18px + var(--xe-ticker-h)); }
 /* Never overlap an open full-screen panel (settings / app switcher). */

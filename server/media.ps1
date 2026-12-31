@@ -1,8 +1,11 @@
 param(
-  [ValidateSet('info', 'playpause', 'next', 'previous')]
+  [ValidateSet('info', 'playpause', 'next', 'previous', 'seek')]
   [string]$Action = 'info',
 
   [string]$PreferredSource = '',
+
+  # Target position in seconds, for -Action seek.
+  [double]$Position = -1,
 
   # Persistent host mode: keep ONE process alive holding the SMTC session
   # manager and answer requests over stdin/stdout instead of paying the
@@ -49,20 +52,6 @@ function Await($Operation, [Type]$ResultType, [int]$TimeoutMs = 4000) {
 # process (one-shot: a single request; serve: every request). On any request
 # failure it is dropped so the next request re-acquires a fresh one.
 $script:manager = $null
-
-# Self-heal a wedged media broker (parity with the native helper's MediaHost.cs,
-# issue #80). After the PC has been idle a while the SMTC broker can go stale so
-# GetSessions() returns an EMPTY list WITHOUT throwing — the catch-block drop
-# below never fires and the cached manager stays blind to any track started
-# afterwards ("Nothing playing" forever, the reported bug). A streak of empty
-# enumerations drops the manager so the next request re-acquires a fresh one,
-# exactly as the one-shot reader does on every call. A genuinely idle machine
-# trips the streak too, so re-acquires are floored by a cooldown; a wedged broker
-# still heals within ~a minute of music actually starting.
-$script:emptyEnumerations = 0
-$script:lastEmptyReacquire = [DateTime]::MinValue
-$MEDIA_EMPTY_REACQUIRE_STREAK = 3        # empty enumerations before re-acquiring
-$MEDIA_REACQUIRE_COOLDOWN_MS  = 60000    # floor between streak-triggered re-acquires
 function Get-MediaManager {
   if ($null -ne $script:manager) { return $script:manager }
   $managerType = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType = WindowsRuntime]
@@ -217,7 +206,7 @@ function Read-Thumbnail($Selected) {
 # One full request: session enumeration, scoring/selection, then either the
 # control action or the info payload. Always returns a hashtable (never exits,
 # never throws), so the serve loop survives any per-request failure.
-function Invoke-MediaRequest([string]$ReqAction, [string]$ReqPreferredSource) {
+function Invoke-MediaRequest([string]$ReqAction, [string]$ReqPreferredSource, [double]$ReqPosition = -1) {
   $preferredSourceSafe = [string]$ReqPreferredSource
   if ($script:bootstrapError) {
     return @{ active = $false; app = ''; source = ''; title = ''; artist = ''; album = ''; playbackStatus = 'Unavailable'; thumbnail = $null; position = 0; duration = 0; sessions = @(); preferredSource = $preferredSourceSafe; selectionMode = 'auto'; error = $script:bootstrapError }
@@ -234,29 +223,18 @@ function Invoke-MediaRequest([string]$ReqAction, [string]$ReqPreferredSource) {
       } catch { }
     }
 
-    # Self-heal a wedged broker: an empty enumeration doesn't throw, so the cached
-    # manager would otherwise stay blind forever (#80). Drop it after a short streak
-    # so the next request re-acquires a fresh manager; reset the moment we see any
-    # session again. Floored by a cooldown so a genuinely idle machine stays cheap.
-    if ($candidates.Count -gt 0) {
-      $script:emptyEnumerations = 0
-    } else {
-      $script:emptyEnumerations++
-      if ($script:emptyEnumerations -ge $MEDIA_EMPTY_REACQUIRE_STREAK) {
-        $script:emptyEnumerations = 0
-        if (([DateTime]::UtcNow - $script:lastEmptyReacquire).TotalMilliseconds -ge $MEDIA_REACQUIRE_COOLDOWN_MS) {
-          $script:lastEmptyReacquire = [DateTime]::UtcNow
-          $script:manager = $null   # next request re-acquires a fresh manager
-        }
-      }
-    }
-
     $activeCandidates = @($candidates | Where-Object { $_.playbackStatus -eq 'Playing' -and -not [string]::IsNullOrWhiteSpace(($_.title + $_.artist + $_.app)) })
     $selected = $null
     $selectionMode = 'auto'
     if (-not [string]::IsNullOrWhiteSpace($preferredSourceSafe)) {
       $selected = $activeCandidates | Where-Object { $_.source -eq $preferredSourceSafe } | Sort-Object score -Descending | Select-Object -First 1
       if ($selected) { $selectionMode = 'preferred' }
+    }
+    # A seek targets the session on screen by source, even when it is paused, and
+    # never falls through to a different player.
+    if ($ReqAction -eq 'seek' -and -not [string]::IsNullOrWhiteSpace($preferredSourceSafe)) {
+      $selected = $candidates | Where-Object { $_.source -eq $preferredSourceSafe } | Sort-Object score -Descending | Select-Object -First 1
+      if (-not $selected) { return @{ ok = $false; source = $preferredSourceSafe; app = '' } }
     }
     if (-not $selected) {
       $selected = $candidates | Sort-Object score -Descending | Select-Object -First 1
@@ -274,11 +252,21 @@ function Invoke-MediaRequest([string]$ReqAction, [string]$ReqPreferredSource) {
         'playpause' { $ok = Await ($session.TryTogglePlayPauseAsync()) ([bool]) }
         'next'      { $ok = Await ($session.TrySkipNextAsync())       ([bool]) }
         'previous'  { $ok = Await ($session.TrySkipPreviousAsync())   ([bool]) }
+        'seek' {
+          $line = $session.GetTimelineProperties()
+          $length = ($line.EndTime - $line.StartTime).TotalSeconds
+          if ($ReqPosition -ge 0 -and $length -gt 0) {
+            $target = $line.StartTime + [TimeSpan]::FromSeconds([Math]::Min($ReqPosition, $length))
+            $ok = Await ($session.TryChangePlaybackPositionAsync($target.Ticks)) ([bool])
+          }
+        }
       }
       return @{ ok = [bool]$ok; source = $selected.source; app = $selected.app }
     }
 
     $thumbnail = Read-Thumbnail $selected
+    $canSeek = $false
+    try { $canSeek = ($selected.duration -gt 0) -and [bool]$session.GetPlaybackInfo().Controls.IsPlaybackPositionEnabled } catch { }
 
     return @{
       active = $true
@@ -291,6 +279,7 @@ function Invoke-MediaRequest([string]$ReqAction, [string]$ReqPreferredSource) {
       thumbnail = $thumbnail
       position = $selected.position
       duration = $selected.duration
+      canSeek = $canSeek
       score = $selected.score
       sessions = $sessionSummaries
       preferredSource = $preferredSourceSafe
@@ -307,7 +296,7 @@ function Invoke-MediaRequest([string]$ReqAction, [string]$ReqPreferredSource) {
 if (-not $Serve) {
   # One-shot mode (unchanged contract): emit a single JSON object and exit.
   # Kept as the transparent fallback path when the persistent host is down.
-  Invoke-MediaRequest $Action $PreferredSource | ConvertTo-Json -Depth 8 -Compress
+  Invoke-MediaRequest $Action $PreferredSource $Position | ConvertTo-Json -Depth 8 -Compress
   [Console]::Out.Flush()
   [Environment]::Exit(0)
 }
@@ -332,7 +321,8 @@ while ($true) {
   try {
     $req = $line | ConvertFrom-Json
     $id  = $req.id
-    $result = Invoke-MediaRequest ([string]$req.action) ([string]$req.preferredSource)
+    $reqPosition = if ($null -ne $req.position) { [double]$req.position } else { -1 }
+    $result = Invoke-MediaRequest ([string]$req.action) ([string]$req.preferredSource) $reqPosition
     Write-Frame ([pscustomobject]@{ id = $id; ok = $true; out = (ConvertTo-Json $result -Depth 8 -Compress); err = '' })
   } catch {
     Write-Frame ([pscustomobject]@{ id = $id; ok = $false; out = ''; err = $_.Exception.Message })

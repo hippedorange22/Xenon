@@ -6,10 +6,8 @@
 // This module is loaded on EVERY surface (browser, iCUE iframe, native app),
 // but it only does something surface-specific:
 //   • Inside the native shell (the shell's init script sets
-//     `window.__XENON_NATIVE__`), it shows the "update available — tap to
-//     install" toast when the shell reports a newer signed release. The tap
-//     navigates to `xenon-update:install`, which the shell's navigation hook
-//     turns into a download-and-relaunch (see apps/native/src-tauri/src/lib.rs).
+//     `window.__XENON_NATIVE__`), it relays gestures and display settings to the
+//     shell's navigation hook (see apps/native/src-tauri/src/lib.rs).
 //   • On the browser / iCUE surfaces, it powers the "install the native app"
 //     promo in Settings → General: it asks the backend whether the native app
 //     is already installed and, if not, reveals the promo and wires its button.
@@ -37,70 +35,12 @@
     return fallback;
   }
 
-  // ── Native shell: update events from the Rust updater ────────────────
-  // The shell's spawn_update_install evals XenonNative.onShellUpdateEvent for
-  // EVERY outcome (checking/downloading/installing/restarting/uptodate/error),
-  // so a failed shell update can never again die silently. During an
-  // orchestrated update (update.js → runShellPhase) a listener consumes the
-  // events to drive the progress overlay; outside one, only an error is worth
-  // surfacing — as a toast.
-  let shellUpdateListener = null;
-  function setShellUpdateListener(fn) {
-    shellUpdateListener = (typeof fn === 'function') ? fn : null;
-  }
-  function onShellUpdateEvent(evt) {
-    if (shellUpdateListener) {
-      try { shellUpdateListener(evt); } catch (e) { /* listener bug must not kill the bridge */ }
-      return;
-    }
-    if (evt && evt.phase === 'error' && window.XenonToast && typeof window.XenonToast.show === 'function') {
-      window.XenonToast.show({
-        type: 'error',
-        duration: 12000,
-        title: tr('update_failed_title', 'Update failed'),
-        message: tr('update_native_shell_error', 'The app could not finish its own update. It will retry at the next launch.'),
-      });
-    }
-  }
-
-  // ── Native shell: "update available" toast ───────────────────────────
-  let updatePromptShown = false;
-  function showUpdatePrompt(version) {
-    if (!isNative || updatePromptShown) return;
-    if (!window.XenonToast || typeof window.XenonToast.show !== 'function') return;
-    updatePromptShown = true;
-    const ver = version ? String(version) : '';
-    const msg = tr('native_update_tap', 'Tap to install the latest version.') + (ver ? ' (v' + ver + ')' : '');
-    window.XenonToast.show({
-      type: 'info',
-      duration: 0, // stays until tapped or dismissed
-      title: tr('native_update_title', 'Update available'),
-      message: msg,
-      onClick: function () {
-        // Prefer the full orchestrated flow (backend first, then the shell —
-        // with progress and errors on screen). The raw scheme navigation stays
-        // as the fallback for a cached old update.js without the orchestrator.
-        const upd = window.XenonUpdate;
-        const legacyInstall = function () {
-          try { window.location.href = 'xenon-update:install'; } catch (e) { /* not native */ }
-          try {
-            window.XenonToast.show({
-              type: 'info',
-              title: tr('native_update_installing', 'Updating Xenon…'),
-              message: tr('native_update_installing_hint', 'The app will restart when it is done.'),
-            });
-          } catch (e) { /* best effort */ }
-        };
-        if (upd && typeof upd.nativeOrchestrate === 'function' && typeof upd.check === 'function') {
-          upd.check(true)
-            .then(function (info) { if (info) upd.nativeOrchestrate(info); else legacyInstall(); })
-            .catch(legacyInstall);
-        } else {
-          legacyInstall();
-        }
-      },
-    });
-  }
+  // ── Native shell: update signals ─────────────────────────────────────
+  // The original desktop shell still calls these when it sees a newer release.
+  // Updates are switched off in this build, so both are deliberate no-ops.
+  function showUpdatePrompt() {}
+  function onShellUpdateEvent() {}
+  function setShellUpdateListener() {}
 
   // ── Browser / iCUE: "install the native app" promo ───────────────────
   // Reveals the compact #native-promo-chip in the settings header (hidden in
@@ -164,7 +104,7 @@
     // they stay diagnosable.
     function reasonText(code) {
       const map = {
-        no_installer: tr('native_promo_err_no_installer', 'the installer is not on the latest release yet'),
+        no_installer: tr('native_promo_err_no_installer', 'no installer has been built yet — run npm run native:build first'),
         download_failed: tr('native_promo_err_download', 'the download failed — check your connection'),
         launch_missing: tr('native_promo_err_launch', 'installed, but the app could not be started'),
       };
@@ -734,68 +674,6 @@
     (document.head || document.documentElement).appendChild(style);
   }
 
-  // ── Native shell: rendering on the weaker of two GPUs, on purpose ────
-  // On a hybrid-GPU machine the shell deliberately renders on the integrated
-  // chip that drives the Xeneon Edge, to avoid a costly cross-adapter frame
-  // copy (see apps/native/src-tauri/src/gpu.rs). That trade removes a CPU
-  // cost but leaves less real-time budget on that weaker chip: measured live
-  // via PresentMon, a busy combination of the ambient aurora/grid plus an
-  // animated theme background can drop the kiosk's real presented frame rate
-  // into single digits, even though the same page renders at 150+ FPS in a
-  // browser on the discrete GPU. The shell's init script reports the fact
-  // (`__XENON_NATIVE_CAPS__.lowPowerGpu`, computed once from the same signal
-  // that picks the WebView2 GPU flag), and `body.low-power-gpu` carries it to
-  // every consumer: backgroundfx.css (aurora/grid), js/custom-bg.js (the
-  // animated background) and js/deck.js (animated key decor).
-  //
-  // Until v4.6.2 this comment claimed the class paused "the decorative ambient
-  // layers only — never the animated background the user actually chose". That
-  // was the intent, but the reverse shipped: no stylesheet ever matched the
-  // class, while custom-bg.js added it to its pause set in v4.6.0. So Xenon's
-  // own aurora kept animating and the background the user wrote was the one
-  // frozen, with nothing on screen explaining why (#118). Both now freeze, and
-  // the settings editor says so when it applies.
-  //
-  // The freeze is not contextual like idle/game mode: it holds for the whole
-  // session, because a frame cap alone did not recover the frame rate in
-  // testing — only stopping the loops did. So it is a real trade, and
-  // `hubSettings.hybridGpuAnimationPause` (default on) lets the user take the
-  // other side of it: dropping the class releases all three consumers at once.
-  let lowPowerGpuAllowed = true;
-
-  // Is this machine actually rendering on the weaker GPU? Independent of the
-  // user's preference — the settings UI needs it to decide whether the toggle
-  // is worth showing at all, since on every other machine it does nothing.
-  function isLowPowerGpu() {
-    const caps = window.__XENON_NATIVE_CAPS__;
-    return !!(isNative && caps && caps.lowPowerGpu === true);
-  }
-
-  function applyLowPowerGpuClass() {
-    if (!isNative) return;
-    document.body.classList.toggle('low-power-gpu', isLowPowerGpu() && lowPowerGpuAllowed);
-  }
-
-  function initNativeLowPowerGpu() {
-    applyLowPowerGpuClass();
-  }
-
-  // Driven from settings.js/applyHubSettings, mirroring window.AmbientIdle.
-  window.NativeGpuPause = {
-    isLowPowerGpu,
-    setEnabled(on) {
-      lowPowerGpuAllowed = on !== false;
-      // Re-assert the class on every apply, not only when the preference itself
-      // moved. This is the ONLY thing that freezes the animated background on
-      // this hardware, and the previous early return made the freeze
-      // unrecoverable for the rest of the session: once anything else dropped
-      // the class from body, every later settings apply carried the same value,
-      // returned early, and never put it back — a reload was the only way out.
-      // classList.toggle is idempotent, so re-asserting costs nothing.
-      applyLowPowerGpuClass();
-    },
-  };
-
   // ── Native shell: don't steal the game's focus ────────────────────────
   // Tapping the kiosk normally activates its window, so a foreground game
   // loses focus (exclusive-fullscreen titles minimize outright). While the
@@ -897,7 +775,6 @@
     initNativeCursorStyle();
     initNativeFocusGuard();
     initNativeZoom();
-    initNativeLowPowerGpu();
   }
 
   if (document.readyState === 'loading') {

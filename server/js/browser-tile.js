@@ -241,26 +241,14 @@
   // server fallback).
   function drawFrame(tab, data, meta) {
     if (!data || !tab.canvas) return;
+    tab.meta = meta || tab.meta;
     let bytes = data;
     if (typeof data === 'string') {
       try { const bin = atob(data); bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i); }
       catch (e) { return; }
     }
-    // One decode in flight per tab, latest-frame-wins. A page whose compositor
-    // changes every frame (a live camera stream — GitHub #99) can emit frames
-    // faster than createImageBitmap settles; queuing a decode per frame piles
-    // up work and paints already-stale frames. Remember only the newest bytes
-    // and decode them when the in-flight decode completes.
-    if (tab._decoding) { tab._pendingFrame = { bytes, meta }; return; }
-    decodeFrame(tab, bytes, meta);
-  }
-
-  function decodeFrame(tab, bytes, meta) {
-    tab._decoding = true;
-    tab.meta = meta || tab.meta;
     const blob = new Blob([bytes], { type: 'image/jpeg' });
     createImageBitmap(blob).then((bmp) => {
-      if (!tab.canvas) { bmp.close && bmp.close(); return; }   // tab closed mid-decode
       if (tab.canvas.width !== bmp.width || tab.canvas.height !== bmp.height) {
         tab.canvas.width = bmp.width; tab.canvas.height = bmp.height;
       }
@@ -269,20 +257,10 @@
       bmp.close && bmp.close();
       tab.loaded = true;
       tab.launchRetries = 0;             // a live frame means the browser is healthy again
-      // Only the active tab's frame clears the group's loading overlay — and only
-      // when the overlay is actually shown: re-assigning `hidden = true` on an
-      // already-hidden element still schedules a style recalculation, which a
-      // streaming camera page would otherwise trigger on every frame (#99).
+      // Only the active tab's frame clears the group's loading overlay.
       const group = tab.group;
-      if (group && activeTab(group) === tab && group.loadingEl && !group.loadingEl.hidden) {
-        group.loadingEl.hidden = true; group.loadingEl.classList.remove('is-error');
-      }
-    }).catch(() => {}).then(() => {
-      tab._decoding = false;
-      const next = tab._pendingFrame;
-      tab._pendingFrame = null;
-      if (next && tab.canvas) decodeFrame(tab, next.bytes, next.meta);
-    });
+      if (group && activeTab(group) === tab && group.loadingEl) { group.loadingEl.hidden = true; group.loadingEl.classList.remove('is-error'); }
+    }).catch(() => {});
   }
 
   const MAX_LAUNCH_RETRIES = 2;
@@ -339,17 +317,10 @@
 
   // ── Persistence (per-instance tab list) ────────────────────────────────────────
   // Stored as { tabs: [{ url }], active }. Back-compatible with the old single-URL
-  // shape { url }, which becomes a one-tab list on first read. `legacyId` is the
-  // enclosing tab-group's gs-id: instance ids used to be derived from it, so a
-  // tile that was grouped before the per-atom id fix has its typed URLs saved
-  // under the group's key — adopt that entry once rather than losing them (the
-  // next saveTabs re-homes the state under the atom id).
-  function getTabsConfig(id, legacyId) {
+  // shape { url }, which becomes a one-tab list on first read.
+  function getTabsConfig(id) {
     let raw;
     try { raw = hubSettings.browserTiles && hubSettings.browserTiles[id]; } catch (e) { raw = null; }
-    if (!raw && legacyId) {
-      try { raw = hubSettings.browserTiles && hubSettings.browserTiles[legacyId]; } catch (e) { raw = null; }
-    }
     if (raw && Array.isArray(raw.tabs)) {
       const tabs = raw.tabs.map((tb) => ({ url: (tb && typeof tb.url === 'string') ? tb.url : '' }));
       if (!tabs.length) tabs.push({ url: '' });
@@ -357,7 +328,7 @@
       return { tabs: tabs.slice(0, MAX_TABS), active, chromeHidden: !!(raw && raw.chromeHidden) };
     }
     const legacyUrl = (raw && typeof raw.url === 'string') ? raw.url : '';
-    return { tabs: [{ url: legacyUrl }], active: 0, chromeHidden: !!(raw && raw.chromeHidden) };
+    return { tabs: [{ url: legacyUrl }], active: 0, chromeHidden: false };
   }
   function saveTabs(group) {
     try {
@@ -469,12 +440,9 @@
   }
 
   // ── Skeleton + input wiring ───────────────────────────────────────────────────
-  // Identity from the ATOM (data-dashboard-instance), not the enclosing grid
-  // item: inside a tab group the item's gs-id is the GROUP's, so two browser
-  // tabs would share one favorites/session state. Standalone values are
-  // unchanged (primary gs-id = 'browser', copy gs-id = its instance id).
   function instanceIdOf(section) {
-    return section.getAttribute('data-dashboard-instance') || 'browser';
+    const item = section.closest('.grid-stack-item');
+    return (item && item.getAttribute('gs-id')) || 'browser';
   }
 
   function mkBtn(cls, icon, titleKey, fb, onClick) {
@@ -564,11 +532,8 @@
     };
     groups.set(id, group);
 
-    // Materialise the persisted tabs. When the tile sits in a tab group, its
-    // grid item is the group's — that gs-id is the LEGACY key old saves used.
-    const item = mount.closest('.grid-stack-item');
-    const gsId = item && item.getAttribute('gs-id');
-    const cfg = getTabsConfig(id, gsId !== id ? gsId : null);
+    // Materialise the persisted tabs.
+    const cfg = getTabsConfig(id);
     cfg.tabs.forEach((tb) => createTab(group, tb.url));
     group.active = Math.max(0, Math.min(group.tabs.length - 1, cfg.active));
     group.chromeHidden = !!cfg.chromeHidden;
@@ -589,7 +554,7 @@
     const canvas = document.createElement('canvas');
     canvas.className = 'browser-canvas'; canvas.tabIndex = 0; canvas.hidden = true;
     group.stage.appendChild(canvas);
-    const tab = { tileId, group, canvas, ctx: null, meta: null, url: url || '', opened: false, streaming: false, loaded: false, launchRetries: 0, retryTimer: null, lastW: 0, lastH: 0, _touchId: null, _decoding: false, _pendingFrame: null };
+    const tab = { tileId, group, canvas, ctx: null, meta: null, url: url || '', opened: false, streaming: false, loaded: false, launchRetries: 0, retryTimer: null, lastW: 0, lastH: 0, _touchId: null };
     tabsById.set(tileId, tab);
     group.tabs.push(tab);
     wireInput(group, tab);
@@ -619,8 +584,6 @@
     if (tab.opened) relaySend({ type: 'close', tile: tab.tileId });
     tabsById.delete(tab.tileId);
     if (tab.canvas && tab.canvas.parentNode) tab.canvas.parentNode.removeChild(tab.canvas);
-    tab.canvas = null;   // makes decodeFrame's mid-flight teardown guard effective
-    tab._pendingFrame = null;
     group.tabs.splice(idx, 1);
     if (group.active >= group.tabs.length) group.active = group.tabs.length - 1;
     else if (idx < group.active) group.active -= 1;
@@ -967,59 +930,6 @@
     });
   }
 
-  // ── SDK entry point ───────────────────────────────────────────────
-  // An SDK widget granted the `browser` category asks the tile to show a page
-  // through here. The widget never sees that page: it names an address and the
-  // tile does the loading, exactly as `openUrl` hands one to the Windows shell.
-  // Nothing about the widget sandbox changes — `frame-src 'none'` and
-  // `connect-src 'none'` still stand, which is why this indirection exists at
-  // all. It lives in this module because the tile owns the CDP relay, and the
-  // relay must keep having exactly one caller.
-  // The tile is a real Chromium with a persistent cookie jar, so a widget-named
-  // navigation is network access — the one thing the SDK sandbox (connect-src
-  // 'none' + the /sdk/fetch host allowlist) exists to withhold. A loopback or
-  // LAN address is the dangerous half: a top-level navigation stamps
-  // `Sec-Fetch-Site: none`, which the server's CSRF gate used to accept, so
-  // `/notes?save=` and friends were reachable from a sandboxed widget. Mirrors
-  // isForbiddenProxyHost/isPrivateNetworkHost in sdk-widgets.js; the check is
-  // repeated in custom-widget.js so the user is never prompted to approve an
-  // address that would be refused here anyway.
-  function sdkBlockedHost(host) {
-    if (!host) return true;
-    if (host === 'localhost' || host.endsWith('.localhost') || host === '0.0.0.0') return true;
-    if (host === '[::1]' || host === '::1') return true;
-    if (/^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)) return true;
-    if (/^169\.254\.\d{1,3}\.\d{1,3}$/.test(host)) return true;
-    if (/^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)) return true;
-    if (/^192\.168\.\d{1,3}\.\d{1,3}$/.test(host)) return true;
-    if (/^172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}$/.test(host)) return true;
-    if (host.endsWith('.local')) return true;
-    return !host.includes('.');   // a bare name is an intranet host
-  }
-
-  function openFromSdk(rawUrl, opts) {
-    // http(s) only. The relay refuses other schemes too ('blocked_scheme'), but
-    // stopping a file:/javascript: address here means it never reaches Chromium.
-    let parsed = null;
-    try { parsed = new URL(String(rawUrl || '').trim()); } catch (e) { return { ok: false, error: 'bad_url' }; }
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return { ok: false, error: 'bad_url' };
-    if (sdkBlockedHost(parsed.hostname.toLowerCase())) return { ok: false, error: 'blocked_host' };
-    // Only a tile the user can actually see. Navigating a Browser tile sitting
-    // on another dashboard page would throw away whatever was open there, out of
-    // sight — the user would come back to a page they never asked for.
-    let target = null;
-    groups.forEach((group) => { if (!target && group.visible) target = group; });
-    if (!target) return { ok: false, error: 'no_browser_tile' };
-    navigateActive(target, parsed.href);
-    // Opt-in, and deliberately not silent: expand() paints the tile over the
-    // whole dashboard, which on the Xeneon Edge is the whole screen. The user
-    // granted "open pages in the Browser tile" and can leave with Escape or the
-    // collapse button. Native fullscreen needs a user gesture and is allowed to
-    // fail — the overlay alone already fills the surface.
-    if (opts && opts.expand === true) expand(target);
-    return { ok: true };
-  }
-
   // Expose pure helpers for tests / debugging, plus restart()/reconcile for settings.js.
-  window.BrowserTile = { mapPointerToPage, cdpModifiers, tabLabel, restart, reconcileFromSettings, openFromSdk, sdkBlockedHost };
+  window.BrowserTile = { mapPointerToPage, cdpModifiers, tabLabel, restart, reconcileFromSettings };
 })();

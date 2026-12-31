@@ -21,6 +21,16 @@ function normalizeUrl(s) {
   return isHttpUrl(withScheme) ? withScheme : '';
 }
 
+// Like normalizeUrl, but permits external app schemes (steam:, spotify:, etc).
+// Explicitly blocks unsafe protocols (javascript:, file:, data:).
+function normalizeExternalUrl(s) {
+  const v = String(s == null ? '' : s).trim();
+  if (!v) return '';
+  const withScheme = /^[a-z][a-z0-9+.-]*:/i.test(v) ? v : 'https://' + v;
+  if (/^(javascript|vbscript|file|data):/i.test(withScheme)) return '';
+  return withScheme;
+}
+
 function isAllowedAppPath(p) {
   return typeof p === 'string' && /\.(exe|lnk)$/i.test(p.trim());
 }
@@ -70,14 +80,6 @@ function isAppUserModelId(s) {
   return typeof s === 'string' && /^[\w.-]+![\w.-]+$/.test(s.trim());
 }
 
-// A Steam AppID is a plain integer (e.g. 1086940 for Baldur's Gate 3). Digits
-// only — the value is interpolated into a steam://rungameid/<id> URL, so the
-// strict charset guarantees there's nothing to inject. 1–12 digits covers every
-// real store AppID with headroom.
-function isSteamAppId(s) {
-  return typeof s === 'string' && /^\d{1,12}$/.test(s.trim());
-}
-
 // Executable / script extensions that must NOT be reachable via openFile (which
 // opens with the registered handler). A folder or a document is fine; a .bat or
 // .ps1 would run code on one tap. openApp is the only path that may launch exes.
@@ -108,7 +110,6 @@ function isRunnableScriptPath(p) {
 //         mediaAction(cmd)->Promise, micMute(mode)->Promise<{muted}>, volume(mode)->Promise,
 //         obs(requestType, requestData)->Promise, obsNext()->Promise,
 //         lighting(action)->Promise<boolean>,
-//         claudeRun({projectId,prompt,model})->Promise<{ok,error}>, claudeStop()->bool,
 //         remote: RemoteControl orchestrator instance (optional, injected after init) }
 function createRegistry(deps) {
   const d = deps || {};
@@ -167,17 +168,8 @@ function createRegistry(deps) {
           await d.openStoreApp(id);
           return { ok: true };
         }
-        case 'launchSteamGame': {
-          // Launch a Steam game by AppID via its registered protocol handler.
-          // Digits-only validation before interpolation → injection-safe; the URL
-          // is handed to the same shell launcher openUrl uses (openExternal).
-          const id = action.gameId.trim();
-          if (!isSteamAppId(id)) return { ok: false, error: 'bad_app_id' };
-          await d.openExternal('steam://rungameid/' + id);
-          return { ok: true };
-        }
         case 'openUrl': {
-          const url = normalizeUrl(action.url);
+          const url = normalizeExternalUrl(action.url);
           if (!url) return { ok: false, error: 'bad_url' };
           await d.openExternal(url);
           return { ok: true };
@@ -212,6 +204,13 @@ function createRegistry(deps) {
           if (!text.trim()) return { ok: false, error: 'empty_text' };
           const r = await d.typeText(text);
           return r && r.ok === false ? { ok: false, error: r.error || 'type_failed' } : { ok: true };
+        }
+        case 'pasteText': {
+          if (typeof d.pasteText !== 'function') return { ok: false, error: 'unavailable' };
+          const text = String(action.text || '').replace(/\r/g, '');
+          if (!text.trim()) return { ok: false, error: 'empty_text' };
+          const r = await d.pasteText(text);
+          return r && r.ok === false ? { ok: false, error: r.error || 'paste_failed' } : { ok: true };
         }
         case 'lockWorkstation': {
           if (typeof d.lockWorkstation !== 'function') return { ok: false, error: 'unavailable' };
@@ -461,13 +460,17 @@ function createRegistry(deps) {
           return r && r.ok === false ? { ok: false, error: r.error || 'lighting_failed' } : { ok: true };
         }
         case 'signalRgbEffect': {
-          // SignalRGB scene switcher (separate from the colour-lighting hub above):
-          // applies a named effect via the SignalRGB launcher. Gated + validated
-          // server-side; a missing dep / disabled integration degrades to {ok:false}.
           if (typeof d.signalRgbEffect !== 'function') return { ok: false, error: 'unavailable' };
           const effect = action.effect;
           if (!effect) return { ok: false, error: 'empty_effect' };
           const r = await d.signalRgbEffect(effect);
+          return r && r.ok === false ? { ok: false, error: r.error || 'failed' } : { ok: true };
+        }
+        case 'signalRgbLayout': {
+          if (typeof d.signalRgbLayout !== 'function') return { ok: false, error: 'unavailable' };
+          const layout = action.layout;
+          if (!layout) return { ok: false, error: 'empty_layout' };
+          const r = await d.signalRgbLayout(layout);
           return r && r.ok === false ? { ok: false, error: r.error || 'failed' } : { ok: true };
         }
         case 'windowMove': {
@@ -528,28 +531,6 @@ function createRegistry(deps) {
           }
           return result;
         }
-        case 'claudeAsk': {
-          // The key names a project by id and the RUNNER decides whether that id
-          // exists — the allowlist is built server-side from Claude Code's own
-          // history, and a stored key must not be able to widen it just by
-          // outliving the project. Everything else the run does still arrives as
-          // an approval card; this starts work, it does not authorise any.
-          if (typeof d.claudeRun !== 'function') return { ok: false, error: 'claude_unavailable' };
-          const prompt = String(action.prompt || '').trim();
-          if (!prompt) return { ok: false, error: 'empty_prompt' };
-          const r = await d.claudeRun({
-            projectId: String(action.projectId || ''),
-            prompt,
-            model: String(action.model || ''),
-          });
-          return (r && r.ok) ? { ok: true } : { ok: false, error: (r && r.error) || 'run_failed' };
-        }
-        case 'claudeStop': {
-          if (typeof d.claudeStop !== 'function') return { ok: false, error: 'claude_unavailable' };
-          // Nothing running is not a failure of the key, but it must not report
-          // success either — the user pressed stop and nothing stopped.
-          return d.claudeStop() ? { ok: true } : { ok: false, error: 'nothing_running' };
-        }
         case 'sdkHandler': {
           // A handler action contributed by an installed SDK widget package:
           // "pkg/handlerId" + the key's stored args (a JSON string the editor
@@ -572,4 +553,4 @@ function createRegistry(deps) {
   return { run };
 }
 
-module.exports = { createRegistry, isHttpUrl, isAllowedAppPath, isRunnableScriptPath, isAppUserModelId, isSteamAppId, normalizeUrl, normalizeKeys };
+module.exports = { createRegistry, isHttpUrl, isAllowedAppPath, isRunnableScriptPath, isAppUserModelId, normalizeUrl, normalizeKeys };

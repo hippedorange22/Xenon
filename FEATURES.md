@@ -12,9 +12,6 @@ The complete guide to everything Xenon can do. For installation see **[README.md
 - [System monitor](#system-monitor)
 - [Sensor history & PC Screen Time](#sensor-history--pc-screen-time)
 - [Network & in-game FPS](#network--in-game-fps)
-- [Fans (Ventole)](#fans-ventole)
-- [Energy (Energia)](#energy-energia)
-- [Batteries (Batterie)](#batteries-batterie)
 - [Media](#media)
 - [Audio](#audio)
 - [Microphone](#microphone)
@@ -138,7 +135,7 @@ The dashboard is now a **platform**: third parties (and you) can build widgets f
 - **Make your own — no code required.** A **"Create a widget"** wizard builds a real widget from a template without writing anything: pick **Clock**, **System monitor** (CPU/RAM/GPU as bars or rings), **Now playing**, **Label** or **Countdown**, adjust a few options (title, colour, font, which metrics…), watch a **live preview** update as you go, and install it with one tap. Widgets you make can be reopened and re-tweaked later. You're only filling in options, so there's no arbitrary code — the created widget runs under the exact same sandbox and permission rules as any other.
 - **Add one in seconds.** Enable the feature in **Settings → Widgets & sharing**, add the **Custom widget** tile from the "+" palette, and pick which installed widget it shows. You can add several Custom widget tiles, each hosting a different community widget. A built-in **"Install example"** button sets up a working reference widget (live clock, CPU/GPU/RAM readout, media keys) with one tap.
 - **Sandboxed and permission-gated by design.** Community widgets run in an isolated sandbox with **no network access and no reach into the dashboard** — they can't call the internet, read your settings, or touch anything outside their own tile. Everything goes through a small, versioned **message bridge**: a widget only *sees* the data streams you approve (system sensors, now playing, volume, status) and can only *do* the low-risk actions you allow (media keys, volume, mic mute, lighting, open a link), each re-checked by the server like a Deck key. Before a widget first renders, a clear **permission dialog** shows exactly what it requested — with a reminder to only install widgets from people you trust. Everything is off by default.
-- **Documented and versioned from day one.** The full developer guide — package format, sandbox rules, the complete bridge protocol and the security model — lives in **[docs/WIDGET_SDK.md](WIDGET_SDK.md)**, and the message contract carries an API version so future Xenon releases stay compatible with existing widgets. It's the first step of the Xenon widget ecosystem (a shared gallery comes next). *Beta*, fully localised across all 11 languages.
+- **Documented and versioned from day one.** The full developer guide — package format, sandbox rules, the complete bridge protocol and the security model — lives in **[docs/WIDGET_SDK.md](WIDGET_SDK.md)**, and the message contract carries an API version so future Xenon releases stay compatible with existing widgets. *Beta*, fully localised across all 11 languages.
 
 ---
 
@@ -173,43 +170,6 @@ Turn on **Sensor history** (Settings → Performance) and the System tile gains 
 - **Trend charts.** Clean sparklines of **CPU and GPU temperature and load, and RAM usage** over the last **24 hours, 7 days or 30 days** — each chart marks its latest value and its peak, so you can see at a glance that (say) your GPU has run hotter this week than last.
 - **PC Screen Time.** A screen-time breakdown for the same period: your **most-used apps** as a ranked bar list with the time spent in each, a **total active time**, and how much of it was **gaming** (games are marked 🎮 and counted separately) — the "Screen Time for your PC". Measured from the app already in focus; time while the screen is locked doesn't count.
 - **Private and cheap.** It's **off by default**, costs almost nothing (one lightweight sample every few minutes of data the dashboard already reads), and **everything stays on your PC**. If you already use the AI **Guardian** feature, the same history simply appears in this tab. Fully localised (EN/IT/KO/JA/ZH).
-
----
-
-## Fans (Ventole)
-
-Add it from the **"+"** palette (System category). Shows the live RPM of every fan your PC exposes.
-
-- **Every fan, individually.** CPU and case fans (via LibreHardwareMonitor, the same sensor layer that reads your temperatures), plus **each** fan on your graphics card read from its own tachometer — a two-fan card shows two real readings instead of one aggregate percentage, and a card idling in zero-RPM mode correctly shows its fans stopped rather than the percentage its fan curve is merely aiming for.
-- **AIO coolers and fan hubs too.** NZXT Kraken, Aquacomputer Octo/Quadro/D5 Next, MSI CoreLiquid, Razer and Arctic controllers and more — the fans and pump that bypass the motherboard entirely and that no header-only scan can see.
-- **Grouped by where the fan physically is:** Scheda madre, Hub / AIO, Scheda video, Alimentatore. Each fan is a compact row (spinning impeller, name, speed bar, RPM), colour-coded by how hard it's working. A pump is scaled on its own faster range, so a healthy AIO pump doesn't read alarm-red.
-- **Rename any fan.** The motherboard genuinely cannot know what's plugged into "Fan #3" — only you do. Tap a fan's name to rename it ("Radiatore alto", "Case posteriore"). Names survive restarts, sync across screens, and clearing one brings the sensor's own name back.
-- **0 RPM is not drawn as a stopped fan.** Your board lists every header it physically has, plugged or not, so a zero there means "no tachometer signal" — an empty socket, or a fan that stopped — and the board can't tell which. Silent headers collapse into one quiet "No signal" line. On a graphics card or a PSU a zero *is* a genuinely stopped fan (the sensor exists because the fan does), so those stay full rows.
-- **Honest limits.** Fans on an unsupported hub (e.g. iCUE Link) or doubled on a splitter can't report — the widget says so plainly.
-
----
-
-## Energy (Energia)
-
-Add it from the **"+"** palette (System category). A multi-source power panel.
-
-- **Your PC's live draw in watts** — CPU package and GPU. On a PSU that connects over USB (Corsair HXi/RMi and newer i-series), it also shows what the **whole machine** pulls: every rail, measured by the supply itself, not a CPU+GPU guess. When your PSU doesn't report one, the widget says so instead of silently hiding the card.
-- **What the number is, precisely.** It's the supply's **output** — what your PC consumes — not the reading at the wall socket, which conversion losses put roughly 10% higher and which no PSU here reports.
-- **Home Assistant power sensors** next to the PC cards: solar production, a metered smart plug, the home meter, a UPS — picked with a dedicated selector in Settings → Smart Home, independent from the Smart Home tile.
-- **Storico consumi.** With sensor history on, the last 24 hours of CPU and GPU draw as sparklines (the same charts also join the System tile's History tab).
-- Reads alongside iCUE without disturbing it.
-
----
-
-## Batteries (Batterie)
-
-Add it from the **"+"** palette (System category). The charge of your wireless peripherals.
-
-- **Corsair mouse/keyboard/headset** through iCUE, **any paired Bluetooth device**, and the **system battery** of a laptop or a USB-connected UPS (the one source that also knows whether it's charging).
-- Colour-coded levels, and devices that go to sleep fade out instead of freezing at a stale percent.
-- Like Fans and Energy, it degrades gracefully: no LibreHardwareMonitor, no iCUE, no Home Assistant — you get a friendly hint, never an error.
-
-> **One tap to switch your hardware sensors on.** LibreHardwareMonitor reads CPU temperature, fan RPM and CPU watts through a driver that only loads with administrator rights. If Xenon was installed by double-clicking the installer (as most people do), those sensors stay empty. The Fans and Energy widgets say exactly that and offer an **Enable sensors** button: one Windows prompt and Xenon repairs the startup task permanently, then restarts itself so the sensors come alive immediately. The same button lives in Settings → Performance → Hardware sensors.
 
 ---
 
@@ -353,7 +313,7 @@ A dedicated **Settings → Xenon AI → Advanced AI features** group unlocks fou
 - **Guardian — PC health.** Keeps a local history of temperatures and loads, and gives you an AI analysis on demand ("how is my PC doing?"). You can also **see the history yourself** — a button on the System tile opens trend charts over the last 24h / 7 days / 30 days (no AI needed).
 - **Ambient presence.** Proactive greetings and contextual alerts, spoken aloud when TTS is on — including an **anomaly heads-up** that speaks up only when a sensor drifts unusually far from its own recent baseline (e.g. your GPU running hotter than it normally does at idle), learned per-metric and rate-limited so it never nags.
 
-You can share and reuse your dashboard pages, Deck profiles and themes today — see [Share & import](#share--import-themes-pages-deck-profiles) and trade presets with others on the [Xenon Discord](https://discord.gg/MBVrw9kZyg).
+You can share and reuse your dashboard pages, Deck profiles and themes today — see [Share & import](#share--import-themes-pages-deck-profiles).
 
 ### Privacy
 
@@ -617,7 +577,7 @@ The evolution of the Focus lock screen: a fullscreen, distraction-free view that
 
 - Activated via the **Ambient** button in the top bar (dismissed with the ✕ or Esc), or **automatically after 1–30 minutes of inactivity** (configurable in Settings → Ambient / Screensaver, off by default). It never starts over a game, an open dialog or an active voice chat, and the whole mode can be disabled
 - The classic scene: **animated clock** (digits bounce on change), **Now Playing** (art, title, artist, controls), **Upcoming Events** (next 1–3) and a **Weather summary** — each independently toggleable; Now Playing alone expands to fill the screen
-- **Ambient scenes** — community-designed fullscreen scenes can replace the classic view: pick one in Settings, or find them in the Discover gallery. Scenes run in the same no-network sandbox as community widgets, see only the data feeds you approve, and are shared/imported like any theme (export codes, access-code protection, bundles)
+- **Ambient scenes** — community-designed fullscreen scenes can replace the classic view: import one, then pick it in Settings. Scenes run in the same no-network sandbox as community widgets, see only the data feeds you approve, and are shared/imported like any theme (export codes, access-code protection, bundles)
 
 ---
 
@@ -778,14 +738,13 @@ Send your look to a friend with a link — no accounts, no cloud. A **Share & Im
 - **Background** — just a code-defined animated background, as its own compact code, so you can swap in someone's backdrop without importing a whole theme. Backgrounds can **bundle real images** (up to 6 PNG/JPEG/WebP/GIF files, added in Settings → Sfondo animato): the `draw()` code receives them as a fifth parameter and paints them with `ctx.drawImage(assets.name, …)` — pixel-art skylines, sprites, textures. The pictures travel *inside* the shared code, so an imported background keeps working forever (no image-host links to die), and the import preview shows how many images it carries.
 - **Package** — the whole setup in one code: your theme *plus* selected page layouts *plus* the community widgets you've installed. **Export package** opens a checklist to pick what goes in; the recipient sees a **what's-inside review first** (the theme, how many pages, and every widget named with what it can do) before anything is applied. Widgets in a package install the safe way — they stay hidden and reach nothing until the user enables the Community-widgets switch and approves each one's permissions.
 
-**Safe by construction.** Everything is re-checked on the way in: an imported theme or page can only ever change colours, shape and widget arrangement; a code-defined background runs only in the isolated sandbox (no network, no access to anything); every imported Deck profile is rebuilt from scratch through Xenon's own validators (unknown or malformed actions dropped, nothing auto-runs, each action re-checked by the server the moment its key is tapped); and every widget — standalone or in a package — is re-validated exactly like a fresh install and never auto-granted. Opening a preset link on the machine running your dashboard jumps straight into the import dialog. Presets that embed images (Deck photo faces, packaged widgets) share as a file rather than a link. Trade presets with other users on the **[Xenon Discord](https://discord.gg/MBVrw9kZyg)**.
+**Safe by construction.** Everything is re-checked on the way in: an imported theme or page can only ever change colours, shape and widget arrangement; a code-defined background runs only in the isolated sandbox (no network, no access to anything); every imported Deck profile is rebuilt from scratch through Xenon's own validators (unknown or malformed actions dropped, nothing auto-runs, each action re-checked by the server the moment its key is tapped); and every widget — standalone or in a package — is re-validated exactly like a fresh install and never auto-granted. Opening a preset link on the machine running your dashboard jumps straight into the import dialog. Presets that embed images (Deck photo faces, packaged widgets) share as a file rather than a link.
 
 ---
 
 ## Settings
 
 ![Settings panel with themes and customization](docs/images/settings.png)
-![Support the project — coffee and Discord, right inside Settings](docs/images/support.png)
 
 - **Theme** — **Light / Dark / Auto**. Auto follows your Windows app theme (read reliably from the registry server-side) and updates within ~30s. Your accent colour applies to both schemes (Dark is the default).
 - **Dashboard style** — two complete visual languages: the default **Liquid Glass**, or **Pixel Retro** — a full '80s/'90s CRT console skin (terminal pixel typography, hard square corners, chunky offset shadows, pixelated album art, a static pixel starfield and an optional **CRT scanline** overlay). One tap to switch, one tap back; the retro skin adds zero animation of its own.

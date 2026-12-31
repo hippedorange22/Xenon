@@ -19,7 +19,6 @@
  *
  * Deliberately NOT touched (each is intentional):
  *   • CHANGELOG.md          — hand-written prose; add the new section yourself.
- *   • server/whatsnew.json  — the `id` is bumped only for important releases.
  *   • helper/XenonHelper.csproj — the native helper is versioned independently.
  */
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
@@ -126,4 +125,3 @@ patch('README.md', (s) => {
 
 console.log('\nDone. Still to do by hand:');
 console.log('  • CHANGELOG.md — add the [v' + version + '] section');
-console.log('  • server/whatsnew.json — bump "id" only if this is an important release');

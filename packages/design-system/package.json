@@ -1,11 +1,10 @@
 {
   "name": "@xenon/design-system",
-  "version": "4.8.0",
+  "version": "4.5.2",
   "private": true,
-  "description": "Xenon brand and design reference. The brand book (BRAND.md, plus the interactive brand-book.html) is the source of truth; shared CSS tokens are lifted here incrementally without changing runtime behavior.",
+  "description": "Shared Xenon design tokens and style guidance. Currently the design spec (MASTER.md); shared CSS tokens are lifted here incrementally without changing runtime behavior.",
   "license": "SEE LICENSE IN ../../LICENSE",
   "files": [
-    "BRAND.md",
-    "brand-book.html"
+    "MASTER.md"
   ]
 }

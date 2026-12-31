@@ -14,7 +14,7 @@ const SETTINGS_FONT_EXTENSIONS = Object.freeze(new Set(['woff2', 'woff', 'ttf', 
 // comes from the @font-face src, so the family label never needs to match the file.
 const USER_FONT_FAMILY = 'XenonUserFont';
 
-const DASHBOARD_WIDGET_IDS = Object.freeze(['media', 'agenda', 'mic', 'audio', 'system', 'notes', 'tasks', 'calendar', 'timer', 'chat', 'deck', 'remote', 'twitch', 'obs', 'youtube', 'discord', 'spotify', 'browser', 'secondscreen', 'weather', 'smarthome', 'streamerbot', 'wavelink', 'lighting', 'notifications', 'stocks', 'football', 'news', 'claude', 'vitals', 'unifi', 'slideshow', 'fans', 'power', 'battery', 'custom']);
+const DASHBOARD_WIDGET_IDS = Object.freeze(['media', 'agenda', 'mic', 'audio', 'system', 'notes', 'tasks', 'calendar', 'timer', 'chat', 'deck', 'remote', 'twitch', 'obs', 'youtube', 'discord', 'spotify', 'browser', 'secondscreen', 'weather', 'smarthome', 'streamerbot', 'wavelink', 'lighting', 'notifications', 'stocks', 'football', 'news', 'claude', 'vitals', 'unifi', 'custom', 'digitalclock', 'lockpc']);
 // Selectable stock-data providers + chart ranges (mirrors server/stocks.js).
 const STOCK_PROVIDER_IDS = Object.freeze(['auto', 'yahoo', 'twelvedata', 'finnhub']);
 const STOCK_RANGE_IDS = Object.freeze(['1d', '1w', '1m', '1y']);
@@ -110,11 +110,10 @@ const DEFAULT_DASHBOARD_LAYOUT = Object.freeze({
     claude:   Object.freeze({ x: 16, y: 28, w: 8, h: 10, visible: false, page: 'dashboard' }),
     vitals:   Object.freeze({ x: 8, y: 38, w: 8, h: 8, visible: false, page: 'dashboard' }),
     unifi:    Object.freeze({ x: 8, y: 18, w: 8, h: 8, visible: false, page: 'dashboard' }),
-    slideshow: Object.freeze({ x: 0, y: 48, w: 8, h: 8, visible: false, page: 'dashboard' }),
-    fans:     Object.freeze({ x: 16, y: 38, w: 8, h: 8, visible: false, page: 'dashboard' }),
-    power:    Object.freeze({ x: 16, y: 46, w: 8, h: 8, visible: false, page: 'dashboard' }),
-    battery:  Object.freeze({ x: 0, y: 56, w: 8, h: 8, visible: false, page: 'dashboard' }),
     custom:   Object.freeze({ x: 0, y: 28, w: 8, h: 8, visible: false, page: 'dashboard' }),
+    digitalclock: Object.freeze({ x: 0, y: 0, w: 6, h: 6, visible: false, page: 'dashboard' }),
+    
+    lockpc: Object.freeze({ x: 0, y: 0, w: 4, h: 4, visible: false, page: 'dashboard' }),
   }),
   groups: Object.freeze({
     'media-group': Object.freeze({ id: 'media-group', members: Object.freeze(['media', 'chat']), active: 'media', x: 0, y: 0, w: 8, h: 8, page: 'dashboard', seeded: true, autoTabByMedia: true }),
@@ -176,7 +175,6 @@ const CONTEXT_LIGHTING_STYLES = ['none', 'solid', 'breathing', 'cycle'];
 
 const DEFAULT_HUB_SETTINGS = Object.freeze({
   appearance: 'dark', // 'light' | 'dark' | 'auto' (auto follows the OS colour scheme)
-  autoPalette: false, // true only after selecting Auto; manual colour edits freeze the palette
   // Dashboard style language. 'glass' = the Liquid Glass default; 'retro' swaps
   // the whole dashboard to the opt-in Pixel Retro-gaming skin (themes-retro.css,
   // keyed off :root[data-style="retro"]). Scanlines are a retro-only sub-toggle.
@@ -185,7 +183,7 @@ const DEFAULT_HUB_SETTINGS = Object.freeze({
   // 'full' keeps the classic glass bar; 'minimal' docks the quick actions into
   // collapsible edge rails and shrinks clock/date/weather/page-dots into one
   // compact island pill (see js/topbar-minimal.js).
-  topbarStyle: 'full', // 'full' | 'minimal'
+  topbarStyle: 'full', // 'full' | 'minimal' | 'hidden'
   // Minimal-mode edge-rail drawer positions (true = collapsed). Server-synced (not
   // browser-local) so the kiosk remembers the choice across launches / storage
   // resets; both default closed so the rails never open on their own.
@@ -216,45 +214,10 @@ const DEFAULT_HUB_SETTINGS = Object.freeze({
   accent: '#1ed760',
   dynamicAlbumTheme: true, // tint the accent from the now-playing album art
   background: '#070808',
-  // Semantic surfaces. Null means "derive from background"; explicit values
-  // travel with themes and let one palette recolour every panel/control.
-  surface: null,
-  surfaceAlt: null,
-  controlColor: null,
   text: '#f0f3f1',
-  accentText: null,
-  successColor: null,
-  warningColor: null,
-  dangerColor: null,
-  infoColor: null,
-  // Dual-palette themes: { light: {...roles}, dark: {...roles} } or null. A theme
-  // that carries both lets one card be cream paper in Light and an ink board in
-  // Dark, and follow Windows live on Auto — without the author giving up exact
-  // authored colours the way autoPalette does. deriveEffectiveThemePalette()
-  // overlays the variant matching the resolved appearance; any manual colour edit
-  // bakes the visible variant in and drops the pair (see freezePaletteVariants).
-  paletteVariants: null,
-  contrastGuard: true,
   panelAlpha: 0.94,
   bgDim: 0.48,
   bgBlur: 0,
-  // Pause the aurora/grid + decorative loops after a minute of no interaction to
-  // save GPU (js/ambient-idle.js). On by default; users can switch it off so the
-  // dashboard keeps animating while idle.
-  idleAnimationPause: true,
-  // Safe mode: temporarily run without any imported content — third-party SDK
-  // widgets, custom themes/skins, code and image/video backgrounds all go back
-  // to factory look. Nothing is uninstalled or overwritten: every stored key
-  // stays as-is and turning safe mode off restores the exact prior state. Used
-  // to triage "is an imported item causing this?" without a bisect.
-  safeMode: false,
-  // Freeze the aurora/grid, the animated background and the Deck decor for the
-  // whole session when the native shell is rendering on the weaker of two GPUs
-  // (js/native-bridge.js → body.low-power-gpu). On by default: on that hardware a
-  // frame cap alone did not recover the frame rate, only stopping the loops did.
-  // Off = keep everything moving and accept the cost. Inert on single-GPU
-  // machines and on the browser surface, where the class is never set.
-  hybridGpuAnimationPause: true,
   // Extended theme tokens (full Aspetto editor). All part of a saved theme; the
   // defaults reproduce the stock Liquid Glass look exactly, and they apply inline
   // only under glass (retro owns its own geometry/material).
@@ -290,18 +253,6 @@ const DEFAULT_HUB_SETTINGS = Object.freeze({
   // Only reconciled into a real scheduled task from a standalone browser view —
   // never from inside the Xeneon Edge iframe (see reconcileAutoOpenBrowser).
   autoOpenBrowser: true,
-  // Anonymous version ping — ON by default for installs made from v4.8.0 onwards;
-  // the switch is in Settings → Generale → Aggiornamenti. Sends only {version, os}
-  // on the update check the app already makes, never the install id. Mirror of
-  // server.js; see docs/privacy.html.
-  //
-  // This default reaches ONLY a fresh install, and that is deliberate: it applies
-  // when there is no settings file yet, while `normalizeSettings` keeps the strict
-  // `=== true` test so a stored blob decides for itself. An install that predates
-  // the key therefore stays OFF rather than being switched on by an update — those
-  // users read "off unless you turn it on" and left it alone, which is a choice.
-  // Do not "simplify" that test to `!== false`: it would flip exactly those people.
-  versionPing: true,
   // Opt-in ad-blocker for the Browser tile (Settings → Browser). OFF by default.
   browserAdblock: false,
   // Stock-market (Borsa) widget + ticker. Keys are server-only (redacted); the
@@ -352,9 +303,6 @@ const DEFAULT_HUB_SETTINGS = Object.freeze({
   // Each is a full look { id, name, skin, appearance?, accent, background, text,
   // panelAlpha?, bgDim?, bgBlur?, retroScanlines?, dynamicAlbumTheme?, uiFont? }.
   customThemes: Object.freeze([]),
-  // Import receipts group every resource brought in by one code/catalog item so
-  // Settings can uninstall the whole download without guessing by display name.
-  contentInstalls: Object.freeze([]),
   geminiApiKey: '',
   aiProvider: 'gemini', // 'gemini' | 'ollama' | 'openai' | 'anthropic' — selected AI backend
   ollamaModel: 'auto',  // 'auto' | whitelist key | custom model tag
@@ -395,11 +343,6 @@ const DEFAULT_HUB_SETTINGS = Object.freeze({
   // the AI Guardian feature — when on, the server records CPU/GPU load+temp and
   // RAM over time for the history charts, with or without any AI. Never leaves the PC.
   sensorHistory: Object.freeze({ enabled: false }),
-  // User-given fan names for the Fans widget, keyed "<kind>|<sensor name>"
-  // ("mb|Fan #3" → "Radiatore alto"). The board only reports header numbers —
-  // the user is the one who knows what's plugged where. Empty = no renames;
-  // clearing a label in the widget deletes its key (the reset path).
-  fanLabels: Object.freeze({}),
   // Proactive moments (Settings → Performance). Deterministic and bounded:
   // sustained-thermal alerts, game-session recaps, morning agenda in the
   // greeting splash. Each individually toggleable, default ON.
@@ -441,7 +384,7 @@ const DEFAULT_HUB_SETTINGS = Object.freeze({
   // packages run in a sandboxed, network-less iframe and each one gets an
   // explicit per-package permission grant (data streams + action categories)
   // before it renders. `assign` maps a tile instance id → package id.
-  sdkWidgets: Object.freeze({ enabled: false, assign: Object.freeze({}), grants: Object.freeze({}), suspended: Object.freeze([]) }),
+  sdkWidgets: Object.freeze({ enabled: false, assign: Object.freeze({}), grants: Object.freeze({}) }),
   // Background FX (all 0..100 unless noted). Aurora = soft flowing accent
   // gradients behind the grid (only when no custom image/video bg). Grid =
   // a perspective neon grid scrolling toward a glowing horizon.
@@ -453,11 +396,7 @@ const DEFAULT_HUB_SETTINGS = Object.freeze({
   // Code-defined animated background: a user snippet (or one carried in a shared
   // theme/package) run inside a locked-down sandboxed iframe (see js/custom-bg.js).
   // Off by default; when enabled it owns the backdrop like a static bg does.
-  bgCustom: Object.freeze({ enabled: false, name: '', code: '', assets: Object.freeze({}), fps: 30 }),
-  // Slideshow widget — either an ordered set of uploaded images/GIFs or a folder on
-  // this PC (`source`), plus its playback options. Rules live in
-  // js/slideshow-widget.js (shared with the server).
-  slideshow: Object.freeze({ images: Object.freeze([]), source: 'library', folder: '', shuffle: false, pauseGame: true, intervalMs: 6000, fit: 'cover' }),
+  bgCustom: Object.freeze({ enabled: false, name: '', code: '', assets: Object.freeze({}) }),
   gameMode: true, // auto-pause ambient FX while a game / intensive app is running
   // Performance Mode (opt-in, off by default). Broader than gameMode: a
   // user-triggered / suggested profile that pauses dashboard animations and
@@ -556,7 +495,7 @@ const DEFAULT_HUB_SETTINGS = Object.freeze({
   // Home Assistant Smart Home bridge. url/entities are client-managed; `token` is
   // a server-only secret (redacted on the wire, restored on save), so the client
   // copy is always '' and the server surfaces a `tokenSet` flag for the UI.
-  homeAssistant: Object.freeze({ url: '', token: '', entities: Object.freeze([]), cameras: Object.freeze([]), energyEntities: Object.freeze([]), camAngles: Object.freeze({}), tokenSet: false }),
+  homeAssistant: Object.freeze({ url: '', token: '', entities: Object.freeze([]), cameras: Object.freeze([]), camAngles: Object.freeze({}), tokenSet: false }),
   // UniFi Protect cameras. host/username/cameras are client-managed; the console
   // `password` is a server-only secret (redacted on the wire, restored on save),
   // so the client copy is always '' and the server surfaces a `passwordSet` flag.
@@ -595,20 +534,7 @@ const SETTINGS_PRESETS = Object.freeze([
 const BUILTIN_THEMES = Object.freeze([
   Object.freeze({ id: 'glass', nameKey: 'settings_style_glass', skin: 'glass', live: true }),
   Object.freeze({ id: 'retro', nameKey: 'settings_style_retro', skin: 'retro', accent: '#f5c518', background: '#050510', text: '#e8f6ff' }),
-  // 'comic' is a real skin (themes-comic.css) but deliberately NOT a permanent
-  // gallery card: it isn't a general-purpose console like Retro, it's the
-  // companion look for a comic-styled theme/background. It's reached only by a
-  // theme that selects styleMode:"comic" (e.g. an imported pack) — so users who
-  // don't want it never see a stray card. The engine still lives in the app;
-  // normStyleMode below keeps 'comic' valid everywhere it's applied.
 ]);
-
-// The dashboard style languages (skins). 'glass' is the default; 'retro' and
-// 'comic' are full skins, each a themes-<skin>.css keyed off
-// :root[data-style="<skin>"]. 'retro' has a built-in card; 'comic' is only
-// selected by a theme (above). Anything else normalizes back to 'glass'.
-const STYLE_MODES = Object.freeze(['glass', 'retro', 'comic']);
-const normStyleMode = (v) => (STYLE_MODES.includes(v) ? v : 'glass');
 
 // The settings that make up a "theme": the whole visual identity of the Aspetto
 // tab — mode, style, colours, surface and font — every one applied by
@@ -616,11 +542,8 @@ const normStyleMode = (v) => (STYLE_MODES.includes(v) ? v : 'glass');
 // deliberately NOT part of a theme (structural/personal, not the look). Keep this
 // the single source of truth: snapshot, apply and active-match all read from it.
 const THEME_SETTING_KEYS = Object.freeze([
-  'appearance', 'autoPalette', 'styleMode', 'retroScanlines',
-  'accent', 'background', 'surface', 'surfaceAlt', 'controlColor',
-  'text', 'mutedText', 'lineColor', 'accentText',
-  'successColor', 'warningColor', 'dangerColor', 'infoColor', 'contrastGuard',
-  'paletteVariants',
+  'appearance', 'styleMode', 'retroScanlines',
+  'accent', 'background', 'text', 'mutedText', 'lineColor',
   'dynamicAlbumTheme',
   'panelAlpha', 'panelBorderStrength', 'panelShadowStrength',
   'uiRoundness', 'glassBlur', 'glassSaturate',
@@ -842,30 +765,12 @@ function normalizeBgCustom(value) {
     name: typeof source.name === 'string' ? source.name.trim().slice(0, 60) : '',
     code,
     assets: normalizeBgAssets(source.assets),
-    // Frame-rate cap (paints per second). Rule owner is CustomBg.sanitizeBgFps
-    // (same single-owner shape as the assets above); fail-closed to the default.
-    fps: (window.CustomBg && CustomBg.sanitizeBgFps) ? CustomBg.sanitizeBgFps(source.fps) : 30,
   };
   // Redistribution marker: set when the background arrived via a share code
   // (someone else's work → not re-exportable); cleared when the user replaces
   // the code with their own from the editor/presets.
   if (source.imported === true && code) out.imported = true;
-  if (out.imported && typeof ContentInstalls !== 'undefined'
-      && ContentInstalls.INSTALL_ID_RE.test(String(source.installId || ''))) {
-    out.installId = String(source.installId);
-  }
   return out;
-}
-
-// Slideshow config. The rules (MIME allowlist, per-image + total + count caps,
-// interval clamp, fit mode) live in ONE place — SlideshowWidget.sanitizeSlideshow
-// (js/slideshow-widget.js, loaded before this file; the server require()s the same
-// module) — so client, server and normalizer never drift. Fail-closed: without the
-// module nothing survives, matching normalizeBgAssets above.
-function normalizeSlideshow(value) {
-  return (window.SlideshowWidget && SlideshowWidget.sanitizeSlideshow)
-    ? SlideshowWidget.sanitizeSlideshow(value)
-    : { images: [], intervalMs: 6000, fit: 'cover' };
 }
 
 function cloneDashboardLayout(value) {
@@ -1107,7 +1012,7 @@ function normalizeTopbarRails(value) {
 // is inlined (not a module const) because normalizeSettings runs at load time,
 // before a top-level const would be initialised — a TDZ crash otherwise.
 function normalizeTopbarClock(value) {
-  const canonical = ['time', 'date', 'weather', 'vitals', 'dots', 'badges', 'claude'];
+  const canonical = ['time', 'date', 'weather', 'vitals', 'dots'];
   const v = value && typeof value === 'object' ? value : {};
   const align = ['center', 'left', 'right'].includes(v.align) ? v.align : 'center';
   const legacyHidden = {};
@@ -1152,22 +1057,11 @@ function normalizeCustomThemes(list) {
         || ('ct_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6)),
       name: String(raw.name || '').trim().slice(0, 40),
       appearance: ['light', 'dark', 'auto'].includes(raw.appearance) ? raw.appearance : D.appearance,
-      autoPalette: raw.autoPalette === true || (raw.autoPalette == null && raw.appearance === 'auto'),
-      styleMode: normStyleMode(raw.styleMode),
+      styleMode: raw.styleMode === 'retro' ? 'retro' : 'glass',
       retroScanlines: raw.retroScanlines !== false,
       accent: normalizeHex(raw.accent, D.accent),
       background: normalizeHex(raw.background, D.background),
-      surface: normalizeHex(raw.surface, null),
-      surfaceAlt: normalizeHex(raw.surfaceAlt, null),
-      controlColor: normalizeHex(raw.controlColor, null),
       text: normalizeHex(raw.text, D.text),
-      accentText: normalizeHex(raw.accentText, null),
-      successColor: normalizeHex(raw.successColor, null),
-      warningColor: normalizeHex(raw.warningColor, null),
-      dangerColor: normalizeHex(raw.dangerColor, null),
-      infoColor: normalizeHex(raw.infoColor, null),
-      paletteVariants: normalizePaletteVariants(raw.paletteVariants),
-      contrastGuard: raw.contrastGuard !== false,
       dynamicAlbumTheme: raw.dynamicAlbumTheme !== false,
       panelAlpha: clampNumber(raw.panelAlpha, SETTINGS_MIN_PANEL_ALPHA, 1, D.panelAlpha),
       panelBorderStrength: clampNumber(raw.panelBorderStrength, 0, 2, D.panelBorderStrength),
@@ -1188,38 +1082,8 @@ function normalizeCustomThemes(list) {
     // Redistribution marker: themes that arrived via a share code are someone
     // else's work — export blocks re-sharing them (see exportTheme guard).
     if (raw.imported === true) theme.imported = true;
-    if (theme.imported && typeof ContentInstalls !== 'undefined'
-        && ContentInstalls.INSTALL_ID_RE.test(String(raw.installId || ''))) {
-      theme.installId = String(raw.installId);
-    }
     out.push(theme);
     if (out.length >= 24) break;
-  }
-  return out;
-}
-
-// Dual-palette themes ({ light, dark }). ThemePalette owns the rules so client
-// and server can't drift; theme-palette.js loads before this module. A function
-// declaration (not a const): loadHubSettings() normalizes at module load, far
-// above this line, and a const would still be in the temporal dead zone there.
-function normalizePaletteVariants(value) {
-  return ThemePalette.normalizeVariants(value);
-}
-
-// User fan names: a flat { "<kind>|<sensor name>": "label" } map. Explicit
-// rebuild (no spread of untrusted input), bounded on both axes: keys follow the
-// collector's shape (kind ≤8 + '|' + name ≤48), labels are what fits a row.
-function normalizeFanLabels(value) {
-  const v = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
-  const out = {};
-  let n = 0;
-  for (const key of Object.keys(v)) {
-    if (n >= 64) break;
-    if (typeof key !== 'string' || key.length > 60 || !key.includes('|')) continue;
-    const label = typeof v[key] === 'string' ? v[key].trim().slice(0, 32) : '';
-    if (!label) continue;
-    out[key] = label;
-    n++;
   }
   return out;
 }
@@ -1233,10 +1097,9 @@ function normalizeSettings(source) {
   const resetLayout = layoutVersion < DASHBOARD_LAYOUT_VERSION;
   return {
     appearance: ['light', 'dark', 'auto'].includes(value.appearance) ? value.appearance : DEFAULT_HUB_SETTINGS.appearance,
-    autoPalette: value.autoPalette === true || (value.autoPalette == null && value.appearance === 'auto'),
-    styleMode: normStyleMode(value.styleMode),
+    styleMode: value.styleMode === 'retro' ? 'retro' : 'glass',
     retroScanlines: value.retroScanlines !== false,
-    topbarStyle: value.topbarStyle === 'minimal' ? 'minimal' : 'full',
+    topbarStyle: value.topbarStyle === 'minimal' ? 'minimal' : (value.topbarStyle === 'hidden' ? 'hidden' : 'full'),
     topbarRails: normalizeTopbarRails(value.topbarRails),
     topbarRailsAutoHide: value.topbarRailsAutoHide !== false,
     topbarClock: normalizeTopbarClock(value.topbarClock),
@@ -1249,23 +1112,10 @@ function normalizeSettings(source) {
     accent: normalizeHex(value.accent, DEFAULT_HUB_SETTINGS.accent),
     dynamicAlbumTheme: value.dynamicAlbumTheme !== false,
     background: normalizeHex(value.background, DEFAULT_HUB_SETTINGS.background),
-    surface: normalizeHex(value.surface, null),
-    surfaceAlt: normalizeHex(value.surfaceAlt, null),
-    controlColor: normalizeHex(value.controlColor, null),
     text: normalizeHex(value.text, DEFAULT_HUB_SETTINGS.text),
-    accentText: normalizeHex(value.accentText, null),
-    successColor: normalizeHex(value.successColor, null),
-    warningColor: normalizeHex(value.warningColor, null),
-    dangerColor: normalizeHex(value.dangerColor, null),
-    infoColor: normalizeHex(value.infoColor, null),
-    paletteVariants: normalizePaletteVariants(value.paletteVariants),
-    contrastGuard: value.contrastGuard !== false,
     panelAlpha: clampNumber(value.panelAlpha, SETTINGS_MIN_PANEL_ALPHA, 1, DEFAULT_HUB_SETTINGS.panelAlpha),
     bgDim: clampNumber(value.bgDim, 0.05, 0.9, DEFAULT_HUB_SETTINGS.bgDim),
     bgBlur: clampNumber(value.bgBlur, 0, 24, DEFAULT_HUB_SETTINGS.bgBlur),
-    idleAnimationPause: value.idleAnimationPause !== false,
-    safeMode: value.safeMode === true,
-    hybridGpuAnimationPause: value.hybridGpuAnimationPause !== false,
     uiRoundness: clampNumber(value.uiRoundness, 0, 2, DEFAULT_HUB_SETTINGS.uiRoundness),
     glassBlur: clampNumber(value.glassBlur, 0, 40, DEFAULT_HUB_SETTINGS.glassBlur),
     glassSaturate: clampNumber(value.glassSaturate, 100, 220, DEFAULT_HUB_SETTINGS.glassSaturate),
@@ -1281,7 +1131,6 @@ function normalizeSettings(source) {
     weather: normalizeWeatherSettings(value.weather),
     tempUnit: value.tempUnit === 'f' ? 'f' : 'c',
     autoOpenBrowser: value.autoOpenBrowser !== false,
-    versionPing: value.versionPing === true,
     browserAdblock: value.browserAdblock === true,
     dashboardLayout: resetLayout
       ? cloneDashboardLayout(DEFAULT_DASHBOARD_LAYOUT)
@@ -1294,8 +1143,6 @@ function normalizeSettings(source) {
       ? DashboardPresets.normalizePresets(value.dashboardPresets, DASHBOARD_WIDGET_IDS)
       : (Array.isArray(value.dashboardPresets) ? value.dashboardPresets.slice(0, 60) : []),
     customThemes: normalizeCustomThemes(value.customThemes),
-    contentInstalls: (typeof ContentInstalls !== 'undefined' && ContentInstalls.normalizeContentInstalls)
-      ? ContentInstalls.normalizeContentInstalls(value.contentInstalls) : [],
     geminiApiKey: String(value.geminiApiKey || '').trim().slice(0, 200),
     aiProvider: ['ollama', 'openai', 'anthropic'].includes(value.aiProvider) ? value.aiProvider : 'gemini',
     ollamaModel: (typeof value.ollamaModel === 'string'
@@ -1327,7 +1174,6 @@ function normalizeSettings(source) {
     aiVoiceAmbient: value.aiVoiceAmbient === true,
     aiFeatures: normalizeAiFeatures(value.aiFeatures),
     sensorHistory: { enabled: !!(value.sensorHistory && value.sensorHistory.enabled === true) },
-    fanLabels: normalizeFanLabels(value.fanLabels),
     proactive: normalizeProactive(value.proactive),
     notifications: normalizeNotifications(value.notifications),
     vitals: normalizeVitals(value.vitals),
@@ -1339,7 +1185,6 @@ function normalizeSettings(source) {
     bgGrid: normalizeBgGrid(value.bgGrid),
     bgStatic: normalizeBgStatic(value.bgStatic),
     bgCustom: normalizeBgCustom(value.bgCustom),
-    slideshow: normalizeSlideshow(value.slideshow),
     gameMode: value.gameMode !== false,
     performance: normalizePerformance(value.performance),
     contextProfiles: normalizeContextProfiles(value.contextProfiles),
@@ -1439,18 +1284,12 @@ function normalizeHomeAssistant(value) {
   const cameras = Array.isArray(src.cameras)
     ? src.cameras.filter(isCam).filter((v, i, a) => a.indexOf(v) === i).slice(0, 60)
     : [];
-  // Energy widget selection (power/energy sensors) — independent of the Smart
-  // Home tile's `entities`; mirror of the server normalizer (cap 24).
-  const energyEntities = Array.isArray(src.energyEntities)
-    ? src.energyEntities.filter(isEntity).filter((v, i, a) => a.indexOf(v) === i).slice(0, 24)
-    : [];
   const camAngles = normalizeCamAngles(src.camAngles, isCam);
   return {
     url: String(src.url || '').trim().slice(0, 200),
     token: typeof src.token === 'string' ? src.token.slice(0, 400) : '',
     entities,
     cameras,
-    energyEntities,
     camAngles,
     tokenSet: src.tokenSet === true || (typeof src.token === 'string' && src.token.length > 0),
   };
@@ -1527,20 +1366,15 @@ function normalizeBrowserTiles(value) {
 // shape used to be silently dropped here (only { url } survived), so every tab was
 // lost on a settings round-trip. Tab count is capped to match the widget's MAX_TABS.
 function normalizeBrowserTileEntry(entry) {
-  // chromeHidden (toolbar hidden) is a per-tile UI pref that MUST round-trip: it
-  // was silently dropped here, so hiding the toolbar on one surface never reached
-  // the others — it only applied on the screen that set it, in memory, until a
-  // reload wiped it (GitHub #101).
-  const chromeHidden = !!entry.chromeHidden;
   if (Array.isArray(entry.tabs)) {
     const tabs = entry.tabs.slice(0, 6).map((tb) => ({ url: String((tb && tb.url) || '').slice(0, 2048) }));
     if (!tabs.length) return null;
-    if (tabs.length === 1 && !tabs[0].url && !chromeHidden) return null;   // a lone blank tab isn't worth persisting (unless a UI pref rides on it)
+    if (tabs.length === 1 && !tabs[0].url) return null;   // a lone blank tab isn't worth persisting
     const active = Math.max(0, Math.min(tabs.length - 1, parseInt(entry.active, 10) || 0));
-    return { tabs, active, chromeHidden };
+    return { tabs, active };
   }
   const url = String(entry.url || '').slice(0, 2048);
-  return (url || chromeHidden) ? { url, chromeHidden } : null;
+  return url ? { url } : null;
 }
 
 // Global Browser-widget favorites: a shared list of { label, url } quick-access
@@ -1747,41 +1581,14 @@ function normalizeDiscordNotifications(value) {
 // silently stripped on save, so the widget is granted a capability it can never
 // use (the exact bug where a to-do widget's `tasks` stream+action were dropped,
 // leaving it empty and un-writable). server/test/sdk-grant-cats-sync guards this.
-const SDK_WIDGET_STREAMS = Object.freeze(['status', 'system', 'media', 'audio', 'wavelink', 'stocks', 'football', 'news', 'claude', 'obs', 'discord', 'discordChannels', 'discordSoundboard', 'discordNotifications', 'streamerbot', 'homeassistant', 'tasks', 'notes', 'agenda', 'weather', 'battery']);
-const SDK_WIDGET_ACTION_CATS = Object.freeze(['media', 'volume', 'mic', 'lighting', 'chroma', 'wavelink', 'spotify', 'obs', 'discord', 'homeassistant', 'twitch', 'youtube', 'streamerbot', 'url', 'tasks', 'soundboard', 'browser']);
+const SDK_WIDGET_STREAMS = Object.freeze(['status', 'system', 'media', 'audio', 'wavelink', 'stocks', 'football', 'news', 'claude', 'obs', 'discord', 'streamerbot', 'homeassistant', 'tasks', 'notes', 'agenda', 'weather']);
+const SDK_WIDGET_ACTION_CATS = Object.freeze(['media', 'volume', 'mic', 'lighting', 'chroma', 'wavelink', 'spotify', 'obs', 'discord', 'homeassistant', 'twitch', 'youtube', 'streamerbot', 'url', 'tasks']);
 const SDK_PACKAGE_ID_RE = /^[a-z0-9][a-z0-9-]{1,40}$/;
 // Grant-side mirrors of the server manifest rules (sdk-widgets.js is the
 // authority; a grant can never widen what the manifest declared, so a loose
 // hostname check here is safe — the server re-validates every proxied fetch).
 const SDK_HOST_RE = /^[a-z0-9][a-z0-9.-]{0,252}$/;
 const SDK_SUB_ID_RE = /^[a-z0-9][a-z0-9-]{0,40}$/;
-// Addresses the user typed into a manifest's userHosts slots, keyed by slot id.
-// Same reasoning as SDK_HOST_RE: keep the shape, let sdk-widgets.js
-// resolveUserHosts be the authority — it re-validates host and scope on every
-// proxied request, so nothing here can widen the allowlist. What this DOES have
-// to get right is round-tripping the value unharmed: a key silently dropped on
-// save is a host the user configured that never reaches the server.
-function normalizeSdkUserHosts(value) {
-  const v = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
-  const out = {};
-  let n = 0;
-  for (const key of Object.keys(v)) {
-    if (n >= 4) break;
-    if (!SDK_SUB_ID_RE.test(key)) continue;
-    const slot = v[key];
-    if (!slot || typeof slot !== 'object' || Array.isArray(slot)) continue;
-    const host = String(slot.host || '').trim().toLowerCase();
-    if (!SDK_HOST_RE.test(host)) continue;
-    const port = Number(slot.port);
-    out[key] = {
-      host,
-      port: Number.isInteger(port) && port >= 1 && port <= 65535 ? port : 0,
-      scheme: slot.scheme === 'https' ? 'https' : 'http',
-    };
-    n++;
-  }
-  return out;
-}
 function normalizeSdkWidgets(value) {
   const v = value && typeof value === 'object' ? value : {};
   const assign = {};
@@ -1809,28 +1616,11 @@ function normalizeSdkWidgets(value) {
         hosts: Array.isArray(g.hosts) ? g.hosts.filter((s, i, a) => typeof s === 'string' && SDK_HOST_RE.test(s) && a.indexOf(s) === i).slice(0, 8) : [],
         hooks: Array.isArray(g.hooks) ? g.hooks.filter((s, i, a) => typeof s === 'string' && SDK_SUB_ID_RE.test(s) && a.indexOf(s) === i).slice(0, 8) : [],
         handlers: Array.isArray(g.handlers) ? g.handlers.filter((s, i, a) => typeof s === 'string' && SDK_SUB_ID_RE.test(s) && a.indexOf(s) === i).slice(0, 8) : [],
-        // The all-or-nothing consent flags and the user-filled addresses. These
-        // MUST be listed: this rebuild is an allowlist, so a key it omits is
-        // stripped from the grant on every save. Omitting `storage`/`secrets`
-        // silently disabled both features and — because grantNeedsReview asks
-        // "does the manifest declare something the grant lacks?" — pinned any
-        // widget requesting them in a permanent "asks for new permissions" loop.
-        storage: g.storage === true,
-        secrets: g.secrets === true,
-        island: g.island === true,
-        badge: g.badge === true,
-        clipboard: g.clipboard === true,
-        userHosts: normalizeSdkUserHosts(g.userHosts),
       };
       n++;
     }
   }
-  // Per-package pause list (Store → Installed → Sospendi). Grants/assignments
-  // stay intact — resuming brings the widget back exactly as it was.
-  const suspended = (window.SdkPerf && typeof SdkPerf.normalizeSuspended === 'function')
-    ? SdkPerf.normalizeSuspended(v.suspended, SDK_PACKAGE_ID_RE)
-    : (Array.isArray(v.suspended) ? v.suspended.filter((s, i, a) => typeof s === 'string' && SDK_PACKAGE_ID_RE.test(s) && a.indexOf(s) === i).slice(0, 32) : []);
-  return { enabled: v.enabled === true, assign, grants, suspended };
+  return { enabled: v.enabled === true, assign, grants };
 }
 
 // Windows notification mirroring — same shape the server persists (known-key
@@ -2256,16 +2046,7 @@ function postHubSettingsToServer() {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body,
-  }).then(async (res) => {
-    // Always drain the response, success or error: an UNREAD body bigger than
-    // the network buffer keeps its connection permanently checked out of the
-    // browser's 6-per-host pool. When the save ack still echoed the full
-    // settings (multi-MB with imported themes), five discarded echoes + the
-    // SSE stream starved the whole pool and every later request on the page
-    // queued forever — the proven "dashboard deaf after importing a heavy
-    // theme" wedge. The ack is slim now ({ok, rev}); the drain stays as the
-    // client-side guarantee that no response can ever pin a connection again.
-    try { await res.arrayBuffer(); } catch { /* stream already closed — the connection is free either way */ }
+  }).then((res) => {
     if (!res.ok) { const e = new Error('settings save failed: HTTP ' + res.status); e.status = res.status; throw e; }
     return res;
   });
@@ -2307,77 +2088,6 @@ function queueHubSettingsServerSave() {
     settingsServerSaveTimer = null;
     _postHubSettingsWithRetry(token, 0);
   }, 250);
-}
-
-// ── weather config: its OWN save channel, not the whole-settings blob ────────
-// Weather (location/mode/provider/tile prefs) is edited from Settings on any
-// surface, but the whole-blob transport is shared with high-frequency automatic
-// saves (a Vitals/Bit heartbeat) and the unload beacon. A blob push from a
-// surface that still holds the OLD location would clobber a change just made
-// here via last-writer-wins — the empirically-reported "XENON stays on the wrong
-// weather location, browser only fixes on Ctrl+R" bug (GitHub #109). So weather
-// is persisted like the stocks watchlist / news feeds: a dedicated endpoint the
-// server treats as the sole writer (POST /settings keeps prev.weather). The
-// server bumps rev + broadcasts, so peer surfaces re-hydrate and refetch (#72).
-let weatherConfigSaveTimer = null;
-let _weatherConfigSaveToken = 0;
-let _weatherConfigSavePending = false;  // a change made before the first hydrate
-// The rev MUST travel with the weather block, exactly like the whole-blob save
-// sends its own. commitWeatherChange() bumps the local rev on every keystroke in
-// the city field while only the last one survives the 250ms debounce, so a server
-// that re-derived the rev from its own stored copy (prevRev + 1) would fall
-// several revisions BEHIND this surface. That gap is not cosmetic: a lower server
-// rev makes _runSettingsSseHydrate() skip every incoming broadcast, and makes the
-// boot hydrate treat the local copy as newer and ignore the server's — so this
-// surface stops adopting a location set on another one (the "browser keeps auto
-// location" residual of GitHub #109).
-function weatherConfigPayload() {
-  return {
-    weather: normalizeWeatherSettings(hubSettings && hubSettings.weather),
-    rev: Number.isFinite(hubSettings && hubSettings.rev) ? hubSettings.rev : 0,
-  };
-}
-function postWeatherConfigToServer() {
-  return fetch('/api/weather/config', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(weatherConfigPayload()),
-  }).then(async (res) => {
-    try { await res.arrayBuffer(); } catch { /* connection freed either way */ }
-    if (!res.ok) { const e = new Error('weather save failed: HTTP ' + res.status); e.status = res.status; throw e; }
-    return res;
-  });
-}
-function _postWeatherConfigWithRetry(token, attempt) {
-  if (token !== _weatherConfigSaveToken) return;               // superseded by a newer save
-  postWeatherConfigToServer().catch((err) => {
-    if (token !== _weatherConfigSaveToken) return;
-    if (!_settingsSaveRetryable(err)) {                         // permanent client error → stop
-      console.error('weather: server rejected the save and won\'t accept it — giving up', err);
-      return;
-    }
-    setTimeout(() => _postWeatherConfigWithRetry(token, attempt + 1), Math.min(800 * Math.pow(2, attempt), 10000));
-  });
-}
-function queueWeatherConfigServerSave() {
-  clearTimeout(weatherConfigSaveTimer);
-  const token = ++_weatherConfigSaveToken;
-  weatherConfigSaveTimer = setTimeout(() => {
-    weatherConfigSaveTimer = null;
-    _postWeatherConfigWithRetry(token, 0);
-  }, 250);
-}
-
-// Persist a weather-block change: bump rev + mirror locally (so this surface
-// shows it at once), exactly like saveHubSettings — but push ONLY the weather
-// block through its dedicated endpoint instead of the whole-settings blob. Every
-// weather control calls this in place of saveHubSettings(); see the note above.
-function commitWeatherChange() {
-  const cur = Number.isFinite(hubSettings && hubSettings.rev) ? hubSettings.rev : 0;
-  hubSettings = normalizeSettings({ ...hubSettings, rev: cur + 1 });
-  saveLocalHubSettings();
-  if (_hubHydratedFromServer) queueWeatherConfigServerSave();
-  else _weatherConfigSavePending = true;   // flushed right after the first hydrate
 }
 
 // Immediate, awaitable save: cancel the debounced duplicate AND any retry chain
@@ -2445,20 +2155,6 @@ function setOnboardingSeen(version) {
 }
 window.setOnboardingSeen = setOnboardingSeen;
 
-// Fans-widget rename bridge. An empty/blank label deletes the key — that's the
-// reset path back to the sensor's own name.
-window.getFanLabels = () => ({ ...((hubSettings && hubSettings.fanLabels) || {}) });
-window.setFanLabel = (key, label) => {
-  const cur = { ...((hubSettings && hubSettings.fanLabels) || {}) };
-  const k = String(key || '').slice(0, 60);
-  const v = String(label || '').trim().slice(0, 32);
-  if (!k) return cur;
-  if (v) cur[k] = v; else delete cur[k];
-  hubSettings = normalizeSettings({ ...hubSettings, fanLabels: cur });
-  saveHubSettings();
-  return hubSettings.fanLabels;
-};
-
 // Home Assistant (Smart Home) settings bridge for the Smart Home page module.
 // The token is write-only from the client's side: an empty patch.token leaves the
 // stored one untouched (the server preserves it), so we never overwrite a saved
@@ -2492,19 +2188,6 @@ function sendHubSettingsBeacon() {
   // server (fresh storage, server down at boot) must not beacon its defaults
   // over the user's stored configuration on unload.
   if (!_hubHydratedFromServer) return;
-  // A weather change still inside its 250ms debounce would be lost on unload: the
-  // whole-blob beacon below no longer carries weather (POST /settings keeps
-  // prev.weather), so flush it through its own endpoint. sendBeacon first, then a
-  // keepalive fetch — the only requests that survive the page tearing down.
-  if (weatherConfigSaveTimer) {
-    weatherConfigSaveTimer = null;
-    try {
-      const wbody = JSON.stringify(weatherConfigPayload());   // carries the rev too — see the note there
-      if (!(navigator.sendBeacon && navigator.sendBeacon('/api/weather/config', new Blob([wbody], { type: 'application/json' })))) {
-        fetch('/api/weather/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: wbody, keepalive: true }).catch(() => {});
-      }
-    } catch { /* best-effort on unload */ }
-  }
   try {
     const body = JSON.stringify({ settings: normalizeSettings(hubSettings) });
     // sendBeacon refuses bodies over its ~64KB queue limit (returns false), and a
@@ -2617,9 +2300,6 @@ async function _hydrateHubSettingsImpl() {
     // never refreshes on sync — leaving the tile stuck on "package was removed"
     // until a manual Rescan (GitHub #72). Refresh the registry when this changes.
     const sdkBefore = JSON.stringify((hubSettings && hubSettings.sdkWidgets) || {});
-    // Safe mode lives OUTSIDE sdkWidgets but changes what the widget tiles show —
-    // a flip saved on another surface must repaint them here too.
-    const safeModeBefore = !!(hubSettings && hubSettings.safeMode);
     // Weather inputs before the merge: when ANOTHER surface changed them, this
     // sync path is the only signal we get — without a refetch here the widget
     // keeps showing the previous location's data until the next poll (GitHub
@@ -2641,9 +2321,6 @@ async function _hydrateHubSettingsImpl() {
       customThemes: (Array.isArray(base.customThemes) && base.customThemes.length) ? base.customThemes
         : (Array.isArray(localRaw.customThemes) && localRaw.customThemes.length) ? localRaw.customThemes
         : (Array.isArray(data.settings.customThemes) ? data.settings.customThemes : []),
-      contentInstalls: (Array.isArray(base.contentInstalls) && base.contentInstalls.length) ? base.contentInstalls
-        : (Array.isArray(localRaw.contentInstalls) && localRaw.contentInstalls.length) ? localRaw.contentInstalls
-        : (Array.isArray(data.settings.contentInstalls) ? data.settings.contentInstalls : []),
       // Native canvas Ambient scenes are client-owned too — same survival rule.
       ambientScenes: (Array.isArray(base.ambientScenes) && base.ambientScenes.length) ? base.ambientScenes
         : (Array.isArray(localRaw.ambientScenes) && localRaw.ambientScenes.length) ? localRaw.ambientScenes
@@ -2665,10 +2342,6 @@ async function _hydrateHubSettingsImpl() {
       queueHubSettingsServerSave();
     }
     _hubServerSavePending = false;
-    // A weather change made before this first hydrate was parked (it must not push
-    // over its own dedicated channel until we've merged with the server); flush it
-    // now that we have, so the pre-hydrate location edit still reaches the server.
-    if (_weatherConfigSavePending) { _weatherConfigSavePending = false; queueWeatherConfigServerSave(); }
     applyHubSettings();
     // Rebuild the pager when the page set changed (creates the missing page
     // section + dot); otherwise just reposition widgets in the existing grids.
@@ -2707,10 +2380,6 @@ async function _hydrateHubSettingsImpl() {
     if (JSON.stringify(hubSettings.sdkWidgets || {}) !== sdkBefore
         && window.CustomWidget && typeof window.CustomWidget.refreshPackages === 'function') {
       window.CustomWidget.refreshPackages();
-    }
-    if (safeModeBefore !== !!hubSettings.safeMode
-        && window.CustomWidget && typeof window.CustomWidget.renderWidgets === 'function') {
-      window.CustomWidget.renderWidgets();
     }
     // Re-push the current album-art colour to the lighting bridge now that the
     // settings (and thus the server's lighting state) are hydrated: at a cold
@@ -2955,14 +2624,39 @@ function replaceBackgroundNode(current, fresh, fallbackParent) {
 }
 
 // ── Appearance (light / dark / auto) ──────────────────────────────
-// Mode buttons seed an accessible stock palette. After that every colour is a
-// normal editable theme field: no mode-specific constant is allowed to override
-// what the user or an imported theme selected.
-const APPEARANCE_COLOR_KEYS = Object.freeze([
-  'background', 'surface', 'surfaceAlt', 'controlColor', 'text',
-  'mutedText', 'lineColor', 'accentText',
-  'successColor', 'warningColor', 'dangerColor', 'infoColor',
-]);
+// Light-mode base palette. Set as inline custom properties on :root so they
+// win over the dark defaults in global.css; removed again in dark mode so the
+// stylesheet defaults (and the user's custom colours) take over. Component CSS
+// fixups for hard-coded colours live in styles/themes-light.css, keyed off
+// the [data-appearance="light"] attribute set below.
+const LIGHT_BG = '#eceff3';
+const LIGHT_TEXT = '#171d1b';
+const LIGHT_ONLY_TOKENS = Object.freeze({
+  '--muted-text': '#566159',
+  '--dim-text': '#828c87',
+  '--line': '#d6dce0',
+  '--panel-rgb': '255, 255, 255',
+  '--panel-soft-rgb': '244, 247, 250',
+  '--panel-border': 'rgba(15, 25, 30, 0.10)',
+  '--floating-ui-bg': 'rgba(255, 255, 255, 0.66)',
+  '--floating-ui-border': 'rgba(15, 25, 30, 0.12)',
+  '--glass-bg': 'linear-gradient(135deg, rgba(255,255,255,0.80), rgba(255,255,255,0.52))',
+  '--glass-border': 'rgba(255,255,255,0.88)',
+  '--glass-highlight': 'rgba(255,255,255,0.95)',
+  '--glass-sheen': 'linear-gradient(180deg, rgba(255,255,255,0.6), transparent 38%)',
+  '--oled-bg-rgb': '255, 255, 255',
+  '--oled-border': 'rgba(15, 25, 30, 0.08)',
+  '--readability-shadow': '0 1px 2px rgba(20,30,40,0.10)',
+  '--icon-readability-filter': 'none',
+  '--slider-fill': 'var(--accent)',
+  '--slider-track': 'rgba(15, 25, 30, 0.12)',
+  '--shadow-sm': '0 1px 2px rgba(20,30,40,0.08)',
+  '--shadow-md': '0 1px 2px rgba(20,30,40,0.05), 0 8px 22px -6px rgba(20,30,40,0.10)',
+  '--shadow-lg': '0 2px 4px rgba(20,30,40,0.05), 0 18px 44px -12px rgba(20,30,40,0.14)',
+  '--shadow-xl': '0 3px 6px rgba(20,30,40,0.06), 0 30px 70px -18px rgba(20,30,40,0.18)',
+  '--panel-topline': 'rgba(255,255,255,0.85)',
+  '--panel-drop': '0 1px 2px rgba(20,30,40,0.05), 0 10px 30px -16px rgba(20,30,40,0.14)',
+});
 
 // Windows app theme read from the server registry (reliable). Cached in
 // localStorage so a reload starts on the correct scheme immediately, instead of
@@ -2983,31 +2677,6 @@ function resolveAppearance(mode) {
   if (typeof _osPrefersDark === 'boolean') return _osPrefersDark ? 'dark' : 'light';
   const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
   return prefersDark ? 'dark' : 'light';
-}
-
-// ── Dual-palette themes (paletteVariants) ─────────────────────────
-// The variant a settings object is currently showing, or null when the theme
-// carries no pair (or has no half for the resolved tone). resolveAppearance()
-// already turns 'auto' into the live OS tone, so Auto follows Windows through the
-// same matchMedia / refreshOsTheme repaints that autoPalette uses — no extra
-// listener, and nothing is persisted when the OS flips.
-function activePaletteVariant(settings) {
-  if (!settings || !settings.paletteVariants) return null;
-  return ThemePalette.variantFor(settings.paletteVariants, resolveAppearance(settings.appearance));
-}
-
-// Bake the variant that's on screen into the real colour keys and drop the pair.
-// Every path where the user picks a colour themselves goes through this first:
-// otherwise their edit lives on the frozen base palette while the overlay keeps
-// painting the variant over it, so the change would look ignored — and the next
-// OS flip would silently revert it. Returns a plain patch source for
-// normalizeSettings (never mutates the input).
-function freezePaletteVariants(settings) {
-  const base = settings || {};
-  if (!base.paletteVariants) return base;
-  const frozen = ThemePalette.applyVariant(base, activePaletteVariant(base));
-  frozen.paletteVariants = null;
-  return frozen;
 }
 
 // Poll the OS theme from the server (Windows registry) so "Auto" is reliable
@@ -3033,42 +2702,16 @@ setInterval(refreshOsTheme, 30000);
 
 function setAppearance(mode) {
   if (!['light', 'dark', 'auto'].includes(mode)) return;
-  const resolved = mode === 'auto' ? resolveAppearance(mode) : mode;
-  // A dual-palette theme already answers this question: the author drew both
-  // tones, so switching mode swaps to the authored variant instead of throwing
-  // the theme away for the stock palette. autoPalette stays false — the variants
-  // ARE the palette, and on 'auto' the overlay follows Windows by itself.
-  if (hubSettings.paletteVariants && hubSettings.paletteVariants[resolved]) {
-    hubSettings = normalizeSettings({ ...hubSettings, appearance: mode, autoPalette: false });
-    saveHubSettings();
-    applyHubSettings();
-    syncSettingsControls();
-    if (mode === 'auto') refreshOsTheme();
-    return;
-  }
-  // No variant for the requested tone: the pair can't describe this look, so it
-  // is dropped along with the rest of the previous palette below.
-  const stock = window.ThemePalette && ThemePalette.STOCK[resolved];
-  const patch = { appearance: mode, autoPalette: mode === 'auto', paletteVariants: null };
-  // A mode switch is an intentional request for a usable light/dark starting
-  // point. Keep the chosen accent, but reset every surface/foreground role so
-  // Light really becomes light and Dark really becomes dark. Subsequent colour
-  // edits remain exact and are never replaced inside applyHubSettings().
-  if (stock) {
-    for (const key of APPEARANCE_COLOR_KEYS) patch[key] = null;
-    for (const key of ['background', 'surface', 'surfaceAlt', 'controlColor', 'text']) patch[key] = stock[key];
-    patch.contrastGuard = true;
-  }
-  hubSettings = normalizeSettings({ ...hubSettings, ...patch });
+  hubSettings.appearance = mode;
   saveHubSettings();
   applyHubSettings();
   syncSettingsControls();
   if (mode === 'auto') refreshOsTheme();   // fetch the current OS scheme right away
 }
 
-// ── Dashboard style (Liquid Glass / Pixel Retro / Comic) ─────────
+// ── Dashboard style (Liquid Glass / Pixel Retro) ─────────────────
 function setStyleMode(mode) {
-  if (!STYLE_MODES.includes(mode)) return;
+  if (!['glass', 'retro'].includes(mode)) return;
   hubSettings.styleMode = mode;
   saveHubSettings();
   applyHubSettings();
@@ -3094,11 +2737,10 @@ function syncStyleModeControls() {
     const grid = scanRow.closest('.settings-grid');
     if (grid) grid.hidden = !retro;
   }
-  // Retro owns a fixed dark CRT palette. Comic is now palette-driven and may be
-  // light or dark, so its mode buttons remain fully functional.
-  const forcedAppearance = retro;
+  // Retro always forces the dark CRT look, so the Modalità (light/dark/auto)
+  // control would save-but-do-nothing — dim it instead of lying active.
   const themeGroup = document.querySelector('.settings-theme-group');
-  if (themeGroup) themeGroup.classList.toggle('is-disabled', forcedAppearance);
+  if (themeGroup) themeGroup.classList.toggle('is-disabled', retro);
 }
 
 // Re-apply when the OS scheme flips, but only while the user is on 'auto'.
@@ -3118,106 +2760,14 @@ if (window.matchMedia) {
 // off.
 let _dynamicAccent = null;
 
-let _effectiveThemePalette = null;
-
-function deriveEffectiveThemePalette() {
-  // Safe mode: factory palette, full stop. Derives from STOCK without reading
-  // any user colour/variant key, so nothing saved is touched and toggling off
-  // re-derives the user's theme unchanged.
-  if (hubSettings.safeMode === true) {
-    const tone = resolveAppearance(hubSettings.appearance);
-    return ThemePalette.derive({ ...ThemePalette.STOCK[tone] }, tone);
-  }
-  const source = { ...hubSettings };
-  if (hubSettings.appearance === 'auto' && hubSettings.autoPalette === true) {
-    const stock = ThemePalette.STOCK[resolveAppearance('auto')];
-    Object.assign(source, stock, {
-      mutedText: null, lineColor: null, accentText: null,
-      successColor: null, warningColor: null, dangerColor: null, infoColor: null,
-    });
-    // Accent remains a user preference even while the neutral palette follows
-    // Windows; album-art accent may still replace it below.
-    source.accent = hubSettings.accent;
-  }
-  // Dual-palette theme: overlay the half matching the resolved tone (on 'auto'
-  // that's the live OS tone, so Windows flips repaint through the existing
-  // matchMedia / refreshOsTheme listeners and nothing is persisted).
-  Object.assign(source, ThemePalette.applyVariant(source, activePaletteVariant(hubSettings)));
-  if (hubSettings.dynamicAlbumTheme !== false && _dynamicAccent) source.accent = _dynamicAccent;
-  // Comic's default material is printed on the Base background. Authors can
-  // still separate canvas and paper explicitly with `surface`.
-  if (hubSettings.styleMode === 'comic' && !source.surface) source.surface = source.background;
-  // Retro intentionally owns a fixed CRT palette; expose the same effective
-  // colours to SDK widgets instead of leaking the previous skin's palette.
-  if (hubSettings.styleMode === 'retro') {
-    Object.assign(source, {
-      background: '#050510', surface: '#0d0e20', surfaceAlt: '#121328', controlColor: '#181a34',
-      text: '#e8e8dc', mutedText: '#a9a9c0', lineColor: '#4c4c78', accent: '#f5c518',
-    });
-  }
-  const hint = hubSettings.styleMode === 'retro' ? 'dark' : resolveAppearance(hubSettings.appearance);
-  return ThemePalette.derive(source, hint);
-}
-
-function applyThemePaletteTokens(root, palette) {
-  Object.entries(ThemePalette.cssTokens(palette)).forEach(([key, value]) => root.style.setProperty(key, value));
-  root.dataset.appearance = palette.tone;
-  root.style.colorScheme = palette.tone;
-
-  // Component-facing semantic material tokens. They are intentionally defined
-  // in terms of the palette roles, so every future theme and per-tile override
-  // inherits coherent fields, hover states and selected states automatically.
-  const semantic = {
-    '--surface-raised': 'var(--surface-alt)',
-    '--surface-subtle': 'color-mix(in srgb, var(--surface), var(--text) 5%)',
-    '--surface-strong': 'color-mix(in srgb, var(--surface), var(--text) 10%)',
-    '--hover-bg': 'color-mix(in srgb, var(--surface), var(--text) 7%)',
-    '--active-bg': 'color-mix(in srgb, var(--surface), var(--accent) 18%)',
-    '--input-bg': 'var(--control-bg)',
-    '--divider': 'color-mix(in srgb, var(--line), transparent 28%)',
-    '--scrollbar-thumb': 'color-mix(in srgb, var(--text), transparent 76%)',
-    '--selection-bg': 'color-mix(in srgb, var(--accent), var(--surface) 76%)',
-    '--selection-text': 'var(--text)',
-    '--focus-ring': 'color-mix(in srgb, var(--accent), transparent 25%)',
-    '--floating-ui-bg': 'color-mix(in srgb, var(--surface), transparent 22%)',
-    '--floating-ui-border': 'var(--line)',
-    '--oled-bg-rgb': ThemePalette.rgb(palette.surface).join(', '),
-    '--oled-border': 'var(--line)',
-    '--slider-fill': 'var(--accent)',
-    '--slider-track': 'var(--control-bg)',
-  };
-  Object.entries(semantic).forEach(([key, value]) => root.style.setProperty(key, value));
-
-  const light = palette.tone === 'light';
-  root.style.setProperty('--glass-bg', light
-    ? 'linear-gradient(135deg, color-mix(in srgb, var(--surface) 88%, white), color-mix(in srgb, var(--surface-alt) 82%, transparent))'
-    : 'linear-gradient(135deg, color-mix(in srgb, var(--surface) 88%, white 12%), color-mix(in srgb, var(--surface) 96%, transparent) 58%, color-mix(in srgb, var(--surface-alt) 92%, white 8%))');
-  root.style.setProperty('--glass-border', light ? 'color-mix(in srgb, var(--line), white 28%)' : 'color-mix(in srgb, var(--line), white 14%)');
-  root.style.setProperty('--glass-highlight', light ? 'color-mix(in srgb, var(--surface), white 70%)' : 'rgba(255,255,255,0.38)');
-  root.style.setProperty('--glass-sheen', light
-    ? 'linear-gradient(180deg, color-mix(in srgb, var(--surface), white 58%), transparent 38%)'
-    : 'linear-gradient(180deg, rgba(255,255,255,0.14), transparent 30%)');
-  root.style.setProperty('--readability-shadow', light ? 'none' : '0 1px 3px rgba(0,0,0,0.86), 0 0 14px rgba(0,0,0,0.42)');
-  root.style.setProperty('--icon-readability-filter', light ? 'none' : 'drop-shadow(0 1px 2px rgba(0,0,0,0.86)) drop-shadow(0 0 8px rgba(0,0,0,0.32))');
-  root.style.setProperty('--shadow-sm', light ? '0 1px 2px rgba(20,30,40,0.08)' : '0 1px 2px rgba(0,0,0,0.30)');
-  root.style.setProperty('--shadow-md', light ? '0 1px 2px rgba(20,30,40,0.05), 0 8px 22px -6px rgba(20,30,40,0.10)' : '0 1px 2px rgba(0,0,0,0.22), 0 8px 22px -6px rgba(0,0,0,0.38)');
-  root.style.setProperty('--shadow-lg', light ? '0 2px 4px rgba(20,30,40,0.05), 0 18px 44px -12px rgba(20,30,40,0.14)' : '0 2px 4px rgba(0,0,0,0.24), 0 18px 44px -12px rgba(0,0,0,0.50)');
-  root.style.setProperty('--shadow-xl', light ? '0 3px 6px rgba(20,30,40,0.06), 0 30px 70px -18px rgba(20,30,40,0.18)' : '0 3px 6px rgba(0,0,0,0.26), 0 30px 70px -18px rgba(0,0,0,0.60)');
-  root.style.setProperty('--panel-topline', light ? 'color-mix(in srgb, var(--surface), white 72%)' : 'rgba(255,255,255,0.055)');
-  root.style.setProperty('--panel-drop', light ? '0 1px 2px rgba(20,30,40,0.05), 0 10px 30px -16px rgba(20,30,40,0.14)' : '0 1px 1px rgba(0,0,0,0.16), 0 10px 30px -14px rgba(0,0,0,0.45)');
-  _effectiveThemePalette = palette;
-  return palette;
-}
-
 function applyAccentColor() {
   const root = document.documentElement;
-  return applyThemePaletteTokens(root, deriveEffectiveThemePalette());
+  const useDynamic = hubSettings.dynamicAlbumTheme !== false && _dynamicAccent;
+  const accent = useDynamic ? _dynamicAccent : hubSettings.accent;
+  root.style.setProperty('--accent', accent);
+  root.style.setProperty('--green', accent);
+  root.style.setProperty('--accent-rgb', hexToRgb(accent).join(', '));
 }
-
-function getEffectiveThemePalette() {
-  return _effectiveThemePalette || deriveEffectiveThemePalette();
-}
-if (typeof window !== 'undefined') window.getEffectiveThemePalette = getEffectiveThemePalette;
 
 // Called by media.js on every media update. Pass a hex to tint the theme from
 // the album art, or null to fall back to the user's chosen accent.
@@ -3229,22 +2779,28 @@ function setDynamicAccent(hex) {
   if (next === _dynamicAccent) return;
   _dynamicAccent = next;
   applyAccentColor();
-  if (window.CustomWidget && typeof window.CustomWidget.refreshTheme === 'function') window.CustomWidget.refreshTheme();
 }
 
 // Extended full-editor theme tokens, applied inline on :root. Skipped under the
-// full alternate skins, which own their geometry/material. A leftover inline
-// --radius would otherwise defeat Retro's square corners and Comic's hand-drawn
-// corners (hence the explicit removal on the alternate-skin branch). The defaults
-// reproduce the stock Liquid Glass look, so an untouched theme is a visual no-op.
-function applyThemeSurfaceTokens(root, alternateSkin) {
+// retro skin, which owns its own geometry/material — and whose --radius override
+// carries no !important, so a leftover inline --radius would defeat its square
+// corners (hence the explicit removal on the retro branch). The defaults reproduce
+// the stock Liquid Glass look, so an untouched theme is a visual no-op.
+function applyThemeSurfaceTokens(root, retro) {
   const scoped = ['--radius', '--radius-control', '--radius-tile', '--radius-modal', '--glass-blur', '--glass-saturate'];
-  if (alternateSkin) { scoped.forEach(prop => root.style.removeProperty(prop)); return; }
+  if (retro) { scoped.forEach(prop => root.style.removeProperty(prop)); return; }
   const round = clampNumber(hubSettings.uiRoundness, 0, 2, 1);
   [['--radius', 8], ['--radius-control', 10], ['--radius-tile', 16], ['--radius-modal', 20]]
     .forEach(([prop, base]) => root.style.setProperty(prop, `${+(base * round).toFixed(2)}px`));
   root.style.setProperty('--glass-blur', `${Math.round(clampNumber(hubSettings.glassBlur, 0, 40, 22))}px`);
   root.style.setProperty('--glass-saturate', `${Math.round(clampNumber(hubSettings.glassSaturate, 100, 220, 160))}%`);
+  // --muted-text / --line are rewritten by the light/dark branch on every apply
+  // (LIGHT_ONLY_TOKENS), so a user override just layers on top; clearing it falls
+  // back to that branch's value with no residue — hence no removeProperty here.
+  const muted = normalizeHex(hubSettings.mutedText, null);
+  if (muted) root.style.setProperty('--muted-text', muted);
+  const line = normalizeHex(hubSettings.lineColor, null);
+  if (line) root.style.setProperty('--line', line);
 }
 
 function applyHubSettings() {
@@ -3292,28 +2848,21 @@ function applyHubSettings() {
   const bgBlur = Math.round(hubSettings.bgBlur);
   const bgScale = bgBlur > 0 ? Math.min(1.06, 1 + (bgBlur / 600)) : 1;
 
-  // Dashboard style language: skins own geometry/material only. Colour and
-  // contrast always flow through ThemePalette; Retro is the sole fixed-palette
-  // exception because its identity is a dark CRT.
-  // Safe mode neutralizes the skins too (styleMode itself stays saved).
-  const safe = hubSettings.safeMode === true;
-  const retro = !safe && hubSettings.styleMode === 'retro';
-  const comic = !safe && hubSettings.styleMode === 'comic';
+  // Dashboard style language: themes-retro.css keys every rule off this
+  // attribute, so removing it restores Liquid Glass with zero residue.
+  // Retro is always a dark CRT skin: it forces the dark appearance so the
+  // light-mode inline tokens and themes-light.css fixups never mix into it
+  // (the user's light/auto choice is preserved and resumes on switch-back).
+  const retro = hubSettings.styleMode === 'retro';
   if (retro) root.dataset.style = 'retro';
-  else if (comic) root.dataset.style = 'comic';
   else delete root.dataset.style;
   document.body.classList.toggle('retro-scanlines', retro && hubSettings.retroScanlines);
 
-  // Idle animation auto-pause (ambient-idle.js runs independently; push the
-  // current preference so toggling it takes effect at once).
-  if (window.AmbientIdle) window.AmbientIdle.setEnabled(hubSettings.idleAnimationPause !== false);
-
-  // Hybrid-GPU session freeze (js/native-bridge.js owns body.low-power-gpu; a
-  // no-op on every other machine and on the browser surface).
-  if (window.NativeGpuPause) window.NativeGpuPause.setEnabled(hubSettings.hybridGpuAnimationPause !== false);
-
   // Top-bar clock alignment + meta-field visibility (Settings → Aspetto).
   applyTopbarClockSettings();
+
+  const light = !retro && resolveAppearance(hubSettings.appearance) === 'light';
+  root.dataset.appearance = light ? 'light' : 'dark';
 
   // 'auto' resolves from the cached OS scheme above (no white flash); still do one
   // fresh registry read per page load so a scheme change while the dashboard was
@@ -3323,26 +2872,34 @@ function applyHubSettings() {
     refreshOsTheme();
   }
 
-  // One application point for every colour role. This also selects the actual
-  // light/dark compatibility layer from the derived PANEL luminance, so a custom
-  // light surface cannot accidentally keep dark component literals (or vice versa).
-  const palette = applyAccentColor();
-  const light = palette.tone === 'light';
+  // Accent works in both schemes — always applied. applyAccentColor honours an
+  // active album-art override (see setDynamicAccent) while falling back to the
+  // user's saved accent.
+  applyAccentColor();
 
-  // Custom global typeface (independent of the colour palette).
+  // Custom global typeface (independent of the light/dark branch below).
   applyUiFont();
 
-  root.style.setProperty('--panel-alpha', (comic ? 1 : hubSettings.panelAlpha).toFixed(2));
-  root.style.setProperty('--panel-soft-alpha', (comic ? 1 : panelSoftAlpha).toFixed(2));
-  root.style.setProperty('--panel-border-alpha', (light ? 0.10 * borderStrength : panelBorderAlpha).toFixed(3));
-  root.style.setProperty('--panel-shadow-alpha', (light ? 0.10 * shadowStrength : panelShadowAlpha).toFixed(3));
-  root.style.setProperty('--panel-highlight-alpha', light ? '0.55' : panelHighlightAlpha.toFixed(3));
-
-  // Comic is opaque paper by default; the palette engine already maps its
-  // automatic surface to Base background, while an explicit `surface` wins.
-  if (comic) {
-    root.style.setProperty('--panel-alpha', '1');
-    root.style.setProperty('--panel-soft-alpha', '1');
+  if (light) {
+    root.style.setProperty('--bg', LIGHT_BG);
+    root.style.setProperty('--text', LIGHT_TEXT);
+    // Respect the user's panel-opacity slider in light mode too, so lowering it
+    // makes the white tiles genuinely translucent over the background.
+    root.style.setProperty('--panel-alpha', hubSettings.panelAlpha.toFixed(2));
+    root.style.setProperty('--panel-soft-alpha', panelSoftAlpha.toFixed(2));
+    root.style.setProperty('--panel-border-alpha', (0.10 * borderStrength).toFixed(3));
+    root.style.setProperty('--panel-shadow-alpha', (0.10 * shadowStrength).toFixed(3));
+    root.style.setProperty('--panel-highlight-alpha', '0.55');
+    Object.entries(LIGHT_ONLY_TOKENS).forEach(([key, val]) => root.style.setProperty(key, val));
+  } else {
+    root.style.setProperty('--bg', hubSettings.background);
+    root.style.setProperty('--text', hubSettings.text);
+    root.style.setProperty('--panel-alpha', hubSettings.panelAlpha.toFixed(2));
+    root.style.setProperty('--panel-soft-alpha', panelSoftAlpha.toFixed(2));
+    root.style.setProperty('--panel-border-alpha', panelBorderAlpha.toFixed(3));
+    root.style.setProperty('--panel-shadow-alpha', panelShadowAlpha.toFixed(3));
+    root.style.setProperty('--panel-highlight-alpha', panelHighlightAlpha.toFixed(3));
+    Object.keys(LIGHT_ONLY_TOKENS).forEach(key => root.style.removeProperty(key));
   }
 
   root.style.setProperty('--bg-dim', hubSettings.bgDim.toFixed(2));
@@ -3352,43 +2909,46 @@ function applyHubSettings() {
   root.style.setProperty('--bg-scale', bgScale.toFixed(3));
 
   // Extended theme tokens — corner radius, glass blur/saturation and optional
-  // secondary colours. Glass-only (the full skins own their geometry/material).
-  // Safe mode drops the inline overrides too: stylesheet defaults = factory glass.
-  applyThemeSurfaceTokens(root, retro || comic || safe);
+  // secondary colours. Glass-only (retro owns its own geometry/material).
+  applyThemeSurfaceTokens(root, retro);
 
-  // Borders consume the effective semantic line colour, whether it was picked
-  // manually or auto-derived. Retro's !important CRT edge still wins.
-  const lineAlpha = light ? (0.10 * borderStrength) : panelBorderAlpha;
-  root.style.setProperty('--panel-border', `rgba(${ThemePalette.rgb(palette.line).join(', ')}, ${lineAlpha.toFixed(3)})`);
+  // "Linee e bordi": a chosen divider/border colour tints the visible panel
+  // border on top of the strength-derived alpha (matching the current mode), so
+  // the control has a real effect instead of only rewriting the unused --line.
+  // Inline beats the theme stylesheets; retro keeps its own !important accent
+  // border. Cleared or retro → remove so the stock white border returns clean.
+  const lineHex = !retro ? normalizeHex(hubSettings.lineColor, null) : null;
+  if (lineHex) {
+    const lineAlpha = light ? (0.10 * borderStrength) : panelBorderAlpha;
+    root.style.setProperty('--panel-border', `rgba(${hexToRgb(lineHex).join(', ')}, ${lineAlpha.toFixed(3)})`);
+  } else {
+    root.style.removeProperty('--panel-border');
+  }
 
   // ── Background FX (static bg + aurora + perspective grid) ───────
   const aurora = normalizeBgAurora(hubSettings.bgAurora);
   const grid = normalizeBgGrid(hubSettings.bgGrid);
   const bgStatic = normalizeBgStatic(hubSettings.bgStatic);
   const bgCustom = normalizeBgCustom(hubSettings.bgCustom);
-  // Safe mode hides user-imported backdrops (code background + image/video
-  // wallpaper) but keeps the factory FX (aurora/grid/static) as the user set
-  // them. The stored keys are untouched — everything returns on toggle-off.
-  const media = safe ? null : hubSettings.backgroundMedia;
   // Code-defined animated background: when enabled (and no image/video wallpaper),
   // it owns the backdrop and suppresses the built-in FX below, exactly like a
   // static premium bg does. Mounted/cleared through the sandboxed CustomBg module.
-  const customOn = !safe && bgCustom.enabled && !!bgCustom.code && !media;
+  const customOn = bgCustom.enabled && !!bgCustom.code && !hubSettings.backgroundMedia;
   if (window.CustomBg && typeof window.CustomBg.apply === 'function') {
-    window.CustomBg.apply(customOn ? bgCustom.code : null, customOn ? bgCustom.assets : null, bgCustom.fps);
+    window.CustomBg.apply(customOn ? bgCustom.code : null, customOn ? bgCustom.assets : null);
   }
 
   // Static premium background — mutually exclusive with the animated aurora
   // (turning one on switches the other off: "zero animation" is the point) and,
   // like the aurora/grid, hidden when a custom image/video background is set or a
   // code-defined background owns the backdrop.
-  const staticOn = bgStatic.style !== 'none' && !media && !customOn;
+  const staticOn = bgStatic.style !== 'none' && !hubSettings.backgroundMedia && !customOn;
   if (staticOn) document.body.dataset.bgStatic = bgStatic.style;
   else delete document.body.dataset.bgStatic;
   root.style.setProperty('--static-opacity', (0.30 + (bgStatic.intensity / 100) * 0.70).toFixed(3));
 
   // Aurora only shows when there's no custom background and no static/code bg is active.
-  const auroraOn = aurora.enabled && !media && !staticOn && !customOn;
+  const auroraOn = aurora.enabled && !hubSettings.backgroundMedia && !staticOn && !customOn;
   document.body.classList.toggle('aurora-on', auroraOn);
   root.style.setProperty('--aurora-opacity', (0.12 + (aurora.intensity / 100) * 0.5).toFixed(3));
   root.style.setProperty('--aurora-duration', `${(72 - (aurora.speed / 100) * 54).toFixed(1)}s`);
@@ -3397,7 +2957,7 @@ function applyHubSettings() {
   // background — it shouldn't compete with (or visibly flicker over) a user
   // wallpaper. A static premium OR code-defined background also owns the backdrop
   // on its own, so the animated grid is suppressed while one is active.
-  document.body.classList.toggle('grid-on', grid.enabled && !media && !staticOn && !customOn);
+  document.body.classList.toggle('grid-on', grid.enabled && !hubSettings.backgroundMedia && !staticOn && !customOn);
   root.style.setProperty('--grid-color', grid.color);
   root.style.setProperty('--grid-rgb', hexToRgb(grid.color).join(', '));
   // The grid reads stronger on a light background, so keep it gentler there.
@@ -3418,19 +2978,12 @@ function applyHubSettings() {
   // timer whenever settings change, from any source (UI, AI, another surface).
   if (window.AmbientMode) window.AmbientMode.onSettingsChanged();
 
+  const media = hubSettings.backgroundMedia;
   const bgLayer = $('user-bg-layer');
   let image = $('user-bg-image');
   let video = $('user-bg-video');
   document.body.classList.toggle('has-user-bg', !!media);
   document.body.classList.toggle('no-user-bg', !media);
-
-  // The "Sfondo app" colour paints the canvas behind the panels, but a wallpaper,
-  // static or code background sits opaquely on top of it — so the colour has no
-  // visible effect while one is active. Warn right on that control when that's the
-  // case (aurora/grid are semi-transparent and let the canvas tint through, so
-  // they don't count). Runs before the early-return below so it always updates.
-  const bgCoveredNote = $('settings-bg-covered-note');
-  if (bgCoveredNote) bgCoveredNote.hidden = !(staticOn || customOn || !!media);
 
   if (!bgLayer || !image || !video) return;
   if (!media) {
@@ -3508,18 +3061,7 @@ function themeSignature(src) {
   return JSON.stringify(THEME_SETTING_KEYS.map(k => {
     const v = src ? src[k] : undefined;
     if (k === 'uiFont') return (v && v.url) ? String(v.url) : '';
-    // Provenance belongs to the install receipt, not to the visual identity.
-    // Re-importing the same look must still dedupe even when its installId differs.
-    if (k === 'bgCustom' && v && typeof v === 'object') {
-      const clean = Object.assign({}, v);
-      delete clean.imported;
-      delete clean.installId;
-      return JSON.stringify(clean);
-    }
-    if (['accent', 'background', 'surface', 'surfaceAlt', 'controlColor', 'text', 'mutedText',
-      'lineColor', 'accentText', 'successColor', 'warningColor', 'dangerColor', 'infoColor'].includes(k)) {
-      return normalizeHex(v, '');
-    }
+    if (k === 'accent' || k === 'background' || k === 'text') return normalizeHex(v, '');
     if (v && typeof v === 'object') return JSON.stringify(v);
     return v == null ? null : v;
   }));
@@ -3586,10 +3128,6 @@ function addThemeCard(snapshot, name, opts) {
   };
   // Redistribution marker for imported looks — export refuses to re-share them.
   if (opts && opts.imported === true) card.imported = true;
-  if (card.imported && opts && typeof ContentInstalls !== 'undefined'
-      && ContentInstalls.INSTALL_ID_RE.test(String(opts.installId || ''))) {
-    card.installId = String(opts.installId);
-  }
   hubSettings = normalizeSettings({ ...hubSettings, customThemes: existing.concat([card]) });
   saveHubSettings();
   renderThemeGallery();
@@ -3684,32 +3222,9 @@ async function saveCurrentTheme() {
 // Persist the just-imported look as a card. preset-share has already applied the
 // code, so we snapshot the resulting live settings — the card reproduces exactly
 // what the user now sees, font included.
-function saveImportedThemeCard(name, installId) {
-  return addThemeCard(snapshotCurrentTheme(), name, { imported: true, installId });
+function saveImportedThemeCard(name) {
+  addThemeCard(snapshotCurrentTheme(), name, { imported: true });
 }
-
-// Keep import receipts truthful when the user removes one imported resource by
-// hand instead of using "Remove all". Empty receipts disappear automatically.
-function forgetInstalledContentResource(field, value) {
-  if (typeof ContentInstalls === 'undefined' || !Array.isArray(hubSettings.contentInstalls)) return;
-  const listFields = new Set(['themeIds', 'pagePresetIds', 'pageIds', 'deckPresetIds', 'widgetIds', 'ambientSceneIds', 'fontUrls']);
-  if (!listFields.has(field) && field !== 'deckProfiles' && field !== 'background') return;
-  const next = hubSettings.contentInstalls.map((record) => {
-    const resources = ContentInstalls.normalizeResources(record.resources);
-    if (field === 'deckProfiles' && value && typeof value === 'object') {
-      resources.deckProfiles = resources.deckProfiles.filter(ref => !(ref.instanceId === value.instanceId && ref.profileId === value.profileId));
-    } else if (field === 'background') {
-      resources.background = false;
-    } else {
-      resources[field] = resources[field].filter(item => item !== value);
-    }
-    return Object.assign({}, record, { resources });
-  }).filter(record => ContentInstalls.resourceCount(record.resources));
-  if (JSON.stringify(next) === JSON.stringify(hubSettings.contentInstalls)) return;
-  hubSettings = normalizeSettings(Object.assign({}, hubSettings, { contentInstalls: next }));
-  saveHubSettings();
-}
-window.forgetInstalledContentResource = forgetInstalledContentResource;
 
 // Rename a saved/imported theme (double-tap its name). Built-in styles have no id
 // match, so they can't be renamed.
@@ -3734,7 +3249,6 @@ function removeCustomTheme(id) {
   const wasActive = findActiveThemeId() === id;
   const next = getCustomThemes().filter(theme => theme.id !== id);
   if (next.length === getCustomThemes().length) return;
-  forgetInstalledContentResource('themeIds', id);
   hubSettings = normalizeSettings({ ...hubSettings, customThemes: next });
   saveHubSettings();
   if (wasActive && typeof applyThemeById === 'function') {
@@ -3827,55 +3341,28 @@ function syncSettingsControls() {
     btn.setAttribute('aria-pressed', active ? 'true' : 'false');
   });
 
-  // On a dual-palette theme the stored colours describe the base tone, but the
-  // overlay is painting the other half. Read the fields from the variant that's
-  // actually on screen, or every hex would contradict the swatch beside it (which
-  // reads the computed value) and editing one would appear to do nothing.
-  const shown = activePaletteVariant(hubSettings) || {};
-
-  // Required author colours are always stored explicitly.
-  [['accent', '--accent'], ['background', '--bg'], ['text', '--text']].forEach(([key, cssVar]) => {
-    const hex = shown[key] || hubSettings[key];
+  // Sync color preview divs + hex text for each color key
+  ['accent', 'background', 'text'].forEach(key => {
+    const hex = hubSettings[key];
     const preview = $(`settings-${key}-swatch`);
     const hexInput = $(`settings-${key}`);
-    if (preview) preview.style.background = getComputedStyle(document.documentElement).getPropertyValue(cssVar).trim() || hex;
+    if (preview) preview.style.background = hex;
     if (hexInput) { hexInput.value = hex.toUpperCase(); hexInput.classList.remove('invalid'); }
   });
 
-  // Optional semantic roles (null = auto): swatches show the EFFECTIVE derived
-  // value while fields stay blank, making the automatic result inspectable.
-  [
-    ['surface', '--surface'], ['surfaceAlt', '--surface-alt'], ['controlColor', '--control-bg'],
-    ['mutedText', '--muted-text'], ['lineColor', '--line'], ['accentText', '--on-accent'],
-    ['successColor', '--color-success'], ['warningColor', '--color-warn'],
-    ['dangerColor', '--color-danger'], ['infoColor', '--color-info'],
-  ].forEach(([key, cssVar]) => {
-    // A role the active variant omits is derived under that tone, so it reads as
-    // Auto (blank) here even when the base tone pins it.
-    const val = hubSettings.paletteVariants ? (shown[key] || null) : hubSettings[key];
+  // Optional secondary colours (null = auto): the swatch previews the currently
+  // effective colour (read live off :root so "auto" shows what the skin resolves
+  // to), and the hex field is blank with an "Auto" placeholder.
+  [['mutedText', '--muted-text'], ['lineColor', '--line']].forEach(([key, cssVar]) => {
+    const val = hubSettings[key];
     const preview = $(`settings-${key}-swatch`);
     const hexInput = $(`settings-${key}`);
     if (preview) {
-      const eff = getComputedStyle(document.documentElement).getPropertyValue(cssVar).trim() || val;
+      const eff = val || getComputedStyle(document.documentElement).getPropertyValue(cssVar).trim();
       preview.style.background = eff || 'transparent';
     }
     if (hexInput) { hexInput.value = val ? val.toUpperCase() : ''; hexInput.classList.remove('invalid'); }
   });
-  const contrastGuard = $('settings-contrast-guard');
-  if (contrastGuard) contrastGuard.checked = hubSettings.contrastGuard !== false;
-  const idleAnimPause = $('settings-idle-anim-pause');
-  if (idleAnimPause) idleAnimPause.checked = hubSettings.idleAnimationPause !== false;
-  // The hybrid-GPU freeze only exists on an iGPU+dGPU machine running the native
-  // shell, so the row is hidden everywhere else rather than offering a switch
-  // that provably does nothing.
-  const hybridGpuPause = $('settings-hybrid-gpu-pause');
-  if (hybridGpuPause) hybridGpuPause.checked = hubSettings.hybridGpuAnimationPause !== false;
-  const hybridGpuRow = $('settings-hybrid-gpu-pause-row');
-  if (hybridGpuRow) {
-    hybridGpuRow.hidden = !(window.NativeGpuPause && window.NativeGpuPause.isLowPowerGpu());
-  }
-  const versionPing = $('settings-version-ping');
-  if (versionPing) versionPing.checked = hubSettings.versionPing === true;
 
   const rangeMap = [
     ['settings-panel-alpha', String(hubSettings.panelAlpha)],
@@ -3927,7 +3414,6 @@ function syncSettingsControls() {
   syncTopbarClockControls();
   // Swap the topbar chrome (full bar ⇄ edge rails + island pill) to match.
   if (window.TopbarMinimal) window.TopbarMinimal.apply();
-  if (window.SdkIsland) window.SdkIsland.apply();
   syncClockFormatControls();
   syncWeekStartControls();
   syncLockWidgetSettings();
@@ -3945,7 +3431,6 @@ function syncSettingsControls() {
   syncProactiveControls();
   syncNotificationsControls();
   syncVitalsControls();
-  renderSlideshowSettings();
   // Bit only mounts/unmounts via sync(): the DOMContentLoaded pass sees the
   // localStorage copy, which a PC restart can reset — without this, a pet
   // enabled in the server settings never appeared until a manual toggle.
@@ -3968,8 +3453,6 @@ function syncSettingsControls() {
   if (window.SmartHome && typeof window.SmartHome.initSettings === 'function') window.SmartHome.initSettings();
   // UniFi Protect connect + camera picker renders into Settings → Cameras.
   if (window.UnifiProtect && typeof window.UnifiProtect.initSettings === 'function') window.UnifiProtect.initSettings();
-  // "Enable sensors" card renders into Settings → Performance (only when needed).
-  if (window.SensorAccess && typeof window.SensorAccess.initSettings === 'function') window.SensorAccess.initSettings();
   // External calendars section — injected dynamically (no HTML change required).
   _initCalendarFeedsSection();
 }
@@ -4021,8 +3504,14 @@ function settingsSetCategory(cat) {
   document.querySelectorAll('.settings-nav-btn').forEach(b => {
     b.classList.toggle('active', b.dataset.settingsCat === cat);
   });
-  // Slideshow thumbnails paint when its pane opens (and update live via applyHubSettings).
-  if (cat === 'slideshow') renderSlideshowSettings();
+  // Display (DDC/CI) control is demand-only: enumerating monitors spawns a helper
+  // process, so we only load it when the user actually opens the Schermo panel.
+  if (cat === 'display' && typeof window.loadDisplayControl === 'function') {
+    window.loadDisplayControl();
+  }
+  // Installed-packages list is demand-only too: it fetches /sdk/widgets, so it
+  // paints when the user actually opens the Widget pane (and skips otherwise).
+  if (cat === 'sdk') paintInstalledSdkPackages();
 }
 
 // The Settings overlay is a full-viewport frosted backdrop (backdrop-filter blur),
@@ -4052,9 +3541,7 @@ function closeSettings() {
 function setThemePreset(id) {
   const preset = SETTINGS_PRESETS.find(item => item.id === id);
   if (!preset) return;
-  const reset = {};
-  for (const key of APPEARANCE_COLOR_KEYS) reset[key] = null;
-  hubSettings = normalizeSettings({ ...hubSettings, ...reset, autoPalette: false, paletteVariants: null, accent: preset.accent, background: preset.background, text: preset.text, contrastGuard: true });
+  hubSettings = normalizeSettings({ ...hubSettings, accent: preset.accent, background: preset.background, text: preset.text });
   saveHubSettings();
   applyHubSettings();
   renderSettingsModal();
@@ -4062,110 +3549,48 @@ function setThemePreset(id) {
 }
 
 function updateSettingsColor(key, value) {
-  if (!['accent', 'background', 'surface', 'surfaceAlt', 'controlColor', 'text', 'mutedText',
-    'lineColor', 'accentText', 'successColor', 'warningColor', 'dangerColor', 'infoColor'].includes(key)) return;
+  if (!['accent', 'background', 'text', 'mutedText', 'lineColor'].includes(key)) return;
   const hex = normalizeHex(value, null);
   if (!hex) return;
-  hubSettings = normalizeSettings({ ...freezePaletteVariants(hubSettings), [key]: hex, autoPalette: false });
+  hubSettings = normalizeSettings({ ...hubSettings, [key]: hex });
   saveHubSettings();
   applyHubSettings();
-  syncSettingsControls();
   renderThemeGallery(); // aggiorna solo l'evidenziazione delle card, senza resettare i colori aperti
 }
 
-// Reset an optional semantic role to the palette engine's automatic value.
+// Reset an optional secondary colour (muted text / lines) back to "auto" — the
+// skin's own value. Only the nullable colour keys accept this.
 function clearSettingsColor(key) {
-  if (!['surface', 'surfaceAlt', 'controlColor', 'mutedText', 'lineColor', 'accentText',
-    'successColor', 'warningColor', 'dangerColor', 'infoColor'].includes(key)) return;
-  hubSettings = normalizeSettings({ ...freezePaletteVariants(hubSettings), [key]: null, autoPalette: false });
+  if (!['mutedText', 'lineColor'].includes(key)) return;
+  hubSettings = normalizeSettings({ ...hubSettings, [key]: null });
   saveHubSettings();
   applyHubSettings();
   syncSettingsControls();
   renderThemeGallery();
-}
-
-function updateContrastGuard(enabled) {
-  hubSettings = normalizeSettings({ ...hubSettings, contrastGuard: enabled !== false });
-  saveHubSettings();
-  applyHubSettings();
-  syncSettingsControls();
-  renderThemeGallery();
-}
-
-function updateIdleAnimationPause(enabled) {
-  hubSettings = normalizeSettings({ ...hubSettings, idleAnimationPause: enabled !== false });
-  saveHubSettings();
-  applyHubSettings();
-  syncSettingsControls();
-}
-
-// Safe mode: everything imported goes quiet (widgets, custom theme/skin, custom
-// backgrounds) without touching any stored key — applyHubSettings derives the
-// factory look while the flag is on, so toggling off restores the prior state.
-function setSafeMode(on) {
-  hubSettings = normalizeSettings({ ...hubSettings, safeMode: on === true });
-  saveHubSettings();
-  applyHubSettings();
-  syncSettingsControls();
-  if (window.CustomWidget && CustomWidget.renderWidgets) CustomWidget.renderWidgets();
-}
-
-function updateHybridGpuAnimationPause(enabled) {
-  hubSettings = normalizeSettings({ ...hubSettings, hybridGpuAnimationPause: enabled !== false });
-  saveHubSettings();
-  applyHubSettings();
-  syncSettingsControls();
-  // The background editor's "frozen on this machine" note is driven by the same
-  // signal, so refresh it in the same gesture instead of on the next repaint.
-  renderBgFrozenNote();
 }
 
 // ── Xenon AI programmatic customization ───────────────────────────
-// Apply any subset of the semantic palette in one
+// Apply any subset of {preset, appearance, accent, background, text} in one
 // save+repaint, reusing the same validation as the manual controls. Called by
 // the AI's customize_appearance tool. Returns true if anything changed.
 function applyAiAppearance(opts) {
   const o = opts && typeof opts === 'object' ? opts : {};
   let changed = false;
-  // Skin switch — routes through the same setter the
+  // Skin switch (Liquid Glass / Pixel Retro) — routes through the same setter the
   // gallery uses, so it persists and repaints exactly like a manual switch.
-  if (STYLE_MODES.includes(o.style) && typeof setStyleMode === 'function') { setStyleMode(o.style); changed = true; }
+  if (['glass', 'retro'].includes(o.style) && typeof setStyleMode === 'function') { setStyleMode(o.style); changed = true; }
   const patch = {};
-  if (['light', 'dark', 'auto'].includes(o.appearance)) {
-    const resolved = o.appearance === 'auto' ? resolveAppearance('auto') : o.appearance;
-    // Mirror setAppearance(): a dual-palette theme swaps to its authored variant
-    // rather than being replaced by the stock palette.
-    if (hubSettings.paletteVariants && hubSettings.paletteVariants[resolved]) {
-      Object.assign(patch, { appearance: o.appearance, autoPalette: false });
-    } else {
-      const stock = ThemePalette.STOCK[resolved];
-      for (const key of APPEARANCE_COLOR_KEYS) patch[key] = null;
-      for (const key of ['background', 'surface', 'surfaceAlt', 'controlColor', 'text']) patch[key] = stock[key];
-      Object.assign(patch, { appearance: o.appearance, autoPalette: o.appearance === 'auto', paletteVariants: null, contrastGuard: true });
-    }
-  }
   if (typeof o.preset === 'string') {
     const preset = SETTINGS_PRESETS.find(p => p.id === o.preset.trim().toLowerCase());
     if (preset) { patch.accent = preset.accent; patch.background = preset.background; patch.text = preset.text; }
   }
-  const colorMap = {
-    accent: 'accent', background: 'background', surface: 'surface', surface_alt: 'surfaceAlt',
-    control_color: 'controlColor', text: 'text', muted_text: 'mutedText', line_color: 'lineColor',
-    accent_text: 'accentText', success_color: 'successColor', warning_color: 'warningColor',
-    danger_color: 'dangerColor', info_color: 'infoColor',
-  };
-  let colorEdited = false;
-  for (const [arg, key] of Object.entries(colorMap)) {
-    const hex = normalizeHex(o[arg], null);
-    if (hex) { patch[key] = hex; patch.autoPalette = false; colorEdited = true; }
+  if (['light', 'dark', 'auto'].includes(o.appearance)) patch.appearance = o.appearance;
+  for (const key of ['accent', 'background', 'text']) {
+    const hex = normalizeHex(o[key], null);
+    if (hex) patch[key] = hex;
   }
-  if (typeof o.contrast_guard === 'boolean') patch.contrastGuard = o.contrast_guard;
   if (Object.keys(patch).length) {
-    // An exact colour is a manual edit: freeze a dual-palette theme first, exactly
-    // like updateSettingsColor(), so the AI's colour isn't overpainted by the
-    // variant overlay (or reverted by the next OS flip).
-    const base = colorEdited ? freezePaletteVariants(hubSettings) : hubSettings;
-    hubSettings = normalizeSettings({ ...base, ...patch });
+    hubSettings = normalizeSettings({ ...hubSettings, ...patch });
     saveHubSettings();
     applyHubSettings();
     changed = true;
@@ -4184,21 +3609,12 @@ function applyAiAppearance(opts) {
 function applyAiCreateStyle(opts) {
   const o = opts && typeof opts === 'object' ? opts : {};
   const patch = {};
-  if (STYLE_MODES.includes(o.skin)) patch.styleMode = o.skin;
-  if (['light', 'dark'].includes(o.base_appearance)) {
-    patch.appearance = o.base_appearance;
-    patch.autoPalette = false;
-  }
-  const colorMap = {
-    accent: 'accent', background: 'background', surface: 'surface', surface_alt: 'surfaceAlt',
-    control_color: 'controlColor', text: 'text', muted_text: 'mutedText', line_color: 'lineColor',
-    accent_text: 'accentText', success_color: 'successColor', warning_color: 'warningColor',
-    danger_color: 'dangerColor', info_color: 'infoColor',
-  };
-  let colorEdited = false;
+  if (['glass', 'retro'].includes(o.skin)) patch.styleMode = o.skin;
+  if (['light', 'dark'].includes(o.base_appearance)) patch.appearance = o.base_appearance;
+  const colorMap = { accent: 'accent', background: 'background', text: 'text', muted_text: 'mutedText', line_color: 'lineColor' };
   for (const [arg, key] of Object.entries(colorMap)) {
     const hex = normalizeHex(o[arg], null);
-    if (hex) { patch[key] = hex; patch.autoPalette = false; colorEdited = true; }
+    if (hex) patch[key] = hex;
   }
   const num = (v, min, max) => { const n = Number(v); return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : null; };
   const nums = {
@@ -4210,12 +3626,7 @@ function applyAiCreateStyle(opts) {
     panelShadowStrength: num(o.shadow_strength, 0, 2),
   };
   for (const [key, val] of Object.entries(nums)) if (val != null) patch[key] = val;
-  if (typeof o.contrast_guard === 'boolean') patch.contrastGuard = o.contrast_guard;
-  // Authoring a new look on top of a dual-palette theme replaces its palette: bake
-  // the visible variant in first, so the snapshot saved as a card is exactly what
-  // ends up on screen rather than the other tone's colours.
-  const base = (colorEdited || patch.appearance) ? freezePaletteVariants(hubSettings) : hubSettings;
-  hubSettings = normalizeSettings({ ...base, ...patch });
+  hubSettings = normalizeSettings({ ...hubSettings, ...patch });
   saveHubSettings();
   applyHubSettings();
   // Snapshot the resulting look into a named gallery card (dedupes by signature),
@@ -4484,7 +3895,7 @@ const BG_CUSTOM_TEMPLATES = Object.freeze({
 });
 
 function updateBgCustom(key, value) {
-  if (!['enabled', 'name', 'code', 'assets', 'fps'].includes(key)) return;
+  if (!['enabled', 'name', 'code', 'assets'].includes(key)) return;
   const current = hubSettings.bgCustom && typeof hubSettings.bgCustom === 'object' ? hubSettings.bgCustom : {};
   const next = { ...current, [key]: key === 'enabled' ? !!value : value };
   if (key === 'code') next.imported = false;   // user replaced the code → their own background again
@@ -4568,246 +3979,6 @@ function removeBgAsset(key) {
   const assets = { ...current.assets };
   delete assets[key];
   updateBgCustom('assets', assets);
-}
-
-// ── Slideshow widget ──────────────────────────────────────────────────────────
-// Config (ordered images as data: URIs, interval, fit) lives in hubSettings.
-// slideshow; the caps + shape rules are owned by SlideshowWidget.sanitizeSlideshow
-// (js/slideshow-widget.js). Persisting through normalizeSettings + saveHubSettings
-// means the images ride the settings backup for free, and the widget repaints
-// live. Pre-checks here mirror the sanitizer so nothing gets silently dropped.
-function updateSlideshowCfg(patch) {
-  const current = (hubSettings.slideshow && typeof hubSettings.slideshow === 'object') ? hubSettings.slideshow : {};
-  hubSettings = normalizeSettings({ ...hubSettings, slideshow: { ...current, ...patch } });
-  saveHubSettings();
-  if (window.SlideshowWidget && typeof SlideshowWidget.renderWidgets === 'function') SlideshowWidget.renderWidgets();
-  renderSlideshowSettings();
-}
-
-// Upload one slideshow image to the server's disk-backed store and resolve its
-// served /uploads/ URL. Images live on disk (not inline in the settings blob), so
-// a slideshow can hold far more of them without weighing on localStorage/backups.
-async function uploadSlideshowAsset(file) {
-  const type = file.type || 'image/jpeg';
-  const ext = type === 'image/png' ? 'png' : type === 'image/gif' ? 'gif' : type === 'image/webp' ? 'webp' : 'jpg';
-  const form = new FormData();
-  form.append('asset', file, `slide.${ext}`);
-  const res = await fetch('/slideshow-asset', { method: 'POST', body: form });
-  const j = await res.json().catch(() => null);
-  if (!res.ok || !j || !j.url) {
-    const err = new Error((j && j.error) || 'upload failed');
-    err.tooBig = res.status === 413;
-    throw err;
-  }
-  return j.url;
-}
-
-async function addSlideshowImages(input) {
-  const files = input && input.files ? Array.from(input.files) : [];
-  if (input) input.value = '';   // allow re-picking the same file
-  if (!files.length || !window.SlideshowWidget) return;
-  const S = SlideshowWidget;
-  const current = normalizeSlideshow(hubSettings.slideshow);
-  const images = current.images.slice();
-  let added = 0;
-  const warn = (titleKey, message) => {
-    if (window.XenonToast) window.XenonToast.show({ type: 'error', title: t(titleKey), message: message || '' });
-  };
-  for (const file of files) {
-    if (!/^image\/(png|jpeg|webp|gif)$/.test(file.type)) { warn('slideshow_img_invalid', file.name); continue; }
-    if (images.length >= S.SLIDE_MAX_COUNT) { warn('slideshow_full'); break; }
-    try {
-      const uri = await uploadSlideshowAsset(file);
-      images.push({ name: String(file.name || '').slice(0, 80), uri });
-      added++;
-    } catch (e) {
-      warn(e && e.tooBig ? 'slideshow_img_too_big' : 'slideshow_img_invalid', file.name);
-    }
-  }
-  if (added) updateSlideshowCfg({ images });
-}
-
-function removeSlideshowImage(idx) {
-  const current = normalizeSlideshow(hubSettings.slideshow);
-  if (idx < 0 || idx >= current.images.length) return;
-  const images = current.images.slice();
-  images.splice(idx, 1);
-  updateSlideshowCfg({ images });
-}
-
-function moveSlideshowImage(idx, dir) {
-  const current = normalizeSlideshow(hubSettings.slideshow);
-  const images = current.images.slice();
-  const j = idx + dir;
-  if (idx < 0 || idx >= images.length || j < 0 || j >= images.length) return;
-  const tmp = images[idx]; images[idx] = images[j]; images[j] = tmp;
-  updateSlideshowCfg({ images });
-}
-
-// Ask the server how many images the configured folder holds, and say so under
-// the field. The path is validated by the server (it owns the disk), so this is
-// also where a typo, a missing drive or a folder with no images gets explained —
-// the alternative was a tile that silently stayed empty.
-let slideshowFolderStatusPending = false;
-let _slideshowFolderStatusSeq = 0;   // a forced refresh orphans an in-flight one
-function refreshSlideshowFolderStatus(force) {
-  const out = $('settings-slideshow-folder-status');
-  if (!out) return;
-  // force supersedes a pending fetch (the seq below keeps the superseded
-  // response from painting a stale answer over the fresh one).
-  if (slideshowFolderStatusPending && !force) return;
-  const c = normalizeSlideshow(hubSettings.slideshow);
-  if (!c.folder) { out.textContent = ''; return; }
-  const seq = ++_slideshowFolderStatusSeq;
-  slideshowFolderStatusPending = true;
-  fetch('/slideshow/folder' + (force ? '?refresh=1' : ''))
-    .then(r => (r.ok ? r.json() : Promise.reject(new Error('http ' + r.status))))
-    .then(d => {
-      if (seq !== _slideshowFolderStatusSeq) return;
-      if (d.ok) {
-        out.textContent = d.truncated
-          ? t('slideshow_folder_truncated').replace('{n}', String(d.count))
-          : t('slideshow_folder_found').replace('{n}', String(d.count));
-      } else {
-        // t() falls back to the key name, so an unknown code must be mapped here
-        // rather than tested for truthiness — otherwise a raw key reaches the UI.
-        const known = ['no_folder', 'not_found', 'not_a_dir', 'denied', 'read_failed'];
-        const code = known.includes(d.error) ? d.error : 'read_failed';
-        out.textContent = t('slideshow_folder_err_' + code);
-      }
-    })
-    .catch(() => { if (seq === _slideshowFolderStatusSeq) out.textContent = t('slideshow_folder_err_read_failed'); })
-    .finally(() => { if (seq === _slideshowFolderStatusSeq) slideshowFolderStatusPending = false; });
-}
-
-async function updateSlideshowFolder(value) {
-  updateSlideshowCfg({ folder: String(value || '') });
-  // The status endpoint reads the folder from the SERVER's persisted settings,
-  // and the background save above is debounced 250ms — asking now would
-  // enumerate the PREVIOUS folder and the answer would stick (the widget caches
-  // it under the new path for minutes). Flush the save first, then ask, and
-  // force-refresh the widget's own folder cache with the real answer.
-  clearTimeout(settingsServerSaveTimer);
-  settingsServerSaveTimer = null;
-  const token = ++_settingsSaveToken;
-  try { await postHubSettingsToServer(); }
-  catch { _postHubSettingsWithRetry(token, 0); }
-  refreshSlideshowFolderStatus(true);
-  if (window.SlideshowWidget && typeof SlideshowWidget.refreshFolderNow === 'function') SlideshowWidget.refreshFolderNow();
-}
-
-// Open the Settings overlay straight at the Slideshow pane (the widget's empty
-// state links here).
-function openSlideshowSettings() {
-  const overlay = $('settings-overlay');
-  if (overlay && overlay.hidden) toggleSettings();
-  settingsSetCategory('slideshow');
-}
-
-// Thumbnails are drawn to a CANVAS, not shown as <img>. An animated GIF in an
-// <img> keeps animating for as long as it is in the document, so a library of a
-// few hundred GIFs meant a few hundred clips playing at once inside the Settings
-// overlay — reported from the field as making the whole app lag, and the reason a
-// large library felt unusable even though the widget itself only ever shows one
-// image. Drawing frame 0 once and dropping the decoder costs nothing afterwards.
-// The Image is created detached, drawn, and released; only cells that scroll into
-// view are ever loaded, so opening the pane doesn't decode the whole library.
-let slideshowThumbObserver = null;
-function drawSlideshowThumb(canvas, uri) {
-  const img = new Image();
-  img.decoding = 'async';
-  // Release = clear the handlers FIRST, then drop the attribute. Assigning
-  // src = '' fires 'error', and an onerror that re-assigns '' loops forever
-  // (measured: hundreds of thousands of error events per thumbnail).
-  // removeAttribute is the same release freezeTile uses in slideshow-widget.js.
-  const release = () => { img.onload = null; img.onerror = null; img.removeAttribute('src'); };
-  img.onload = () => {
-    const ctx = canvas.getContext('2d');
-    if (!ctx) { release(); return; }
-    // Cover-fit the source into the square cell, same framing the tile uses.
-    const scale = Math.max(canvas.width / img.naturalWidth, canvas.height / img.naturalHeight);
-    const w = img.naturalWidth * scale, h = img.naturalHeight * scale;
-    ctx.drawImage(img, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
-    release();   // the frame now lives in the canvas
-  };
-  img.onerror = release;
-  img.src = uri;
-}
-
-// Fill the Slideshow settings pane: the source picker, the thumbnail grid
-// (reorder + remove) or the folder field, plus the playback options. Safe to call
-// anytime — no-ops when the pane isn't in the DOM, and skips the grid rebuild when
-// the image set is unchanged.
-function renderSlideshowSettings() {
-  const c = normalizeSlideshow(hubSettings.slideshow);
-  const cap = window.SlideshowWidget ? SlideshowWidget.SLIDE_MAX_COUNT : 200;
-  const isFolder = c.source === 'folder';
-  // Both selects are upgraded to styled dropdowns, whose trigger label only
-  // follows a real `change` event — assigning .value needs the explicit re-sync
-  // or the dropdown keeps showing the previous option.
-  const setSelect = (el, value) => {
-    if (!el || document.activeElement === el) return;
-    el.value = value;
-    if (typeof el._csSync === 'function') el._csSync();
-  };
-  const srcSel = $('settings-slideshow-source');
-  setSelect(srcSel, c.source);
-  const libBlock = $('settings-slideshow-library');
-  if (libBlock) libBlock.hidden = isFolder;
-  const folderBlock = $('settings-slideshow-folderblock');
-  if (folderBlock) folderBlock.hidden = !isFolder;
-  const folderInput = $('settings-slideshow-folder');
-  if (folderInput && document.activeElement !== folderInput) folderInput.value = c.folder;
-  const shuffleBox = $('settings-slideshow-shuffle');
-  if (shuffleBox) shuffleBox.checked = c.shuffle;
-  const pauseGameBox = $('settings-slideshow-pause-game');
-  if (pauseGameBox) pauseGameBox.checked = c.pauseGame;
-  const intInput = $('settings-slideshow-interval');
-  if (intInput && document.activeElement !== intInput) intInput.value = String(Math.round(c.intervalMs / 1000));
-  setSelect($('settings-slideshow-fit'), c.fit);
-  const countEl = $('settings-slideshow-count');
-  if (countEl) countEl.textContent = c.images.length + ' / ' + cap;
-  if (isFolder) refreshSlideshowFolderStatus(false);
-  const host = $('settings-slideshow-assets');
-  if (!host) return;
-  const sig = c.images.length + '|' + c.images.map(im => im.uri.length).join(',');
-  if (host.dataset.sig === sig) return;
-  host.dataset.sig = sig;
-  // Rebuilding the grid orphans the previous cells — drop the observer watching
-  // them rather than leaving it holding detached nodes.
-  if (slideshowThumbObserver) { slideshowThumbObserver.disconnect(); slideshowThumbObserver = null; }
-  const svg = (p) => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">' + p + '</svg>';
-  const L = svg('<path d="M15 18l-6-6 6-6"/>'), R = svg('<path d="M9 18l6-6-6-6"/>'), X = svg('<path d="M6 6l12 12M18 6L6 18"/>');
-  slideshowThumbObserver = new IntersectionObserver((entries, obs) => {
-    entries.forEach((e) => {
-      if (!e.isIntersecting) return;
-      obs.unobserve(e.target);
-      drawSlideshowThumb(e.target, e.target.dataset.uri || '');
-    });
-  }, { rootMargin: '200px' });
-  const frag = document.createDocumentFragment();
-  c.images.forEach((im, i) => {
-    const cell = document.createElement('div'); cell.className = 'sl-asset';
-    const canvas = document.createElement('canvas');
-    canvas.width = 132; canvas.height = 132;              // 2x the 66px CSS cell
-    canvas.dataset.uri = im.uri;
-    if (im.name) canvas.setAttribute('aria-label', im.name);
-    cell.appendChild(canvas);
-    slideshowThumbObserver.observe(canvas);
-    const actions = document.createElement('div'); actions.className = 'sl-asset-actions';
-    const mk = (cls, html, aria, on, disabled) => {
-      const b = document.createElement('button'); b.type = 'button'; b.className = 'sl-asset-btn ' + cls;
-      b.innerHTML = html; b.setAttribute('aria-label', aria);
-      if (disabled) b.disabled = true; else b.addEventListener('click', on);
-      return b;
-    };
-    actions.appendChild(mk('sl-mv-l', L, t('slideshow_move_left', 'Move earlier'), () => moveSlideshowImage(i, -1), i === 0));
-    actions.appendChild(mk('sl-mv-r', R, t('slideshow_move_right', 'Move later'), () => moveSlideshowImage(i, 1), i === c.images.length - 1));
-    actions.appendChild(mk('sl-asset-rm', X, t('slideshow_remove', 'Remove'), () => removeSlideshowImage(i), false));
-    cell.appendChild(actions);
-    frag.appendChild(cell);
-  });
-  host.replaceChildren(frag);
 }
 
 // Render the asset chips (thumbnail + name + size + remove) under the editor.
@@ -4895,22 +4066,6 @@ if (typeof document !== 'undefined') {
   document.addEventListener('xenon-bg-status', (e) => renderBgCodeError(e && e.detail));
 }
 
-// Tell the author when their snippet is frozen by the machine rather than by
-// their code. On a hybrid-GPU machine the background runs for ~3s and then stops
-// for the session (js/custom-bg.js hostPaused → body.low-power-gpu), which reads
-// exactly like a broken animation loop: a theme author burned hours rewriting a
-// working snippet before we found it (#118). This is not an error, so it is a
-// separate note from renderBgCodeError's alert and says how to switch it off.
-function renderBgFrozenNote() {
-  const el = $('settings-bgcode-frozen');
-  if (!el) return;
-  const frozen = !!(window.NativeGpuPause
-    && window.NativeGpuPause.isLowPowerGpu()
-    && hubSettings.hybridGpuAnimationPause !== false);
-  el.textContent = frozen ? t('settings_bg_code_frozen_gpu') : '';
-  el.hidden = !frozen;
-}
-
 // Drop a starter snippet into the code box (and enable the background so the user
 // sees it immediately). Never overwrites non-empty code without asking.
 async function applyBgCustomTemplate(id) {
@@ -4942,15 +4097,7 @@ function openSettingsColorPicker(key, anchor) {
   if (!window.ColorPicker) return;
   const input = $(key === 'grid' ? 'settings-grid-color' : `settings-${key}`);
   const raw = input ? input.value.trim() : '';
-  const cssVars = {
-    accent: '--accent', background: '--bg', surface: '--surface', surfaceAlt: '--surface-alt',
-    controlColor: '--control-bg', text: '--text', mutedText: '--muted-text', lineColor: '--line',
-    accentText: '--on-accent', successColor: '--color-success', warningColor: '--color-warn',
-    dangerColor: '--color-danger', infoColor: '--color-info',
-  };
-  const effective = key === 'grid' ? '#1ed760'
-    : getComputedStyle(document.documentElement).getPropertyValue(cssVars[key] || '--accent').trim();
-  const value = normalizeHex(raw.startsWith('#') ? raw : `#${raw}`, normalizeHex(effective, '#1ed760'));
+  const value = normalizeHex(raw.startsWith('#') ? raw : `#${raw}`, '#1ed760');
   window.ColorPicker.open({
     anchor, value,
     onPick: (hex) => {
@@ -4994,18 +4141,10 @@ function syncBgFxControls() {
 
   // Code-defined background controls + its own priority. When it's on it owns the
   // backdrop just like a static bg, so the aurora/grid/static are superseded.
-  renderBgFrozenNote();
   const cb = normalizeBgCustom(hubSettings.bgCustom);
   setChk('settings-bgcode-enabled', cb.enabled);
   const codeName = $('settings-bgcode-name');
   if (codeName && document.activeElement !== codeName) codeName.value = cb.name;
-  const codeFps = $('settings-bgcode-fps');
-  if (codeFps) {
-    // Bounds come from the rule owner so the field can never drift from what
-    // the sanitizer actually accepts (same contract as the ASSET_* caps).
-    if (window.CustomBg && CustomBg.FPS_MIN) { codeFps.min = String(CustomBg.FPS_MIN); codeFps.max = String(CustomBg.FPS_MAX); }
-    if (document.activeElement !== codeFps) codeFps.value = String(cb.fps);
-  }
   const codeField = $('settings-bgcode-input');
   // An imported background is someone else's work: never surface or let them edit
   // the source. Lock the editor entirely (empty + disabled + hidden), hide the
@@ -5167,94 +4306,157 @@ function updateSdkWidgets(patch) {
 
 function syncSdkWidgetsControls() {
   const el = $('settings-sdk-enabled');
-  // Reflect the STORED flag, not the safe-mode-effective one: the whole point
-  // of safe mode is that the user's choices stay visibly intact underneath.
   if (el) el.checked = !!(hubSettings.sdkWidgets && hubSettings.sdkWidgets.enabled === true);
-  const safe = $('settings-safe-mode');
-  if (safe) safe.checked = hubSettings.safeMode === true;
+  paintInstalledSdkPackages();
 }
 
-// ── Available-update lookup (feeds the daily toast) ────────────────────────
-// The list of installed packages itself now lives in the Store's "Installed"
-// tab (js/installed-manager.js) — this is only the catalog JOIN behind the
-// once-a-day "{n} widgets have updates" toast. The JOIN itself lives in
-// community-gallery.js (CommunityGallery.findUpdates) — ONE implementation for
-// the gallery, the installed manager and this toast, so the surfaces can never
-// disagree about whether an update exists.
-let _sdkUpdatesCache = null;   // pkgId → catalog entry with a newer version
-let _sdkUpdatesInflight = null;   // shared promise so concurrent cold calls fetch the catalog once
-async function _sdkCatalogUpdates(force) {
-  if (_sdkUpdatesCache && !force) return _sdkUpdatesCache;
-  if (!_sdkUpdatesInflight || force) {
-    _sdkUpdatesInflight = (async () => {
-      const out = new Map();
-      try {
-        const cat = await fetch('/api/community/catalog').then((r) => r.json());
-        const updates = (window.CommunityGallery && window.CommunityGallery.findUpdates)
-          ? await window.CommunityGallery.findUpdates((cat && cat.entries) || [])
-          : [];
-        // findUpdates now also returns receipt-matched NON-pkgId content
-        // (themes, decks, packs) — those surface in the gallery's "Updates for
-        // your content" section. This map is the SDK-package manager + the
-        // "{n} widgets" daily toast, so keep ONLY pkgId-bearing entries (a
-        // non-pkgId entry would land under the key `undefined`, collapse
-        // several into one, and inflate the widget count with unactionable rows).
-        for (const entry of updates) if (entry.pkgId) out.set(entry.pkgId, entry);
-      } catch { /* offline → no update hints */ }
-      _sdkUpdatesCache = out;
-      _sdkUpdatesInflight = null;
-      return out;
-    })();
-  }
-  return _sdkUpdatesInflight;
-}
-// Once-a-day update check, client-driven (no server timer): on load, when
-// anything from the catalog is installed, one catalog GET (absorbed by the
-// server's 45-min TTL cache) surfaces available updates as a gentle toast.
-//
-// It counts EVERYTHING findUpdates returns, not just SDK packages. The old
-// version gated on `sdkWidgets.enabled` and bailed unless a widget package was
-// installed, so a user whose themes, decks and icon packs all had updates
-// waiting was told nothing — and with the SDK off, never told anything at all.
-// The gallery had the answer the whole time; only this notice was narrow.
-async function checkSdkUpdatesDaily() {
+// ── Installed-packages manager (Settings → Widget) ─────────────────────────
+// One row per installed package: name/version/author + grant chips, with
+// Export and Remove. All text is untrusted manifest content → textContent only.
+// Generation fence: the paint is triggered from both settingsSetCategory and
+// every settings sync (two fire in the SAME tick when Settings opens on this
+// pane), and it awaits the network — without the fence the interleaved calls
+// each append their rows and the list renders doubled.
+let _sdkPaintGen = 0;
+async function paintInstalledSdkPackages() {
+  const host = $('settings-sdk-installed');
+  if (!host) return;
+  // The list lives inside the (hidden-by-default) sdk pane. Repainting on every
+  // settings sync would fetch /sdk/widgets on each slider-drag input event —
+  // paint only while the pane is actually on screen (settingsSetCategory
+  // triggers a paint when the user enters it).
+  const pane = host.closest('[data-settings-cat]');
+  if (pane && pane.hidden) return;
+  const gen = ++_sdkPaintGen;
+  let packages = [];
   try {
-    const KEY = 'xeneonedge.sdkUpdateCheck';
-    const last = Number(localStorage.getItem(KEY) || 0);
-    if (Date.now() - last < 24 * 3600 * 1000) return;
-    if (!window.CommunityGallery || !window.CommunityGallery.findUpdates) return;
-    const cat = await fetch('/api/community/catalog').then((r) => r.json()).catch(() => null);
-    const entries = (cat && cat.entries) || [];
-    if (!entries.length) return;
-    // Stamp only once the check actually ran end-to-end — an offline attempt
-    // must not burn the day's slot and hide a real update until tomorrow.
-    const updates = await window.CommunityGallery.findUpdates(entries);
-    localStorage.setItem(KEY, String(Date.now()));
-    _sdkUpdatesCache = null;   // the package manager re-derives its pkgId view lazily
-    if (!updates.length || !window.XenonToast) return;
-    // Name the thing when there is only one — "1 aggiornamento" is a riddle,
-    // "Aggiornamento per Nocturne" is an answer.
-    const title = updates.length === 1
-      ? t('settings_updates_toast_one', 'Aggiornamento per {name}').replace('{name}', updates[0].name || '')
-      : t('settings_updates_toast_n', '{n} contenuti hanno un aggiornamento').replace('{n}', String(updates.length));
-    window.XenonToast.show({
-      type: 'notification',
-      kicker: t('settings_sdk_title', 'Widget della community'),
-      title,
-      message: updates.length === 1 && updates[0].changelog
-        ? updates[0].changelog
-        : t('settings_updates_toast_sub', 'Apri lo Store → Installati per aggiornare'),
-      duration: 7000,
-      // '__installed' is the gallery's own deep-link to the Installed tab, where
-      // every update has its button. A notice you can't act on is just noise.
-      onClick: () => {
-        try { if (window.CommunityGallery) window.CommunityGallery.open('__installed'); }
-        catch { /* the toast is a hint, never a hard dependency */ }
-      },
+    const d = await fetch('/sdk/widgets').then((r) => r.json());
+    packages = (d && d.packages) || [];
+  } catch { /* server unreachable → leave empty */ }
+  if (gen !== _sdkPaintGen) return;   // superseded by a newer paint — let it own the DOM
+  host.replaceChildren();
+  // Show the count on the section label so a long list reads at a glance (and
+  // the list itself scrolls inside its box rather than growing the pane).
+  const label = host.previousElementSibling;
+  if (label && label.classList.contains('settings-howto-label')) {
+    let count = label.querySelector('.settings-sdk-count');
+    if (packages.length) {
+      if (!count) { count = document.createElement('span'); count.className = 'settings-sdk-count'; label.appendChild(count); }
+      count.textContent = ' (' + packages.length + ')';
+    } else if (count) { count.remove(); }
+  }
+  if (!packages.length) {
+    const empty = document.createElement('p');
+    empty.className = 'settings-hint';
+    empty.setAttribute('data-i18n', 'settings_sdk_installed_none');
+    empty.textContent = t('settings_sdk_installed_none', 'Nessun widget installato.');
+    host.appendChild(empty);
+    return;
+  }
+  const grants = (hubSettings.sdkWidgets && hubSettings.sdkWidgets.grants) || {};
+  packages.forEach((pkg) => {
+    const row = document.createElement('div');
+    row.className = 'settings-sdk-pkg';
+    const info = document.createElement('div');
+    info.className = 'settings-sdk-pkg-info';
+    const nm = document.createElement('b');
+    nm.textContent = pkg.name;
+    // Provenance at a glance. Only two honest, positive labels: your own work
+    // (creator build or a claimed dev folder) vs a community install. An
+    // 'unknown' package gets no badge — we genuinely don't know — just the
+    // "I made this" claim button below.
+    if (pkg.exportable) {
+      const badge = document.createElement('span');
+      badge.className = 'settings-sdk-pkg-origin is-mine';
+      badge.textContent = t('settings_sdk_origin_mine', 'Creato da te');
+      nm.appendChild(badge);
+    } else if (pkg.origin === 'import') {
+      const badge = document.createElement('span');
+      badge.className = 'settings-sdk-pkg-origin';
+      badge.textContent = t('settings_sdk_origin_community', 'Dalla community');
+      nm.appendChild(badge);
+    }
+    info.appendChild(nm);
+    const meta = document.createElement('span');
+    meta.className = 'settings-hint';
+    meta.textContent = ['v' + (pkg.version || '0.0.0'), pkg.author || ''].filter(Boolean).join(' · ');
+    info.appendChild(meta);
+    const g = grants[pkg.id];
+    const bits = [];
+    if (g && Array.isArray(g.streams) && g.streams.length) bits.push(g.streams.length + ' ' + t('settings_sdk_grant_streams', 'dati'));
+    if (g && Array.isArray(g.actions) && g.actions.length) bits.push(g.actions.length + ' ' + t('settings_sdk_grant_actions', 'azioni'));
+    if (g && Array.isArray(g.hosts) && g.hosts.length) bits.push(t('settings_sdk_grant_net', 'rete'));
+    if (g && Array.isArray(g.handlers) && g.handlers.length) bits.push(g.handlers.length + ' ' + t('settings_sdk_grant_handlers', 'tasti Deck'));
+    if (bits.length) {
+      const gr = document.createElement('span');
+      gr.className = 'settings-hint settings-sdk-pkg-grants';
+      gr.textContent = bits.join(' · ');
+      info.appendChild(gr);
+    }
+    row.appendChild(info);
+    const btns = document.createElement('div');
+    btns.className = 'settings-sdk-pkg-btns';
+    // Export THIS package (not a generic picker) — only when it's the user's
+    // own work (creator build or a claimed folder). Community installs aren't
+    // redistributable (the server refuses them anyway), so the row has no export
+    // button. An 'unknown' package instead offers "I made this" — a deliberate
+    // claim that marks a hand-built dev folder as the user's own and unlocks
+    // export. Never offered for imports or the bundled example.
+    if (pkg.exportable) {
+      const exp = document.createElement('button');
+      exp.type = 'button'; exp.className = 'settings-btn';
+      exp.setAttribute('data-i18n', 'settings_sdk_export');
+      exp.textContent = t('settings_sdk_export', 'Esporta');
+      exp.addEventListener('click', () => { if (window.PresetShare && window.PresetShare.exportWidgetPkg) window.PresetShare.exportWidgetPkg(pkg); });
+      btns.appendChild(exp);
+    } else if (pkg.origin === 'unknown') {
+      const claim = document.createElement('button');
+      claim.type = 'button'; claim.className = 'settings-btn subtle';
+      claim.setAttribute('data-i18n', 'settings_sdk_claim');
+      claim.textContent = t('settings_sdk_claim', 'L\'ho creato io');
+      claim.addEventListener('click', async () => {
+        const ok = await settingsPrompt({
+          type: 'confirm',
+          title: t('settings_sdk_claim', 'L\'ho creato io'),
+          message: t('settings_sdk_claim_confirm', 'Confermi di aver creato tu questo widget? Solo le tue creazioni originali si possono condividere — non marcare come tuo qualcosa installato da altri.'),
+          okLabel: t('settings_sdk_claim_ok', 'Sì, è mio'),
+        });
+        if (!ok) return;
+        try {
+          const r = await fetch('/sdk/claim', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: pkg.id }) });
+          const d = await r.json().catch(() => ({}));
+          if (r.ok && d.ok) paintInstalledSdkPackages();
+          else setSettingsStatus('settings_sdk_claim_failed', 'error');
+        } catch { setSettingsStatus('settings_sdk_claim_failed', 'error'); }
+      });
+      btns.appendChild(claim);
+    }
+    const del = document.createElement('button');
+    del.type = 'button'; del.className = 'settings-btn subtle';
+    del.setAttribute('data-i18n', 'settings_sdk_remove');
+    del.textContent = t('settings_sdk_remove', 'Rimuovi');
+    del.addEventListener('click', async () => {
+      if (!window.confirm(t('settings_sdk_remove_confirm', 'Rimuovere questo widget? Le tile che lo usano torneranno alla scelta del widget.'))) return;
+      try {
+        await fetch('/sdk/widget/' + encodeURIComponent(pkg.id), { method: 'DELETE' });
+        // Purge its tile assignments + grant so nothing orphaned lingers.
+        const cur = hubSettings.sdkWidgets || {};
+        const assign = { ...(cur.assign || {}) };
+        for (const k of Object.keys(assign)) { if (assign[k] === pkg.id) delete assign[k]; }
+        const nextGrants = { ...(cur.grants || {}) };
+        delete nextGrants[pkg.id];
+        updateSdkWidgets({ assign, grants: nextGrants });
+        if (window.CustomWidget && window.CustomWidget.refreshPackages) window.CustomWidget.refreshPackages();
+        paintInstalledSdkPackages();
+      } catch { setSettingsStatus('settings_sdk_remove_failed', 'error'); }
     });
-  } catch { /* best-effort */ }
+    btns.appendChild(del);
+    row.appendChild(btns);
+    host.appendChild(row);
+  });
+  // Give the scrollbar room only when the list actually overflows its box.
+  host.classList.toggle('is-scrolling', host.scrollHeight > host.clientHeight + 1);
 }
-setTimeout(checkSdkUpdatesDaily, 15000);
 
 // ── Master notifications switch (Settings → Notifiche) ──────────────────────
 // `enabled` off silences every source and stops the background watchers (server
@@ -5390,20 +4592,6 @@ function syncNotificationsControls() {
   if (snd) { snd.checked = n.sounds !== false; snd.disabled = !enabled; }
   const sndRow = $('settings-notif-sounds-row');
   if (sndRow) sndRow.classList.toggle('is-disabled', !enabled);
-  // Windows notification mirroring — the same two switches the Notifications
-  // tile carries (the tile also owns the muted-apps list). The server gates the
-  // mirror child on the master switch too, so mirror that gating here; "hide
-  // content" additionally needs the mirror itself to be on.
-  const wn = hubSettings.windowsNotifications || {};
-  const wnOn = wn.enabled === true;
-  const win = $('settings-winnotif');
-  if (win) { win.checked = wnOn; win.disabled = !enabled; }
-  const winRow = $('settings-winnotif-row');
-  if (winRow) winRow.classList.toggle('is-disabled', !enabled);
-  const winHide = $('settings-winnotif-hide');
-  if (winHide) { winHide.checked = wn.hide === true; winHide.disabled = !enabled || !wnOn; }
-  const winHideRow = $('settings-winnotif-hide-row');
-  if (winHideRow) winHideRow.classList.toggle('is-disabled', !enabled || !wnOn);
 }
 
 // ── Vitals (Settings → Notifiche, Vitals card) ──
@@ -5578,23 +4766,14 @@ function updateDiscordNotifications(field, enabled) {
   setSettingsStatus('settings_saved', 'ok');
 }
 
-// ── Windows notification mirroring (Settings → Notifiche + the tile) ─────
-// The enable/hide switches live in BOTH places (the tile also owns the
-// muted-apps list); this is their single write path. `value` is a boolean for
-// enabled/hide and the whole {id,name} array for excluded —
-// normalizeWindowsNotifications bounds it all.
+// ── Windows notification mirroring (the Notifications tile) ──────────────
+// The controls live inside the tile itself (notifications-widget.js); this is
+// its single write path. `value` is a boolean for enabled/hide and the whole
+// {id,name} array for excluded — normalizeWindowsNotifications bounds it all.
 function updateWindowsNotifications(field, value) {
   const cur = hubSettings.windowsNotifications || {};
   hubSettings = normalizeSettings({ ...hubSettings, windowsNotifications: { ...cur, [field]: value } });
   saveHubSettings();
-  syncNotificationsControls();
-  // Repaint the tile so a toggle flipped in Settings lands there immediately —
-  // the server's SSE state push would arrive a beat later, and only once it has
-  // actually started the mirror child. Idempotent; the tile's own controls call
-  // this too and paint again harmlessly.
-  if (window.NotificationsWidget && typeof window.NotificationsWidget.renderWidgets === 'function') {
-    window.NotificationsWidget.renderWidgets();
-  }
   setSettingsStatus('settings_saved', 'ok');
 }
 
@@ -6315,7 +5494,6 @@ function deleteAmbientScene(id) {
   const cur = normalizeAmbientMode(hubSettings.ambientMode);
   if (cur.sceneId === 'canvas:' + id) patch.ambientMode = { ...cur, sceneId: 'builtin' };
   hubSettings = normalizeSettings({ ...hubSettings, ...patch });
-  forgetInstalledContentResource('ambientSceneIds', id);
   saveHubSettings();
   onAmbientScenesChanged();
   setSettingsStatus('settings_saved', 'ok');
@@ -6476,15 +5654,6 @@ function updateAutoOpenBrowser(checked) {
     if (!data || data.ok !== true) { setSettingsStatus('settings_error', 'error'); return; }
     setSettingsStatus('settings_saved', 'ok');
   }).catch(() => setSettingsStatus('settings_error', 'error'));
-}
-
-// Anonymous version ping. Purely a stored preference — the server reads it on
-// the next update check and decides whether to send, so there is nothing to
-// call here and nothing to undo if the user switches it straight back off.
-function updateVersionPing(checked) {
-  hubSettings = normalizeSettings({ ...hubSettings, versionPing: checked === true });
-  saveHubSettings();
-  syncSettingsControls();
 }
 
 // Brings the real scheduled task in line with the user's saved intent — but
@@ -6687,7 +5856,7 @@ function updateWeatherProvider(provider) {
     ...hubSettings,
     weather: { ...hubSettings.weather, provider },
   });
-  commitWeatherChange();
+  saveHubSettings();
   syncWeatherSettingsControls();
   queueWeatherSettingsRefresh();
   setSettingsStatus('settings_weather_saved', 'ok');
@@ -6704,7 +5873,7 @@ function updateWeatherRefresh(value) {
     ...hubSettings,
     weather: { ...hubSettings.weather, refreshMin: min },
   });
-  commitWeatherChange();
+  saveHubSettings();
   syncWeatherSettingsControls();
   if (typeof startWeatherPolling === 'function') startWeatherPolling();
   setSettingsStatus('settings_weather_saved', 'ok');
@@ -6721,7 +5890,7 @@ function updateWeatherForecastDays(value) {
     ...hubSettings,
     weather: { ...hubSettings.weather, forecastDays: days },
   });
-  commitWeatherChange();
+  saveHubSettings();
   syncWeatherSettingsControls();
   if (typeof renderWeatherTile === 'function') renderWeatherTile();
   if (typeof renderWeatherDetails === 'function') renderWeatherDetails();
@@ -6735,7 +5904,7 @@ function updateWeatherTileSection(key, checked) {
     ...hubSettings,
     weather: { ...hubSettings.weather, tile },
   });
-  commitWeatherChange();
+  saveHubSettings();
   syncWeatherSettingsControls();
   if (typeof renderWeatherTile === 'function') renderWeatherTile();
   setSettingsStatus('settings_weather_saved', 'ok');
@@ -6751,7 +5920,7 @@ function updateWeatherTileField(id, checked) {
     ...hubSettings,
     weather: { ...hubSettings.weather, tile },
   });
-  commitWeatherChange();
+  saveHubSettings();
   syncWeatherSettingsControls();
   if (typeof renderWeatherTile === 'function') renderWeatherTile();
   if (typeof renderWeatherDetails === 'function') renderWeatherDetails();
@@ -6764,7 +5933,7 @@ function updateWeatherMode(mode) {
     ...hubSettings,
     weather: { ...hubSettings.weather, mode },
   });
-  commitWeatherChange();
+  saveHubSettings();
   syncWeatherSettingsControls();
   queueWeatherSettingsRefresh();
   setSettingsStatus('settings_weather_saved', 'ok');
@@ -6781,7 +5950,7 @@ function syncClockFormatControls() {
 }
 
 function syncTopbarStyleControls() {
-  const style = hubSettings.topbarStyle === 'minimal' ? 'minimal' : 'full';
+  const style = ['minimal', 'hidden'].includes(hubSettings.topbarStyle) ? hubSettings.topbarStyle : 'full';
   document.querySelectorAll('.settings-topbar-style[data-topbar-style]').forEach(btn => {
     const active = btn.dataset.topbarStyle === style;
     btn.classList.toggle('active', active);
@@ -6806,7 +5975,6 @@ function updateTopbarRailsAutoHide(checked) {
   saveHubSettings();
   syncTopbarRailsAutoHide();
   if (window.TopbarMinimal) window.TopbarMinimal.apply();
-  if (window.SdkIsland) window.SdkIsland.apply();
   setSettingsStatus('settings_saved', 'ok');
 }
 
@@ -6814,20 +5982,19 @@ function updateTopbarRailsAutoHide(checked) {
 // island pill). Re-applies the dashboard layout so the grid reclaims/returns
 // the bar's row with a smooth transition.
 function updateTopbarStyle(style) {
-  if (!['full', 'minimal'].includes(style)) return;
+  if (!['full', 'minimal', 'hidden'].includes(style)) return;
   hubSettings = normalizeSettings({ ...hubSettings, topbarStyle: style });
   saveHubSettings();
   syncTopbarStyleControls();
   syncTopbarClockControls();
   if (window.TopbarMinimal) window.TopbarMinimal.apply();
-  if (window.SdkIsland) window.SdkIsland.apply();
   applyTopbarClockSettings();
   if (typeof applyDashboardLayoutWithTransition === 'function') applyDashboardLayoutWithTransition();
   setSettingsStatus('settings_saved', 'ok');
 }
 
 // Minimal-island segment id → i18n label key (editor rows).
-const TOPBAR_ISLAND_LABELS = { time: 'topbar_el_time', date: 'topbar_el_date', weather: 'topbar_el_weather', vitals: 'topbar_el_vitals', dots: 'topbar_el_dots', badges: 'topbar_el_badges', claude: 'topbar_el_claude' };
+const TOPBAR_ISLAND_LABELS = { time: 'topbar_el_time', date: 'topbar_el_date', weather: 'topbar_el_weather', vitals: 'topbar_el_vitals', dots: 'topbar_el_dots' };
 const EYE_OPEN_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5C5 5 2 12 2 12s3 7 10 7 10-7 10-7-3-7-10-7Zm0 11a4 4 0 1 1 0-8 4 4 0 0 1 0 8Zm0-6a2 2 0 1 0 0 4 2 2 0 0 0 0-4Z"/></svg>';
 const EYE_OFF_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.8 3.2 1.4 4.6l3.1 3.1A12.9 12.9 0 0 0 2 12s3 7 10 7a10.8 10.8 0 0 0 4.4-.9l3 3 1.4-1.4L2.8 3.2ZM12 16a4 4 0 0 1-3.9-4.9l1.7 1.7A2 2 0 0 0 12 14a2 2 0 0 0 .2 0l1.7 1.7A4 4 0 0 1 12 16Zm0-11c7 0 10 7 10 7a13 13 0 0 1-2.2 3.2l-2.9-2.9A4 4 0 0 0 12 8a4 4 0 0 0-.4 0L9.2 5.6A10.9 10.9 0 0 1 12 5Z"/></svg>';
 const GRIP_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
@@ -6997,9 +6164,6 @@ function updateClockFormat(fmt) {
   syncClockFormatControls();
   if (typeof tickClock === 'function') tickClock();
   if (typeof renderLockClock === 'function') renderLockClock();
-  // SDK widgets that render their own clock (e.g. the POW! Ambient scene) read
-  // the resolved 12h/24h flag from the theme bridge — re-push it so they follow.
-  if (window.CustomWidget && typeof window.CustomWidget.refreshTheme === 'function') window.CustomWidget.refreshTheme();
   setSettingsStatus('settings_saved', 'ok');
 }
 
@@ -7042,7 +6206,7 @@ function updateWeatherCity(value, commit = false) {
     ...hubSettings,
     weather: { ...hubSettings.weather, city: value },
   });
-  commitWeatherChange();
+  saveHubSettings();
   if (commit) syncWeatherSettingsControls();
   if (hubSettings.weather.mode === 'manual' && hubSettings.weather.city) queueWeatherSettingsRefresh(450);
   setSettingsStatus('settings_weather_saved', 'ok');
@@ -7156,12 +6320,9 @@ function clearSettingsFont() {
   setSettingsStatus('settings_font_removed', 'ok');
 }
 
-// Footer "Ripristina tutte le impostazioni": a full reset of every preference to
-// its default. Only the dashboard layout and the external calendar feed
-// subscriptions are preserved (they're structural/personal, not "settings" the
-// user is trying to reset). Server-only secrets (Gemini key, integration
-// passwords/tokens) are preserved server-side on save, so they survive this too.
-function resetAllSettings() {
+function resetHubAppearance() {
+  // Preserve user data that isn't "appearance": the dashboard layout and the
+  // external calendar feed subscriptions must survive an appearance reset.
   hubSettings = normalizeSettings({
     ...DEFAULT_HUB_SETTINGS,
     dashboardLayout: hubSettings.dashboardLayout,
@@ -7170,20 +6331,6 @@ function resetAllSettings() {
   saveHubSettings();
   applyHubSettings();
   if (typeof applyDashboardLayout === 'function') applyDashboardLayout();
-  renderSettingsModal();
-  setSettingsStatus('settings_reset_all_done', 'ok');
-}
-
-// Aspetto "Ripristina default": resets ONLY the appearance/theme (the visual
-// identity of the Aspetto tab — THEME_SETTING_KEYS is the single source of
-// truth). Everything else — weather location, tickers, integrations, toggles,
-// the uploaded background, topbar layout — is left untouched.
-function resetAppearanceDefaults() {
-  const patch = {};
-  for (const key of THEME_SETTING_KEYS) patch[key] = DEFAULT_HUB_SETTINGS[key];
-  hubSettings = normalizeSettings({ ...hubSettings, ...patch });
-  saveHubSettings();
-  applyHubSettings();
   renderSettingsModal();
   setSettingsStatus('settings_reset_done', 'ok');
 }
@@ -7279,9 +6426,6 @@ async function initSettingsVersion() {
     const { version } = await (await fetch('/version')).json();
     if (version) out.textContent = `Xenon v${version}`;
   } catch { /* leave blank — no version indicator is better than a broken one */ }
-  // The update pill, the red notification dots and the "Check for updates"
-  // button visibility are all driven by js/update.js (XenonUpdate.refresh()),
-  // so there is a single source of truth for "is an update available".
 }
 document.addEventListener('DOMContentLoaded', initSettingsVersion, { once: true });
 
@@ -7366,7 +6510,7 @@ function showPendingBackupSummary() {
     .map((k) => BACKUP_SERVICE_LABELS[k] || k);
   const failed = Array.isArray(summary.failed) ? summary.failed : [];
   // Community widget / Ambient-scene packages the backup couldn't carry and that
-  // aren't installed here — the user re-adds them from their gallery/share codes.
+  // aren't installed here — the user re-adds them from their share codes.
   const widgets = (Array.isArray(summary.needsWidgets) ? summary.needsWidgets : [])
     .map((w) => (w && typeof w === 'object') ? (w.name || w.id || '') : String(w || ''))
     .filter(Boolean);
@@ -7488,9 +6632,6 @@ function _reflectModelSelection() {
     if (modelCustom) { modelCustom.hidden = false; modelCustom.value = model; }
     if (modelWarn) modelWarn.hidden = false;
   }
-  // The select is a data-custom-select: assigning .value fires no event, so the
-  // visible trigger would keep the previous label.
-  if (typeof modelSel._csSync === 'function') modelSel._csSync();
 }
 
 // Resolve the concrete model tag for the current UI selection (not the stored
@@ -7926,7 +7067,6 @@ function _aiPopulateModelSelect(selId, custId, models, saved) {
   }
   const co = document.createElement('option'); co.value = '__custom__'; co.textContent = t('ai_model_custom'); sel.appendChild(co);
   sel.value = saved || (list[0] && list[0].id) || '';
-  if (typeof sel._csSync === 'function') sel._csSync(); // .value assignment fires no event
   if (cust) cust.hidden = true;
 }
 

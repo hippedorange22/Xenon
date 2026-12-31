@@ -8,7 +8,7 @@
 //! applies everywhere (it matters most ON the Edge — see `cursor_guard.rs`).
 //!
 //! Stored as a tiny JSON file in the app config dir (e.g.
-//! `%APPDATA%/com.marcimastro98.xenon/display.json`). Every read/write degrades to
+//! `%APPDATA%/com.hippedorange22.xenon.personal/display.json`). Every read/write degrades to
 //! the default silently — a missing or unreadable file is simply "windowed".
 
 use serde::{Deserialize, Serialize};

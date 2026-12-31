@@ -227,6 +227,11 @@ function getDashboardLayout() {
   return normalizeDashboardLayout(hubSettings && hubSettings.dashboardLayout);
 }
 
+function getActiveDashboardCardGroup() {
+  const layout = getDashboardLayout();
+  return DASHBOARD_TAB_IDS.includes(layout.tabs.active) ? layout.tabs.active : 'main';
+}
+
 function getDashboardMediaView() {
   const layout = getDashboardLayout();
   return MEDIA_VIEW_IDS.includes(layout.mediaView.active) ? layout.mediaView.active : 'media';
@@ -270,22 +275,8 @@ function createLayoutIconButton(className, titleKey, iconMarkup, handler) {
 }
 
 function createDashboardControls(element, kind, groupId, itemId) {
-  // Widget controls must sit ABOVE the grid's drag hit-surface (.gs-edit-overlay,
-  // z-index 40 inside .grid-stack-item-content). A widget panel isolates its own
-  // stacking context (isolation: isolate), so controls appended INSIDE the panel
-  // are trapped below that overlay and can't be clicked — the click lands on the
-  // overlay and starts a drag instead (the "only the move hand" report). Host the
-  // widget controls on the grid-item content, a sibling of the overlay just like
-  // the other edit handles (gs-size-cycle, gs-add-tab…), so their z-index 60 wins.
-  // Cards are not grid items and keep hosting their own controls.
-  const host = (kind === 'widget' && element.closest('.grid-stack-item-content')) || element;
-  const existingControls = findDirectLayoutControls(host, kind);
+  const existingControls = findDirectLayoutControls(element, kind);
   if (existingControls) existingControls.remove();
-  // Clean up any stale controls left directly on the panel by an earlier build.
-  if (host !== element) {
-    const strayControls = findDirectLayoutControls(element, kind);
-    if (strayControls) strayControls.remove();
-  }
   const controls = document.createElement('div');
   controls.className = 'layout-controls';
   controls.dataset.layoutKind = kind;
@@ -303,7 +294,7 @@ function createDashboardControls(element, kind, groupId, itemId) {
       createLayoutIconButton('layout-control-btn', 'layout_move_next', DASHBOARD_LAYOUT_ICONS.next, () => moveDashboardLayoutItem(kind, groupId, itemId, 1)),
     );
   }
-  host.appendChild(controls);
+  element.appendChild(controls);
 }
 
 function createDashboardChip(labelKey, titleKey, iconMarkup, handler, extraClassName = '') {
@@ -657,7 +648,7 @@ function insertDashboardPreset(presetId) {
   const res = DP.insertPreset(layout, preset, pageId);
   if (!res || !res.ok) {
     if (res && res.full && typeof setSettingsStatus === 'function') setSettingsStatus('preset_page_limit', 'error');
-    return res || { ok: false };
+    return;
   }
   saveDashboardLayout(layout);
   if (preset.kind === 'page' && window.DashboardPages && typeof window.DashboardPages.rebuild === 'function') {
@@ -666,12 +657,10 @@ function insertDashboardPreset(presetId) {
   } else {
     applyDashboardLayoutWithTransition();
   }
-  return res;
 }
 
 function deleteDashboardPreset(presetId) {
   setDashboardPresets(getDashboardPresets().filter(p => p.id !== presetId));
-  if (window.forgetInstalledContentResource) window.forgetInstalledContentResource('pagePresetIds', presetId);
   refreshDashboardLayoutEditor();
 }
 
@@ -731,22 +720,14 @@ function refreshDashboardLayoutEditor() {
   dock.appendChild(dockBody);
 
   // (Hidden top-level widgets are added back via the per-page "+" palette, not here.)
-  // System & Network render together in one "Sistema" view (setSystemTab maps the
-  // legacy 'net' tab onto 'main'), so the active tab is never 'net'. List hidden
-  // cards from BOTH groups — otherwise a hidden Rete & Gaming card (ping/fps/
-  // bandwidth) is orphaned with no way to restore it. (GitHub issue: Forlin-77)
+  const groupId = getActiveDashboardCardGroup();
   const hiddenCards = document.createElement('div');
   hiddenCards.className = 'layout-chip-list';
-  let hiddenCardCount = 0;
-  ['main', 'net'].forEach(groupId => {
-    DASHBOARD_CARD_IDS[groupId]
-      .filter(cardId => !layout.cards[groupId][cardId].visible)
-      .forEach(cardId => {
-        hiddenCardCount += 1;
-        hiddenCards.appendChild(createDashboardChip(dashboardLabelKey('card', cardId), 'layout_restore', DASHBOARD_LAYOUT_ICONS.restore, () => restoreDashboardLayoutItem('card', groupId, cardId)));
-      });
+  const hiddenCardIds = DASHBOARD_CARD_IDS[groupId].filter(cardId => !layout.cards[groupId][cardId].visible);
+  hiddenCardIds.forEach(cardId => {
+    hiddenCards.appendChild(createDashboardChip(dashboardLabelKey('card', cardId), 'layout_restore', DASHBOARD_LAYOUT_ICONS.restore, () => restoreDashboardLayoutItem('card', groupId, cardId)));
   });
-  if (hiddenCardCount) appendDashboardDockSection(dockBody, 'layout_hidden_cards', hiddenCards);
+  if (hiddenCardIds.length) appendDashboardDockSection(dockBody, 'layout_hidden_cards', hiddenCards);
 
   const hiddenAudio = document.createElement('div');
   hiddenAudio.className = 'layout-chip-list';
@@ -990,19 +971,8 @@ function buildTileDecor(el, content, decor) {
 
 function applyTileStyle(el, style) {
   if (!el) return;
-  delete el._xenonThemeOverrides;
-  ['--bg', '--surface', '--surface-alt', '--surface-raised', '--surface-subtle', '--surface-strong',
-    '--control-bg', '--input-bg', '--hover-bg', '--active-bg', '--selection-bg', '--selection-text',
-    '--surface-rgb', '--surface-alt-rgb', '--control-rgb', '--accent', '--green', '--accent-rgb',
-    '--panel-rgb', '--panel-soft-rgb', '--panel-alpha', '--text', '--text-muted', '--text-dim',
-    '--muted-text', '--dim-text', '--line', '--line-rgb', '--border', '--divider', '--on-accent',
-    '--color-success', '--color-warn', '--color-danger', '--color-info',
-    '--success-rgb', '--warning-rgb', '--danger-rgb', '--info-rgb',
-    '--success-bg', '--warning-bg', '--danger-bg', '--info-bg',
-    '--on-success', '--on-warning', '--on-danger', '--on-info', '--red', '--amber', '--cyan',
-    '--panel', '--panel-soft', '--panel-border', '--glass-bg', '--glass-border',
-    '--oled-bg-rgb', '--oled-border', '--slider-fill', '--slider-track',
-    '--tile-font', '--radius', '--radius-control', '--radius-tile', '--radius-modal',
+  ['--accent', '--green', '--accent-rgb', '--panel-rgb', '--panel-alpha', '--text', '--tile-font',
+    '--muted-text', '--radius', '--radius-control', '--radius-tile', '--radius-modal',
     '--glass-blur', '--glass-saturate', '--panel-border-alpha', '--panel-shadow-alpha']
     .forEach(p => el.style.removeProperty(p));
   const content = el.querySelector(':scope > .grid-stack-item-content');
@@ -1019,7 +989,7 @@ function applyTileStyle(el, style) {
     : [];
   // The widget's own root (panel/dashboard-widget) — where a panel gradient paints.
   const panelRoots = contentRoots.filter(c => /(?:^|\s)(?:panel|dashboard-widget)(?:\s|$)/.test(c.className || ''));
-  contentRoots.forEach(r => ['--text', '--muted-text', '--dim-text', '--on-accent'].forEach(p => r.style.removeProperty(p)));
+  contentRoots.forEach(r => r.style.removeProperty('--text'));
   // Clear any inline panel gradient from a previous paint (only ever set by us).
   panelRoots.forEach(r => r.style.removeProperty('background-image'));
   // Decor (images + effects) applies independently of the colour-token mode, so a
@@ -1031,55 +1001,15 @@ function applyTileStyle(el, style) {
     return;
   }
   el.setAttribute('data-tile-style', 'custom');
-  el._xenonThemeOverrides = [
-    'accent', 'panel', 'surfaceAlt', 'controlColor', 'text', 'mutedText',
-    'lineColor', 'accentText', 'successColor', 'warningColor',
-    'dangerColor', 'infoColor',
-  ].filter(key => !!style[key]);
-  const globalPalette = (typeof window.getEffectiveThemePalette === 'function')
-    ? window.getEffectiveThemePalette()
-    : null;
-  if (globalPalette && window.ThemePalette) {
-    const tilePalette = ThemePalette.derive({
-      background: globalPalette.background,
-      surface: style.panel || globalPalette.surface,
-      surfaceAlt: style.surfaceAlt || globalPalette.surfaceAlt,
-      controlColor: style.controlColor || globalPalette.control,
-      accent: style.accent || globalPalette.accent,
-      text: style.text || globalPalette.text,
-      mutedText: style.mutedText || globalPalette.muted,
-      lineColor: style.lineColor || globalPalette.line,
-      accentText: style.accentText || globalPalette.onAccent,
-      successColor: style.successColor || globalPalette.success,
-      warningColor: style.warningColor || globalPalette.warning,
-      dangerColor: style.dangerColor || globalPalette.danger,
-      infoColor: style.infoColor || globalPalette.info,
-      contrastGuard: typeof style.contrastGuard === 'boolean' ? style.contrastGuard : globalPalette.guard,
-    }, globalPalette.tone);
-    Object.entries(ThemePalette.cssTokens(tilePalette)).forEach(([key, value]) => el.style.setProperty(key, value));
-    const material = {
-      '--surface-raised': 'var(--surface-alt)',
-      '--surface-subtle': 'color-mix(in srgb, var(--surface), var(--text) 5%)',
-      '--surface-strong': 'color-mix(in srgb, var(--surface), var(--text) 10%)',
-      '--hover-bg': 'color-mix(in srgb, var(--surface), var(--text) 7%)',
-      '--active-bg': 'color-mix(in srgb, var(--surface), var(--accent) 18%)',
-      '--input-bg': 'var(--control-bg)',
-      '--divider': 'color-mix(in srgb, var(--line), transparent 28%)',
-      '--selection-bg': 'color-mix(in srgb, var(--accent), var(--surface) 76%)',
-      '--selection-text': 'var(--text)',
-      // These aliases must be rebuilt at tile scope. Inheriting their root
-      // computed values would leave a custom widget painted with global colours.
-      '--panel': 'rgba(var(--panel-rgb), var(--panel-alpha))',
-      '--panel-soft': 'rgba(var(--panel-soft-rgb), var(--panel-soft-alpha))',
-      '--panel-border': 'rgba(var(--line-rgb), var(--panel-border-alpha))',
-      '--glass-bg': 'linear-gradient(135deg, color-mix(in srgb, var(--surface) 90%, white), var(--surface) 58%, var(--surface-alt))',
-      '--glass-border': 'var(--line)',
-      '--oled-bg-rgb': 'var(--surface-rgb)',
-      '--oled-border': 'var(--line)',
-      '--slider-fill': 'var(--accent)',
-      '--slider-track': 'var(--control-bg)',
-    };
-    Object.entries(material).forEach(([key, value]) => el.style.setProperty(key, value));
+  if (style.accent) {
+    el.style.setProperty('--accent', style.accent);
+    el.style.setProperty('--green', style.accent);
+    const rgb = tileHexToRgb(style.accent);
+    if (rgb) el.style.setProperty('--accent-rgb', rgb);
+  }
+  if (style.panel) {
+    const rgb = tileHexToRgb(style.panel);
+    if (rgb) el.style.setProperty('--panel-rgb', rgb);
   }
   // Panel background as a two-colour gradient (overrides the flat panel colour).
   // Set inline on the widget's own root(s) so it never clobbers a widget that uses
@@ -1088,20 +1018,13 @@ function applyTileStyle(el, style) {
   if (pg) panelRoots.forEach(r => r.style.setProperty('background-image', pg));
   if (typeof style.panelAlpha === 'number') el.style.setProperty('--panel-alpha', style.panelAlpha.toFixed(2));
   if (style.text) {
-    const effectiveText = el.style.getPropertyValue('--text') || style.text;
-    contentRoots.forEach(r => r.style.setProperty('--text', effectiveText));
+    el.style.setProperty('--text', style.text);
+    contentRoots.forEach(r => r.style.setProperty('--text', style.text));
   }
   if (style.font && TILE_FONT_STACKS[style.font]) el.style.setProperty('--tile-font', TILE_FONT_STACKS[style.font]);
   // Extended per-tile tokens, mirroring the global theme editor at tile scope.
   // Scoped to this wrapper's subtree via var() lazy substitution.
-  if (style.mutedText) {
-    const effectiveMuted = el.style.getPropertyValue('--muted-text') || style.mutedText;
-    contentRoots.forEach(r => r.style.setProperty('--muted-text', effectiveMuted));
-  }
-  if (style.accentText) {
-    const effectiveOnAccent = el.style.getPropertyValue('--on-accent') || style.accentText;
-    contentRoots.forEach(r => r.style.setProperty('--on-accent', effectiveOnAccent));
-  }
+  if (style.mutedText) el.style.setProperty('--muted-text', style.mutedText);
   if (typeof style.radius === 'number') {
     [['--radius', 8], ['--radius-control', 10], ['--radius-tile', 16], ['--radius-modal', 20]]
       .forEach(([prop, base]) => el.style.setProperty(prop, `${+(base * style.radius).toFixed(2)}px`));
@@ -1119,9 +1042,6 @@ function applyAllTileStyles(layout) {
   document.querySelectorAll('.grid-stack-item[gs-id]').forEach(el => {
     applyTileStyle(el, tileStyleForId(lay, el.getAttribute('gs-id')));
   });
-  if (window.CustomWidget && typeof window.CustomWidget.refreshTheme === 'function') {
-    window.CustomWidget.refreshTheme();
-  }
 }
 
 // Write a tile's style into whichever store owns it (primary / group / copy),
@@ -1167,7 +1087,7 @@ let _tileStyleOverlay = null;
 let _tileStyleFlush = null;
 function closeTileStyleEditor() {
   // Flush a pending debounced persist so closing right after a drag never drops it.
-  if (_tileStyleFlush) { const f = _tileStyleFlush; _tileStyleFlush = null; try { f(); } catch (_) {} }
+  if (_tileStyleFlush) { const f = _tileStyleFlush; _tileStyleFlush = null; try { f(); } catch (_) { } }
   if (_tileStyleOverlay) { _tileStyleOverlay.remove(); _tileStyleOverlay = null; }
 }
 // Tabbed editor: give one tile its own colours, a background picture, ornamental
@@ -1191,11 +1111,6 @@ function openTileStyleEditor(id, anchor) {
   const work = {
     mode: cur.mode === 'custom' ? 'custom' : 'inherit',
     accent: cur.accent || '', panel: cur.panel || '', text: cur.text || '',
-    surfaceAlt: cur.surfaceAlt || '', controlColor: cur.controlColor || '',
-    lineColor: cur.lineColor || '', accentText: cur.accentText || '',
-    successColor: cur.successColor || '', warningColor: cur.warningColor || '',
-    dangerColor: cur.dangerColor || '', infoColor: cur.infoColor || '',
-    contrastGuard: typeof cur.contrastGuard === 'boolean' ? cur.contrastGuard : null,
     panelGrad: {
       c1: (cur.panelGrad && cur.panelGrad.c1) || '', c2: (cur.panelGrad && cur.panelGrad.c2) || '',
       angle: numOr(cur.panelGrad && cur.panelGrad.angle, 135),
@@ -1236,11 +1151,6 @@ function openTileStyleEditor(id, anchor) {
     if (work.panelGrad && work.panelGrad.c1 && work.panelGrad.c2) raw.panelGrad = work.panelGrad;
     if (work.text) raw.text = work.text;
     if (work.mutedText) raw.mutedText = work.mutedText;
-    for (const key of ['surfaceAlt', 'controlColor', 'lineColor', 'accentText',
-      'successColor', 'warningColor', 'dangerColor', 'infoColor']) {
-      if (work[key]) raw[key] = work[key];
-    }
-    if (typeof work.contrastGuard === 'boolean') raw.contrastGuard = work.contrastGuard;
     if (work.panelAlpha != null) raw.panelAlpha = work.panelAlpha;
     if (work.radius != null) raw.radius = work.radius;
     if (work.glassBlur != null) raw.glassBlur = work.glassBlur;
@@ -1299,7 +1209,7 @@ function openTileStyleEditor(id, anchor) {
     pop.style.left = `${r.left}px`; pop.style.top = `${r.top}px`;
     overlay.style.justifyContent = 'flex-start'; overlay.style.alignItems = 'flex-start';
     dragFrom = { x: e.clientX, y: e.clientY, left: r.left, top: r.top };
-    try { head.setPointerCapture(e.pointerId); } catch (_) {}
+    try { head.setPointerCapture(e.pointerId); } catch (_) { }
     e.preventDefault();
   });
   head.addEventListener('pointermove', (e) => {
@@ -1309,7 +1219,7 @@ function openTileStyleEditor(id, anchor) {
     const nt = Math.max(6, Math.min(window.innerHeight - Math.min(h, window.innerHeight - 12) - 6, dragFrom.top + (e.clientY - dragFrom.y)));
     pop.style.left = `${nl}px`; pop.style.top = `${nt}px`;
   });
-  const endDrag = (e) => { dragFrom = null; try { head.releasePointerCapture(e.pointerId); } catch (_) {} };
+  const endDrag = (e) => { dragFrom = null; try { head.releasePointerCapture(e.pointerId); } catch (_) { } };
   head.addEventListener('pointerup', endDrag);
   head.addEventListener('pointercancel', endDrag);
 
@@ -1357,7 +1267,6 @@ function openTileStyleEditor(id, anchor) {
     const span = mk('span', 'tile-style-label'); span.textContent = tt(labelKey, fb);
     const color = mk('input'); color.type = 'color';
     color.value = work[field] || seed || '#1ed760'; color.disabled = !work[field];
-    if (window.ColorPicker) window.ColorPicker.bind(color);
     chk.addEventListener('change', () => { work[field] = chk.checked ? color.value : ''; color.disabled = !chk.checked; commit(); });
     color.addEventListener('input', () => { work[field] = color.value; commit(); });
     row.append(chk, span, color);
@@ -1372,7 +1281,6 @@ function openTileStyleEditor(id, anchor) {
     const span = mk('span', 'tile-style-label'); span.textContent = tt(labelKey, fb);
     const c1 = mk('input'); c1.type = 'color'; c1.className = 'tile-style-grad-sw'; c1.value = gradObj.c1 || seed1 || '#1ed760';
     const c2 = mk('input'); c2.type = 'color'; c2.className = 'tile-style-grad-sw'; c2.value = gradObj.c2 || seed2 || '#101216';
-    if (window.ColorPicker) { window.ColorPicker.bind(c1); window.ColorPicker.bind(c2); }
     const angle = mk('input'); angle.type = 'range'; angle.className = 'tile-style-grad-angle';
     angle.min = '0'; angle.max = '360'; angle.step = '5'; angle.value = String(gradObj.angle || 135);
     angle.title = tt('decor_gradient_angle', 'Gradient angle');
@@ -1393,18 +1301,10 @@ function openTileStyleEditor(id, anchor) {
   };
   custom.append(
     colorRow('tile_style_accent', 'Accent', 'accent', hs.accent),
-    colorRow('tile_style_panel', 'Panel', 'panel', hs.surface || hs.background),
-    colorRow('tile_style_surface_alt', 'Secondary surface', 'surfaceAlt', hs.surfaceAlt || hs.surface || hs.background),
-    colorRow('tile_style_control', 'Fields & controls', 'controlColor', hs.controlColor || hs.surfaceAlt || hs.background),
+    colorRow('tile_style_panel', 'Panel', 'panel', hs.background),
     gradRow('decor_gradient', 'Gradient', work.panelGrad, hs.accent, '#101216'),
     colorRow('tile_style_text', 'Text', 'text', hs.text),
     colorRow('tile_style_muted', 'Muted text', 'mutedText', hs.mutedText || '#8a8f98'),
-    colorRow('tile_style_line', 'Lines & borders', 'lineColor', hs.lineColor || '#59615e'),
-    colorRow('tile_style_accent_text', 'Text on accent', 'accentText', hs.accentText || '#111111'),
-    colorRow('tile_style_success', 'Success', 'successColor', hs.successColor || '#45d483'),
-    colorRow('tile_style_warning', 'Warning', 'warningColor', hs.warningColor || '#f0b84f'),
-    colorRow('tile_style_danger', 'Danger', 'dangerColor', hs.dangerColor || '#ff6268'),
-    colorRow('tile_style_info', 'Information', 'infoColor', hs.infoColor || '#62cbea'),
   );
   const opRow = mk('label', 'tile-style-row');
   const opChk = mk('input'); opChk.type = 'checkbox'; opChk.checked = work.panelAlpha != null;
@@ -1575,9 +1475,9 @@ function openTileStyleEditor(id, anchor) {
       dot.style.left = `${ov.x}%`; dot.style.top = `${ov.y}%`; commit();
     };
     let dragging = false;
-    pad.addEventListener('pointerdown', (e) => { dragging = true; try { pad.setPointerCapture(e.pointerId); } catch (_) {} setFromEvent(e); e.preventDefault(); });
+    pad.addEventListener('pointerdown', (e) => { dragging = true; try { pad.setPointerCapture(e.pointerId); } catch (_) { } setFromEvent(e); e.preventDefault(); });
     pad.addEventListener('pointermove', (e) => { if (dragging) setFromEvent(e); });
-    const stop = (e) => { dragging = false; try { pad.releasePointerCapture(e.pointerId); } catch (_) {} };
+    const stop = (e) => { dragging = false; try { pad.releasePointerCapture(e.pointerId); } catch (_) { } };
     pad.addEventListener('pointerup', stop);
     pad.addEventListener('pointercancel', stop);
     return pad;
@@ -1662,18 +1562,6 @@ function openTileStyleEditor(id, anchor) {
 
   overlay.appendChild(pop);
   document.body.appendChild(overlay);
-  // Upgrade the native <select>s to the shared custom dropdown. A native select
-  // opens an OS-level list Xenon cannot place, so near the bottom of the Edge it
-  // drops off-screen; the custom panel is anchored, clamped to the viewport and
-  // flips up when there is no room below. data-cs-fixed because this panel
-  // scrolls, which would clip an absolutely-positioned list.
-  if (typeof window.initCustomSelect === 'function') {
-    pop.querySelectorAll('select').forEach((s) => {
-      if (s.dataset.csInit) return;
-      s.setAttribute('data-cs-fixed', '');
-      window.initCustomSelect(s);
-    });
-  }
   _tileStyleOverlay = overlay;
 }
 if (typeof window !== 'undefined') {
@@ -1686,14 +1574,7 @@ function applyDashboardWidgets(layout) {
   // 1) standalone widgets (not members of any group)
   DASHBOARD_WIDGET_IDS.forEach(widgetId => {
     const preferences = layout.widgets[widgetId];
-    // The BASE atom only — never a copy's clone. Copies carry the same
-    // data-dashboard-widget as their base (plus data-dashboard-instance), so an
-    // unqualified query returns whichever comes first in the DOM. A copy on an
-    // earlier page would then be handed the BASE's preferences and, when the base
-    // is hidden (the normal case once you duplicate a tile), get stamped
-    // dashboardHidden='true' — the copy vanished the moment layout apply ran, i.e.
-    // on Done. Copies get their own visibility from applyDashboardCopies.
-    const tile = document.querySelector(`[data-dashboard-widget="${widgetId}"]:not([data-dashboard-instance])`);
+    const tile = document.querySelector(`[data-dashboard-widget="${widgetId}"]`);
     if (!tile) return;
     const grouped = !!groupOf(widgetId);
     tile.dataset.dashboardHidden = (preferences.visible && !grouped) ? 'false' : 'true';
@@ -1978,13 +1859,11 @@ function applyDashboardLayout() {
   step('wnRender', () => { if (window.NotificationsWidget && typeof window.NotificationsWidget.renderWidgets === 'function') window.NotificationsWidget.renderWidgets(); });
   step('stocksRender', () => { if (window.StockWidget && typeof window.StockWidget.renderWidgets === 'function') window.StockWidget.renderWidgets(); });
   step('footballRender', () => { if (window.FootballWidget && typeof window.FootballWidget.renderWidgets === 'function') window.FootballWidget.renderWidgets(); });
+  step('digitalclockRender', () => { if (window.DigitalClockWidget && typeof window.DigitalClockWidget.renderWidgets === 'function') window.DigitalClockWidget.renderWidgets(); });
+    step('lockpcRender', () => { if (window.LockPcWidget && typeof window.LockPcWidget.renderWidgets === 'function') window.LockPcWidget.renderWidgets(); });
   step('claudeRender', () => { if (window.ClaudeWidget && typeof window.ClaudeWidget.renderWidgets === 'function') window.ClaudeWidget.renderWidgets(); });
   step('newsRender', () => { if (window.NewsWidget && typeof window.NewsWidget.renderWidgets === 'function') window.NewsWidget.renderWidgets(); });
-  step('fansRender', () => { if (window.FansWidget && typeof window.FansWidget.renderWidgets === 'function') window.FansWidget.renderWidgets(); });
-  step('powerRender', () => { if (window.PowerWidget && typeof window.PowerWidget.renderWidgets === 'function') window.PowerWidget.renderWidgets(); });
-  step('batteryRender', () => { if (window.BatteryWidget && typeof window.BatteryWidget.renderWidgets === 'function') window.BatteryWidget.renderWidgets(); });
   step('vitalsRender', () => { if (window.VitalsWidget && typeof window.VitalsWidget.renderWidgets === 'function') window.VitalsWidget.renderWidgets(); });
-  step('slideshowRender', () => { if (window.SlideshowWidget && typeof window.SlideshowWidget.renderWidgets === 'function') window.SlideshowWidget.renderWidgets(); });
   step('tickerApply', () => { if (window.Ticker && typeof window.Ticker.apply === 'function') window.Ticker.apply(); });
   step('customRender', () => { if (window.CustomWidget && typeof window.CustomWidget.renderWidgets === 'function') window.CustomWidget.renderWidgets(); });
   step('tileHandles', () => { if (window.DashboardGrid && window.DashboardGrid.ensureTileHandles) window.DashboardGrid.ensureTileHandles(); });
@@ -2002,7 +1881,23 @@ function applyDashboardLayout() {
   // Hide the top bar entirely when the user opted out of it — but never while
   // editing, so the full toolset (pager dots, page add/remove, Done) stays
   // reachable. A floating Layout button (below) re-opens the editor.
-  document.body.classList.toggle('topbar-hidden', layout.topbarHidden === true);
+  const isHiddenStyle = window.hubSettings && window.hubSettings.topbarStyle === 'hidden';
+  document.body.classList.toggle('topbar-hidden',
+    isHiddenStyle || (!dashboardLayoutEditing && layout.topbarHidden === true)
+  );
+  const tb = document.querySelector('.topbar');
+  if (tb) {
+    if (isHiddenStyle) tb.style.setProperty('display', 'none', 'important');
+    else tb.style.removeProperty('display');
+  }
+  // Force collapse edge rails when entering edit mode so they don't block tile handles
+  if (dashboardLayoutEditing) {
+    document.querySelectorAll('.edge-rail').forEach(rail => {
+      if (!rail.classList.contains('is-collapsed')) {
+        rail.classList.add('is-collapsed');
+      }
+    });
+  }
   // Minimal chrome (edge rails + island pill) follows the settings; a fully
   // hidden bar wins over it — TopbarMinimal.apply() checks both.
   if (window.TopbarMinimal) window.TopbarMinimal.apply();

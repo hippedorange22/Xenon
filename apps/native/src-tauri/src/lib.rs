@@ -6,8 +6,6 @@ mod cursor_guard;
 mod edge_swipe;
 #[cfg(windows)]
 mod focus_guard;
-#[cfg(windows)]
-mod gpu;
 mod monitor;
 mod prefs;
 mod tray;
@@ -22,15 +20,13 @@ mod tray;
 const EXTERNAL_LINK_SHIM: &str = r#"
 (function () {
   // Let the shared dashboard know it is running inside the native shell (used to
-  // offer app updates here, and to hide the "install the native app" promo that
-  // the browser/iCUE surfaces show).
+  // hide the "install the native app" promo that the browser/iCUE surfaces show).
   try { window.__XENON_NATIVE__ = true; } catch (e) {}
   // What this shell build understands, so the dashboard never sends a signal an
   // older shell would misread (an unknown xenon-home path used to mean "go home",
   // which collapsed the kiosk to the desktop strip on load). Runtime-only caps
-  // (shellVersion, updateEvents, lowPowerGpu) are merged in by the second init
-  // script built in setup() — keep this literal so old-shell semantics stay
-  // greppable.
+  // (shellVersion) are merged in by the second init script built
+  // in setup() — keep this literal so old-shell semantics stay greppable.
   try { window.__XENON_NATIVE_CAPS__ = { homeGestureToggle: true, rdpToggle: true }; } catch (e) {}
   function isExternal(u) {
     try {
@@ -65,236 +61,6 @@ const EXTERNAL_LINK_SHIM: &str = r#"
   });
 })();
 "#;
-
-/// Guards the one-shot update check so it fires once per launch, when the
-/// loopback dashboard first loads (not on the splash).
-#[cfg(desktop)]
-static UPDATE_CHECK_STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// Build the tiny JS that asks the dashboard to show its localized "update
-/// available — tap to install" toast. Retries briefly in case the dashboard's
-/// scripts have not finished loading yet. The version is JSON-encoded so it is
-/// always a safe string literal.
-#[cfg(desktop)]
-fn update_prompt_js(version: &str) -> String {
-    let v = serde_json::to_string(version).unwrap_or_else(|_| "\"\"".to_string());
-    format!(
-        "(function(v){{var n=0;function go(){{if(window.XenonNative&&window.XenonNative.showUpdatePrompt){{try{{window.XenonNative.showUpdatePrompt(v);}}catch(e){{}}}}else if(n++<50){{setTimeout(go,200);}}}}go();}})({v});"
-    )
-}
-
-/// Check GitHub for a newer signed release; if one exists, surface the in-dashboard
-/// prompt. Never installs on its own — the user taps to update (see the
-/// `xenon-update:` navigation below).
-#[cfg(desktop)]
-fn spawn_update_check(app: tauri::AppHandle) {
-    use tauri_plugin_updater::UpdaterExt;
-    tauri::async_runtime::spawn(async move {
-        let updater = match app.updater() {
-            Ok(u) => u,
-            Err(_) => return,
-        };
-        if let Ok(Some(update)) = updater.check().await {
-            if let Some(win) = app.get_webview_window("main") {
-                let _ = win.eval(update_prompt_js(&update.version));
-            }
-        }
-    });
-}
-
-/// Build the tiny JS that reports a shell-update event into the dashboard
-/// (XenonNative.onShellUpdateEvent — progress overlay or error toast). Retries
-/// briefly in case the dashboard's scripts have not finished loading. The event
-/// is serde-encoded, so it is always a safe JS literal.
-#[cfg(desktop)]
-fn update_report_js(event: &serde_json::Value) -> String {
-    format!(
-        "(function(e){{var n=0;function go(){{if(window.XenonNative&&window.XenonNative.onShellUpdateEvent){{try{{window.XenonNative.onShellUpdateEvent(e);}}catch(err){{}}}}else if(n++<50){{setTimeout(go,200);}}}}go();}})({event});"
-    )
-}
-
-/// Eval a shell-update event into the dashboard, best effort (no window → drop).
-#[cfg(desktop)]
-fn report_update_event(app: &tauri::AppHandle, event: serde_json::Value) {
-    if let Some(win) = app.get_webview_window("main") {
-        let _ = win.eval(update_report_js(&event));
-    }
-}
-
-/// First ~200 chars of an updater error, safe to embed via serde. Full errors
-/// can carry URLs/paths the toast has no room for.
-#[cfg(desktop)]
-fn short_err(e: &dyn std::fmt::Display) -> String {
-    e.to_string().chars().take(200).collect()
-}
-
-/// Download and install the pending update, then relaunch. Triggered by the user
-/// tapping the update toast (which navigates to `xenon-update:install`).
-///
-/// EVERY exit path reports an event into the dashboard — a failed check,
-/// download or install used to die in silence here, which read as "Updating
-/// Xenon… and nothing happens" (the bug real users hit). Progress is throttled
-/// to ~5% steps so the eval channel never floods the webview.
-#[cfg(desktop)]
-fn spawn_update_install(app: tauri::AppHandle) {
-    use serde_json::json;
-    use tauri_plugin_updater::UpdaterExt;
-    tauri::async_runtime::spawn(async move {
-        report_update_event(&app, json!({ "phase": "checking" }));
-        let updater = match app.updater() {
-            Ok(u) => u,
-            Err(e) => {
-                report_update_event(
-                    &app,
-                    json!({ "phase": "error", "code": "check_failed", "message": short_err(&e) }),
-                );
-                return;
-            }
-        };
-        let update = match updater.check().await {
-            Ok(Some(u)) => u,
-            Ok(None) => {
-                report_update_event(&app, json!({ "phase": "uptodate" }));
-                return;
-            }
-            Err(e) => {
-                report_update_event(
-                    &app,
-                    json!({ "phase": "error", "code": "check_failed", "message": short_err(&e) }),
-                );
-                return;
-            }
-        };
-        let progress_app = app.clone();
-        let done_app = app.clone();
-        let mut received: u64 = 0;
-        let mut last_pct: u64 = u64::MAX; // sentinel → the first chunk always reports
-        let mut last_bytes_report: u64 = 0;
-        let result = update
-            .download_and_install(
-                move |chunk, total| {
-                    received += chunk as u64;
-                    let Some(t) = total.filter(|t| *t > 0) else {
-                        // No usable content length (chunked CDN response): still
-                        // emit byte-count heartbeats — the dashboard's watchdog
-                        // treats silence as a wedged updater. First chunk, then
-                        // every ~2 MB.
-                        if last_bytes_report == 0 || received - last_bytes_report >= 2_000_000 {
-                            last_bytes_report = received;
-                            report_update_event(
-                                &progress_app,
-                                json!({ "phase": "downloading", "received": received }),
-                            );
-                        }
-                        return;
-                    };
-                    let pct = received * 100 / t;
-                    if last_pct != u64::MAX && pct < last_pct.saturating_add(5) && pct < 100 {
-                        return;
-                    }
-                    last_pct = pct;
-                    report_update_event(
-                        &progress_app,
-                        json!({ "phase": "downloading", "received": received, "total": t }),
-                    );
-                },
-                move || {
-                    report_update_event(&done_app, json!({ "phase": "installing" }));
-                },
-            )
-            .await;
-        match result {
-            Ok(()) => {
-                report_update_event(&app, json!({ "phase": "restarting" }));
-                app.restart();
-            }
-            Err(e) => {
-                report_update_event(
-                    &app,
-                    json!({ "phase": "error", "code": "install_failed", "message": short_err(&e) }),
-                );
-            }
-        }
-    });
-}
-
-/// Legacy rescue: un-strand existing installs whose DASHBOARD predates the
-/// orchestrated update flow. Their old update.js never updates the Node backend
-/// on native (it only ever triggered the shell updater), so after this shell
-/// self-updates, the backend would stay old forever. This self-contained script
-/// no-ops on new dashboards (they expose XenonUpdate.nativeOrchestrate and own
-/// the flow); on old ones, when the backend version is older than this shell,
-/// it offers a persistent toast that drives the backend's own signed
-/// prepare/apply endpoints and reloads when the new version serves. English
-/// only by design — it exists precisely because the old dashboard's i18n has no
-/// keys for it, and it turns into dead code once the user base is current.
-#[cfg(desktop)]
-fn legacy_rescue_js(shell_version: &str) -> String {
-    let v = serde_json::to_string(shell_version).unwrap_or_else(|_| "\"\"".to_string());
-    format!(
-        r#"(function (shellVer) {{
-  try {{
-    if (window.XenonUpdate && typeof window.XenonUpdate.nativeOrchestrate === 'function') return;
-    if (window.__xenonLegacyRescue) return;
-    window.__xenonLegacyRescue = true;
-  }} catch (e) {{ return; }}
-  function newer(a, b) {{
-    a = String(a || '').replace(/^v/i, '').split('.');
-    b = String(b || '').replace(/^v/i, '').split('.');
-    for (var i = 0; i < 3; i++) {{
-      var x = parseInt(a[i], 10) || 0, y = parseInt(b[i], 10) || 0;
-      if (x !== y) return x > y;
-    }}
-    return false;
-  }}
-  function toast(opts) {{
-    try {{
-      if (window.XenonToast && typeof window.XenonToast.show === 'function') window.XenonToast.show(opts);
-    }} catch (e) {{}}
-  }}
-  fetch('/version').then(function (r) {{ return r.json(); }}).then(function (j) {{
-    if (!j || !j.version || !newer(shellVer, j.version)) return;
-    fetch('/update/self-status').then(function (r) {{ return r.json(); }}).then(function (st) {{
-      if (!st || !st.supported) return;
-      toast({{
-        type: 'info', duration: 0,
-        title: 'Dashboard update available',
-        message: 'Tap to install the latest dashboard (v' + String(shellVer).replace(/^v/i, '') + ').',
-        onClick: function () {{
-          toast({{ type: 'info', title: 'Updating the dashboard…', message: 'The page reloads by itself when it is done.' }});
-          fetch('/update/prepare', {{ method: 'POST' }}).then(function (r) {{ return r.json(); }}).then(function (res) {{
-            if (!res || !res.ok) {{
-              toast({{ type: 'error', title: 'Update failed', message: 'Could not prepare the update' + (res && res.error ? ' (' + res.error + ')' : '') + '.' }});
-              return;
-            }}
-            fetch('/update/apply', {{ method: 'POST' }}).catch(function () {{}});
-            var tries = 0;
-            var poll = setInterval(function () {{
-              if (++tries > 144) {{
-                clearInterval(poll);
-                // The applier rolled back or stalled (this old backend writes no
-                // result file to consult) — say so instead of dying silently.
-                toast({{ type: 'error', title: 'Update failed', message: 'The dashboard update did not complete and the previous version is still running. Restart the app to try again.' }});
-                return;
-              }}
-              fetch('/version', {{ cache: 'no-store' }}).then(function (r) {{ return r.json(); }}).then(function (v) {{
-                if (v && v.version && !newer(shellVer, v.version)) {{ clearInterval(poll); location.reload(); }}
-              }}).catch(function () {{}});
-            }}, 2500);
-          }}).catch(function () {{
-            toast({{ type: 'error', title: 'Update failed', message: 'Could not reach the dashboard backend.' }});
-          }});
-        }}
-      }});
-    }}).catch(function () {{}});
-  }}).catch(function () {{}});
-}})({v});"#
-    )
-}
-
-/// Guards the one-shot legacy-rescue injection so it fires once per launch.
-#[cfg(desktop)]
-static LEGACY_RESCUE_STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Self-heal for a missing backend: the kiosk is only a shell for the local
 /// dashboard, so if nothing answers on 127.0.0.1:3030 shortly after launch the
@@ -352,50 +118,20 @@ pub fn run() {
                 let _ = window.set_focus();
             }
         }))
-        // Open external links (Support, Community Discord, Report a bug, …) in
+        // Open external links (setup guides, sign-in pages, the author credit) in
         // the user's default browser instead of trapping them in the kiosk.
         .plugin(tauri_plugin_opener::init());
 
-    // Autostart at login + self-update (desktop only).
+    // Autostart support (desktop only). There is no updater in this build.
     #[cfg(desktop)]
     {
-        builder = builder
-            .plugin(tauri_plugin_autostart::init(
-                tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-                None,
-            ))
-            .plugin(tauri_plugin_updater::Builder::new().build());
+        builder = builder.plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ));
     }
 
     builder
-        // When the loopback dashboard first loads (not the splash), check once
-        // for a newer signed release and, if any, surface the update toast.
-        .on_page_load(|_webview, _payload| {
-            #[cfg(desktop)]
-            {
-                use std::sync::atomic::Ordering;
-                let is_dashboard = matches!(
-                    _payload.url().host_str(),
-                    Some("127.0.0.1") | Some("localhost")
-                );
-                if is_dashboard && !UPDATE_CHECK_STARTED.swap(true, Ordering::SeqCst) {
-                    spawn_update_check(_webview.app_handle().clone());
-                }
-                // Old dashboards can't update their own backend — offer it from
-                // here (no-op on new dashboards; see legacy_rescue_js). Delayed
-                // so the dashboard's scripts (XenonToast, t()) have settled.
-                if is_dashboard && !LEGACY_RESCUE_STARTED.swap(true, Ordering::SeqCst) {
-                    let app = _webview.app_handle().clone();
-                    let ver = app.package_info().version.to_string();
-                    std::thread::spawn(move || {
-                        std::thread::sleep(std::time::Duration::from_secs(8));
-                        if let Some(win) = app.get_webview_window("main") {
-                            let _ = win.eval(legacy_rescue_js(&ver));
-                        }
-                    });
-                }
-            }
-        })
         .setup(|app| {
             let port = std::env::var("XENON_PORT")
                 .ok()
@@ -407,36 +143,19 @@ pub fn run() {
             // webview itself never leaves the splash/dashboard. Props mirror the
             // former config window (borderless, full-screen, 2560×720 Edge size).
             let nav_handle = app.handle().clone();
-            // Computed once, up front, so both the WebView2 launch flag below
-            // (`additional_browser_args`) and the JS-facing cap just below it
-            // read the SAME decision instead of enumerating displays twice.
-            #[cfg(windows)]
-            let gpu_flag = gpu::webview_gpu_flag();
-            #[cfg(not(windows))]
-            let gpu_flag: Option<&'static str> = None;
             // Runtime-only capabilities merged over the shim's literal caps: the
-            // dashboard's update orchestrator needs the shell's own version (to
-            // know whether the exe is outdated too) and whether this shell
-            // reports update progress/errors (updateEvents). `lowPowerGpu` tells
-            // the dashboard it is rendering on the weaker of two GPUs on purpose
-            // (see gpu.rs) — backgroundfx.css uses it to pause the purely
-            // decorative aurora/grid layers, which on this machine's iGPU can
-            // combine with a busy animated theme background to drop the kiosk's
-            // real presented frame rate into single digits (measured via
-            // PresentMon — see the "native-app-hybrid-gpu-idle-burn" note).
-            // serde-encoding keeps the injection a safe JS literal.
+            // shell's own version. serde-encoding keeps the injection a safe JS
+            // literal.
             let caps_js = format!(
                 "try{{window.__XENON_NATIVE_CAPS__=Object.assign(window.__XENON_NATIVE_CAPS__||{{}},{});}}catch(e){{}}",
                 serde_json::json!({
                     "shellVersion": app.package_info().version.to_string(),
-                    "updateEvents": true,
-                    "lowPowerGpu": matches!(gpu_flag, Some("--force_low_power_gpu")),
                 })
             );
             let port_js = format!("try{{window.__XENON_PORT__={};}}catch(e){{}}", port);
             let init_script = format!("{EXTERNAL_LINK_SHIM}\n{caps_js}\n{port_js}");
-            let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                .title("Xenon")
+            let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+                .title("Xenon Personal Build")
                 .inner_size(2560.0, 720.0)
                 .min_inner_size(640.0, 240.0)
                 .resizable(true)
@@ -454,11 +173,8 @@ pub fn run() {
                 .initialization_script(&init_script)
                 .on_navigation(move |url| {
                     let scheme = url.scheme();
-                    // The update toast taps navigate here: install the pending
-                    // update and relaunch. Never a real navigation.
-                    #[cfg(desktop)]
+                    // Updates do not exist in this build; swallow the old signal.
                     if scheme == "xenon-update" {
-                        spawn_update_install(nav_handle.clone());
                         return false;
                     }
                     // The home-bar gesture taps navigate here (never a real page):
@@ -526,14 +242,16 @@ pub fn run() {
                         return false;
                     }
                     if scheme == "xenon-fullscreen" {
-                        // Route the F11 shortcut through the same canonical toggle the
-                        // tray uses: it honours the Edge-kiosk guard (a no-op while the
-                        // panel is owned), re-places the window on its monitor, and
-                        // persists the choice — none of which a raw set_fullscreen does.
                         if url.path() == "toggle" {
-                            if let Some(win) = nav_handle.get_webview_window("main") {
+                            let handle = nav_handle.clone();
+                            if let Some(win) = handle.get_webview_window("main") {
                                 if let Ok(is_fullscreen) = win.is_fullscreen() {
-                                    monitor::set_fullscreen_pref(&nav_handle, !is_fullscreen);
+                                    let next_fs = !is_fullscreen;
+                                    let _ = win.set_fullscreen(next_fs);
+                                    let app_handle = handle.clone();
+                                    std::thread::spawn(move || {
+                                        prefs::update(&app_handle, |p| p.fullscreen = next_fs);
+                                    });
                                 }
                             }
                         }
@@ -578,37 +296,8 @@ pub fn run() {
                     use tauri_plugin_opener::OpenerExt;
                     let _ = nav_handle.opener().open_url(url.as_str(), None::<&str>);
                     false
-                });
-
-            // WebView2 browser arguments. `additional_browser_args` REPLACES wry's
-            // default (`--disable-features=…`), so it's re-included below.
-            //
-            // 1) Keep the unfocused kiosk renderer fully alive. The Edge window never
-            //    holds focus (WS_EX_NOACTIVATE) and lives on a secondary display, so
-            //    Chromium would background/throttle its renderer after a while —
-            //    freezing its JS timers and the SSE stream, so the dashboard silently
-            //    stops updating and the Deck stops responding even though the socket
-            //    stays open (reported as "the app stopped talking to the server").
-            //    These three switches stop that suspension.
-            // 2) Match the WebView2 render GPU to the display presenting the kiosk
-            //    (the Edge, typically an iGPU over USB-C). Rendering on a different
-            //    GPU than the one scanning out the window makes Chromium copy every
-            //    composited frame across adapters on the CPU — ~1.5 idle cores on a
-            //    hybrid-GPU machine. See gpu::webview_gpu_flag (no-op off hybrids);
-            //    `gpu_flag` was already computed above, alongside the JS-facing
-            //    `lowPowerGpu` cap.
-            #[cfg(windows)]
-            let builder = {
-                let mut args = String::from(
-                    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-renderer-backgrounding --disable-background-timer-throttling --disable-backgrounding-occluded-windows",
-                );
-                if let Some(flag) = gpu_flag {
-                    args.push(' ');
-                    args.push_str(flag);
-                }
-                builder.additional_browser_args(&args)
-            };
-            let window = builder.build()?;
+                })
+                .build()?;
 
             // Place the kiosk window on the Xeneon Edge (if connected) and keep a
             // watchdog running so it returns there after display reorders, replug
@@ -652,11 +341,17 @@ pub fn run() {
             #[cfg(windows)]
             spawn_backend_nudge(port);
 
-            // Launch the kiosk automatically at login (idempotent).
+            // Start at login only when asked to, once, with `--enable-autostart`
+            // (or `--disable-autostart` to undo it). A plain launch never touches
+            // the login entries, so test runs leave no trace.
             #[cfg(desktop)]
             {
                 use tauri_plugin_autostart::ManagerExt;
-                let _ = app.autolaunch().enable();
+                if std::env::args().any(|a| a == "--enable-autostart") {
+                    let _ = app.autolaunch().enable();
+                } else if std::env::args().any(|a| a == "--disable-autostart") {
+                    let _ = app.autolaunch().disable();
+                }
             }
 
             // Stop Windows from stealing edge touch swipes (taskbar/Start reveal)

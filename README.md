@@ -9,19 +9,16 @@ Monitor your PC, control media and audio, mute your mic, manage your day, talk t
 
 And it has a personality. Xenon is a companion, not just a control panel: a built-in AI you can actually talk to, and **Bit** — a little pixel guardian who lives in the corner, watches your habits, and roasts you (kindly) into drinking some water and standing up now and then.
 
-Everything runs **100% locally**: no cloud, no telemetry, no account required. The app does check for
-updates at launch, and reaches the network for features you turn on (weather, media artwork, the
-community catalog) — every one of those calls is listed in the [privacy page](https://xenon-app.com/privacy.html).
+Everything runs **100% locally**: no cloud, no telemetry, no account required.
 
 ![platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D6)
 ![node](https://img.shields.io/badge/node-%E2%89%A5%2018.15-brightgreen)
 ![license](https://img.shields.io/badge/license-non--commercial-blue)
-![version](https://img.shields.io/badge/version-4.8.0-informational)
-[![Discord](https://img.shields.io/badge/Discord-join%20the%20community-5865F2?logo=discord&logoColor=white)](https://discord.gg/MBVrw9kZyg)
+![version](https://img.shields.io/badge/version-4.5.2-informational)
 
 ![Xenon dashboard overview](docs/images/overview.png)
 
-**Join the community:** share themes, swap ideas and get help on our [Discord](https://discord.gg/MBVrw9kZyg).
+**This is a personal build** of Xenon by Marcello Mastroeni ([marcimastro98](https://github.com/marcimastro98)). It has no updater, store or supporter service.
 
 ---
 
@@ -51,7 +48,7 @@ A quick tour — see **[FEATURES.md](FEATURES.md)** for the full breakdown with 
 - **Customizable, multi-page dashboard** — modular Bento grid with drag-and-drop layout, resizable tiles, tab-grouping, widget duplication, savable layout presets, and up to 8 pages.
 - **Widget SDK** *(beta)* — the dashboard is now a platform: anyone can build a widget (a `manifest.json` + an HTML page) and run it in a sandboxed **Custom widget** tile. No network access, no reach into your data — only the sensor streams and low-risk actions you explicitly approve. See **[docs/WIDGET_SDK.md](docs/WIDGET_SDK.md)**.
 - **Notifications hub** — a **Notifications tile** mirrors the whole PC's Windows toasts (WhatsApp, mail, Teams, Discord, launchers…) with real app icons, plus a **Discord DMs & mentions** feed — all read locally, nothing leaves your PC.
-- **Share your setup** — export your **theme**, a **dashboard page**, a full **Deck profile**, a single **community widget**, a **code-defined background**, or a whole **package** (theme + pages + widgets in one code) as a link or `.json`, and import someone else's in one step. Any export can be **protected with access codes** (encrypted locally, installs only for people you hand a code to), and every import is re-validated (widgets never auto-grant — you approve each one) so a shared preset can never run code behind your back. **Installed content** records what each download added and removes its theme, pages, Deck profiles, widgets, Ambient scenes, background and fonts together in one action.
+- **Share your setup** — export your **theme**, a **dashboard page**, a full **Deck profile**, a single **community widget**, a **code-defined background**, or a whole **package** (theme + pages + widgets in one code) as a link or `.json`, and import someone else's in one step. Any export can be **protected with access codes** (encrypted locally, installs only for people you hand a code to), and every import is re-validated (widgets never auto-grant — you approve each one) so a shared preset can never run code behind your back.
 - **Make it yours, down to the last detail** — a full theme editor (colours, corner roundness, glass blur/saturation, borders, shadows), the same controls per individual widget, Xenon AI that can build a whole theme *or* an animated background from a description, and an **animated background** you can pick from a nine-item gallery, have the AI write, import, or code yourself in JavaScript (with your own bundled images) — running in an isolated sandbox.
 - **System & network monitor** — CPU, GPU, RAM, disks, throughput, ping/jitter, and real in-game FPS (PresentMon).
 - **Media** — now-playing from any SMTC app, transport controls, album art, per-source volume.
@@ -85,26 +82,19 @@ Xenon runs as a small local Node.js server on `http://127.0.0.1:3030/`. On the X
 
 ### Step 1 — Run the installer (once)
 
-**Option A — one-click setup (recommended):**
+1. Open this folder and double-click **`INSTALL.bat`**.
+2. If Windows asks permission, click **Yes** (admin rights unlock the hardware temperature sensors and the reserved touchscreen gesture).
 
-1. Download **[Xenon-Setup-x64.exe](https://github.com/marcimastro98/Xenon/releases/latest/download/Xenon-Setup-x64.exe)** — that link always serves the newest version.
-2. Double-click it. That's it: it installs the native Xenon app **and** then sets up the whole dashboard engine for you (download is verified against the project's signing key before anything runs).
-3. If Windows asks permission, click **Yes** (admin rights unlock the hardware temperature sensors and the reserved touchscreen gesture).
+The desktop app is built locally with `npm run native:build`; nothing is downloaded from the original project.
 
-**Option B — classic install (advanced, or if you prefer iCUE/browser only):**
-
-1. Download the **Source code (zip)** from **[Releases](https://github.com/marcimastro98/Xenon/releases/latest)** and extract it anywhere.
-2. Open the extracted folder and double-click **`INSTALL.bat`**.
-3. If Windows asks permission, click **Yes**.
-
-Either way, the installer automatically:
+The installer automatically:
 
 - installs **Node.js LTS** if missing;
 - installs **FFmpeg** if missing (so MP4 backgrounds can be converted for iCUE);
 - installs **LibreHardwareMonitor** and **PawnIO** (CPU/disk temperature sensors);
 - downloads **PresentMon** into `server/presentmon/` (real in-game FPS counter);
 - registers a silent **per-logon startup task** so the engine starts every time you sign in (and retries anything that failed to download, with a clear component checklist at the end);
-- installs the **native app** if it isn't already on the PC (ensuring the WebView2 runtime), and sets it to open at login;
+- installs the **native app** if you have built its installer locally (ensuring the WebView2 runtime);
 - starts the engine and opens `http://127.0.0.1:3030/` so you can confirm it works.
 
 > **Gray or empty screen in the app?** That means the dashboard engine isn't installed or running — run the setup (or `INSTALL.bat`) again and it will repair itself.
@@ -181,7 +171,7 @@ iCUE's embedded WebView can reject some MP4 files even when they play fine in Ch
 ## Troubleshooting
 
 - **`node` not recognised** — install Node.js 18+ and reopen your terminal.
-- **Port 3030 already in use** — close any other instance, or change the port in `server/server.js`.
+- **Port 3030 already in use** — close any other instance, or set the `XENON_PORT` environment variable.
 - **No CPU temperature** — rerun `INSTALL.bat` and accept the admin prompt so it can install LibreHardwareMonitor/PawnIO and register the elevated startup task.
 - **Mic mute does nothing on first launch** — wait a second or two; the device cache populates right after startup.
 
@@ -191,22 +181,9 @@ iCUE's embedded WebView can reject some MP4 files even when they play fine in Ch
 
 - **[FEATURES.md](FEATURES.md)** — the complete feature guide, with screenshots.
 - **[DEVELOPER.md](DEVELOPER.md)** — developer quick start, HTTP API, file layout, and architecture.
-- **[docs/THEME_SYSTEM.md](docs/THEME_SYSTEM.md)** — semantic theme roles, contrast, per-widget overrides, and import/export.
 - **[docs/WIDGET_SDK.md](docs/WIDGET_SDK.md)** — build your own Xenon widget: package format, sandbox, and the bridge protocol.
 - **[CHANGELOG.md](CHANGELOG.md)** — full version history.
 - **[docs/streaming-setup.md](docs/streaming-setup.md)** — Twitch & YouTube connection guide.
-
----
-
-## Support
-
-**Found a bug?** Open a [Bug Report](https://github.com/marcimastro98/Xenon/issues/new?template=bug_report.md) with your Windows version, what you did and what happened, and any error text from `INSTALL.bat`.
-
-**Have an idea?** Open a [Feature Request](https://github.com/marcimastro98/Xenon/issues/new?template=feature_request.md) — all feedback is welcome.
-
-**If this saved you some time** — no pressure, always appreciated. 💙 Supporters get a role on our Discord + a spot in the Hall of Supporters!
-
-<a href="https://www.buymeacoffee.com/marcimastro98" target="_blank"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy me a coffee" height="50" width="210"></a>
 
 ---
 

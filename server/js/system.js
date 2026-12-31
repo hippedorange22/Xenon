@@ -3,6 +3,51 @@
 // Scoped field lookup within one System instance root.
 function sf(root, name) { return root.querySelector('[data-sf="' + name + '"]'); }
 
+let sysMonitorView = localStorage.getItem('sysMonitorView') || 'lines';
+// Which reading each ring leads with. The GPU leads with temperature; a tap swaps
+// it with load and the choice is remembered on this screen.
+const CIRCLE_METRIC_DEFAULTS = { cpu: 'usage', gpu: 'temp' };
+const circleMetric = Object.fromEntries(Object.entries(CIRCLE_METRIC_DEFAULTS).map(([card, fallback]) => {
+  const saved = localStorage.getItem('sysCircleMetric.' + card);
+  return [card, saved === 'usage' || saved === 'temp' ? saved : fallback];
+}));
+
+function setSysView(view) {
+  sysMonitorView = view;
+  localStorage.setItem('sysMonitorView', view);
+  if (typeof setSystemTab === 'function' && typeof currentSysTab !== 'undefined') {
+    setSystemTab(currentSysTab);
+  }
+  if (lastSystemData) applySystem(lastSystemData);
+}
+
+function cycleCircleMetric(card) {
+  // Nothing to swap to while the sensor reports no temperature.
+  if (!circleMetric[card] || !lastSystemData || !(Number(lastSystemData[card + 'Temp']) > 0)) return;
+  circleMetric[card] = circleMetric[card] === 'usage' ? 'temp' : 'usage';
+  localStorage.setItem('sysCircleMetric.' + card, circleMetric[card]);
+  applySystem(lastSystemData);
+}
+
+function applyCircleInto(root, card, usage, temp, name) {
+  const set = (field, text) => { const el = sf(root, card + '-circle-' + field); if (el) el.textContent = text; };
+  const hasTemp = Number.isFinite(temp) && temp > 0;
+  // A missing reading only changes what is drawn now, never the saved choice, so
+  // the ring goes back to temperature as soon as the sensor answers.
+  const showTemp = hasTemp && circleMetric[card] === 'temp';
+  const load = Number.isFinite(usage) ? usage + '%' : '--%';
+  const heat = hasTemp ? Math.round(temp) + '°C' : '';
+  set('pri', showTemp ? heat : load);
+  set('sec', showTemp ? load : heat);
+  set('name', name || '--');
+  const path = sf(root, card + '-circle-path');
+  if (!path) return;
+  const pct = showTemp ? temp : (Number.isFinite(usage) ? usage : 0);
+  path.style.strokeDasharray = `${Math.max(0, Math.min(100, pct))}, 100`;
+  const box = path.closest('.stat-box-circle');
+  if (box) box.dataset.heat = !showTemp ? '' : temp >= 88 ? 'hot' : temp >= 80 ? 'warm' : '';
+}
+
 function cycleDisk() {
   if (!systemDisks || systemDisks.length < 2) return;
   diskIndex = (diskIndex + 1) % systemDisks.length;
@@ -75,6 +120,27 @@ function applySystemInto(root, data) {
   const set = (name, text) => { const el = sf(root, name); if (el) el.textContent = text; };
   const fillEl = (name, pct) => { const el = sf(root, name); if (el) setFill(el, pct); };
 
+  const isCircles = sysMonitorView === 'circles';
+  const isMainTab = (typeof currentSysTab === 'undefined' || currentSysTab === 'main');
+  
+  const gridMain = root.querySelector('#sys-grid-main') || root.querySelector('.system-grid:not(.system-grid-circles):not(.sys-net-grid)');
+  const gridCircles = root.querySelector('#sys-grid-circles') || root.querySelector('.system-grid-circles');
+  if (gridMain) gridMain.hidden = (isCircles || !isMainTab);
+  if (gridCircles) gridCircles.hidden = (!isCircles || !isMainTab);
+
+  const netGrid = root.querySelector('#sys-grid-net') || root.querySelector('.sys-net-grid');
+  const netLabel = root.querySelector('#sys-net-label') || root.querySelector('[data-i18n="sys_tab_net"]');
+  if (netGrid) netGrid.hidden = (isCircles || !isMainTab);
+  if (netLabel) netLabel.hidden = (isCircles || !isMainTab);
+
+  const btnLines = root.querySelector('#sys-view-lines');
+  const btnCircles = root.querySelector('#sys-view-circles');
+  if (btnLines) btnLines.classList.toggle('active', !isCircles);
+  if (btnCircles) btnCircles.classList.toggle('active', isCircles);
+
+  const tabsContainer = root.querySelector('.system-tabs');
+  if (tabsContainer) tabsContainer.classList.toggle('is-circles', isCircles);
+
   set('host-name', data.hostname || 'Local cockpit');
   set('uptime-text', `${t('uptime_prefix')} ${formatUptime(data.uptime)}`);
 
@@ -133,6 +199,16 @@ function applySystemInto(root, data) {
     const cycleBtn = sf(root, 'disk-cycle-btn');
     if (cycleBtn) cycleBtn.style.display = 'none';
   }
+
+  // --- Circle UI Update ---
+  applyCircleInto(root, 'cpu', cpu, cpuTemp, shortHwName(data.cpuName));
+  applyCircleInto(root, 'gpu', data.gpu == null ? NaN : Number(data.gpu), gpuTemp, shortHwName(data.gpuName));
+
+  set('ram-circle-name', (ramDetail.moduleName || data.ramName || '').split(' ')[0] || 'RAM');
+  set('ram-circle-pri', ram + '%');
+  set('ram-circle-sec', data.memory ? formatBytes(data.memory.used) : '');
+  const ramCirclePath = sf(root, 'ram-circle-path');
+  if (ramCirclePath) ramCirclePath.style.strokeDasharray = `${Math.max(0, Math.min(100, ram))}, 100`;
 }
 
 function applySystem(data) {

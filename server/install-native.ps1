@@ -2,8 +2,8 @@
 # install-native.ps1 — one-click install of the native Xenon kiosk app,
 # triggered from the dashboard (POST /api/native/install).
 #
-# Downloads the latest signed NSIS installer (*-setup.exe) from the GitHub
-# release and launches it silently. When the backend runs as the LocalSystem
+# Runs the NSIS installer (*-setup.exe) that was built locally from this fork with
+# `npm run native:build`. It never downloads one. When the backend runs as the LocalSystem
 # service (session 0), a GUI/user install must run in the INTERACTIVE user
 # session, so we hand off through a one-shot scheduled task in that user's
 # context; when the backend runs in the user session (dev), we launch directly.
@@ -14,8 +14,6 @@
 # ─────────────────────────────────────────────────────────────────────────
 
 $ErrorActionPreference = 'Stop'
-$Repo = 'marcimastro98/Xenon'
-
 # Progress marker the dashboard polls (GET /api/native/install-status) so the
 # install button can show downloading -> installing -> done/error instead of a
 # single optimistic "launched" that looks frozen (the install is silent, so there
@@ -33,23 +31,18 @@ function Write-InstallStatus([string]$State, [string]$Err) {
 }
 
 try {
-  [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-
   $dataDir = Join-Path $PSScriptRoot 'data'
   $dlDir = Join-Path $dataDir 'native-installer'
   New-Item -ItemType Directory -Path $dlDir -Force | Out-Null
-  Write-InstallStatus 'downloading' ''
 
-  # 1) Find the *-setup.exe asset on the latest release.
-  $headers = @{ 'User-Agent' = 'XenonEdge'; 'Accept' = 'application/vnd.github+json' }
-  $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -Headers $headers
-  $asset = $release.assets | Where-Object { $_.name -like '*-setup.exe' } | Select-Object -First 1
-  if (-not $asset) { Write-InstallStatus 'error' 'no_installer'; Write-Error 'No native installer (*-setup.exe) on the latest release yet.'; exit 2 }
-
-  # 2) Download it.
-  $exe = Join-Path $dlDir $asset.name
-  Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $exe -Headers @{ 'User-Agent' = 'XenonEdge' }
-  if (-not (Test-Path $exe)) { Write-InstallStatus 'error' 'download_failed'; Write-Error 'Download failed.'; exit 3 }
+  # 1) Find the newest locally built installer.
+  $root = Split-Path -Parent $PSScriptRoot
+  $built = @('installers', 'apps\native\src-tauri\target\release\bundle\nsis') |
+    ForEach-Object { Join-Path $root $_ } | Where-Object { Test-Path $_ } |
+    ForEach-Object { Get-ChildItem -Path $_ -Filter '*-setup.exe' -File } |
+    Sort-Object LastWriteTime -Descending | Select-Object -First 1
+  if (-not $built) { Write-InstallStatus 'error' 'no_installer'; Write-Error 'No locally built installer. Run: npm run native:build'; exit 2 }
+  $exe = $built.FullName
   Write-InstallStatus 'installing' ''
 
   # 3) Launch the silent installer in the right session, then start the app:
@@ -68,7 +61,7 @@ try {
     Set-Content -Path $runner -Encoding ASCII -Value @(
       '@echo off',
       ('"' + $exe + '" /S /NOBOOTSTRAP'),
-      'if exist "%LOCALAPPDATA%\Xenon\xenon-native.exe" start "" "%LOCALAPPDATA%\Xenon\xenon-native.exe"'
+      'if exist "%LOCALAPPDATA%\Xenon Personal Build\xenon-native.exe" start "" "%LOCALAPPDATA%\Xenon Personal Build\xenon-native.exe"'
     )
     $taskName = 'XenonInstallNativeOnce'
     try { schtasks /Delete /TN $taskName /F 2>$null | Out-Null } catch { }
@@ -84,7 +77,7 @@ try {
     # Backend runs in the user session already: install, then start the kiosk
     # (single-instance, so a second launch just refocuses).
     Start-Process -FilePath $exe -ArgumentList '/S', '/NOBOOTSTRAP' -Wait
-    $appExe = Join-Path $env:LOCALAPPDATA 'Xenon\xenon-native.exe'
+    $appExe = Join-Path $env:LOCALAPPDATA 'Xenon Personal Build\xenon-native.exe'
     if (Test-Path $appExe) {
       try { Start-Process -FilePath $appExe -WorkingDirectory (Split-Path -Parent $appExe) } catch { }
       Write-InstallStatus 'done' ''

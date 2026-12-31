@@ -1,18 +1,13 @@
 ; Xenon NSIS installer hooks (tauri.conf.json > bundle > windows > nsis > installerHooks).
 ;
-; NSIS_HOOK_POSTINSTALL turns the setup.exe into a FULL installer: when the
-; Xenon backend (the Node server that actually renders the dashboard) is not on
-; this machine, it launches the bundled PowerShell bootstrap, which downloads
-; the latest verified release and runs the normal backend installer. Without
-; this, a user who downloaded the setup.exe from GitHub got only the WebView2
-; shell — a gray screen pointing at a 127.0.0.1:3030 nobody was serving.
+; NSIS_HOOK_POSTINSTALL: when the Xenon backend (the Node server that actually
+; renders the dashboard) is not on this machine, it opens a short message that
+; explains how to set it up from the project folder. It downloads nothing.
 ;
 ; The hook must stay silent in every flow where the backend already exists or
 ; another installer is in charge:
 ;   • install.ps1 / install-native.ps1 pass /NOBOOTSTRAP (they ARE the backend
 ;     installer — re-bootstrapping would loop);
-;   • the Tauri self-updater re-runs this installer silently on every shell
-;     update — the scheduled-task check keeps a console from ever popping there;
 ;   • an unexpected schtasks failure fails CLOSED toward doing nothing.
 
 !include "LogicLib.nsh"
@@ -37,8 +32,7 @@
   StrCmp $R2 "error" xenon_bootstrap_done
 
   ; 3) No backend: hand off to the bootstrap, detached (NOT ExecWait — the
-  ;    setup finishes immediately; the bootstrap console carries on visibly
-  ;    with its own download/verify/install progress). PowerShell is addressed
+  ;    setup finishes immediately). PowerShell is addressed
   ;    by its FULL system path: an unqualified exe name on a raw command line
   ;    resolves from the setup's own directory first (binary planting, CWE-427)
   ;    — e.g. a rogue powershell.exe sitting next to the setup in Downloads.
