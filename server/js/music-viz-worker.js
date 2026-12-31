@@ -1,19 +1,25 @@
 'use strict';
 
-// Draws the music background off the main thread, so the dashboard's own work and this
-// never wait for each other. The canvas is a quarter of the screen each way; the
-// browser stretches it, which also gives the soft look for free.
+// Draws the music light off the main thread: a fine line of light around each tile with
+// a tight glow outside it. A few soft pools of light, one per part of the sound, drift
+// behind that line, so what you see is light running along the edges. The outline is
+// drawn once per layout; a frame is the pools, one stretch and one mask.
 
-const FRAME_MS = 1000 / 30;
+const FRAME_MS = 1000 / 20;
 const BANDS = 24;
+const field = new OffscreenCanvas(120, 30), light = field.getContext('2d');
+const outline = new OffscreenCanvas(1, 1), line = outline.getContext('2d');
+let tiles = [];
 let canvas, ctx, source = null, raf = 0, last = 0, running = false, quietSince = 0;
-const target = new Float32Array(BANDS), level = new Float32Array(BANDS);
-// Three waves: a slow deep one, one in between and a quick bright one.
-const WAVES = [
-  { rise: 0.16, fall: 0.045, height: 0.92, base: 0.16, drift: 0.23, alpha: 0.55, shift: 0 },
-  { rise: 0.30, fall: 0.085, height: 0.70, base: 0.11, drift: -0.31, alpha: 0.55, shift: 3 },
-  { rise: 0.55, fall: 0.150, height: 0.48, base: 0.07, drift: 0.47, alpha: 0.60, shift: 6 },
-].map(w => ({ ...w, v: new Float32Array(BANDS) }));
+const target = new Float32Array(BANDS);
+// Each pool follows its own part of the sound: bass in the middle, treble at the ends.
+const POOLS = [
+  { x: 0.03, from: 16, to: 24, c: 2, pace: 0.21 },
+  { x: 0.24, from: 6, to: 11, c: 1, pace: 0.16 },
+  { x: 0.54, from: 0, to: 5, c: 0, pace: 0.12 },
+  { x: 0.82, from: 9, to: 15, c: 1, pace: 0.18 },
+  { x: 0.98, from: 4, to: 9, c: 2, pace: 0.14 },
+].map((p, i) => ({ ...p, phase: i * 1.9, average: 0, glow: 0 }));
 let colours = [[30, 215, 96], [30, 160, 215], [120, 215, 30]], goal = colours.map(c => c.slice());
 
 function connect() {
@@ -35,15 +41,16 @@ function frame(now) {
   const k = Math.min(3, (now - last) / FRAME_MS || 1);
   last = now;
   let moving = 0;
-  for (let i = 0; i < BANDS; i++) {
-    level[i] += (target[i] - level[i]) * Math.min(1, 0.5 * k);
-    for (const w of WAVES) {
-      const d = level[i] - w.v[i];
-      w.v[i] += d * Math.min(1, (d > 0 ? w.rise : w.fall) * k);
-      moving = Math.max(moving, w.v[i]);
-    }
+  for (const p of POOLS) {
+    let v = 0;
+    for (let i = p.from; i < p.to; i++) v += target[i] / (p.to - p.from);
+    p.average += (v - p.average) * 0.04 * k;
+    // Mostly the beat (louder than a moment ago), with a little of the overall loudness.
+    const want = Math.max(0, Math.min(1, v * 0.42 + (v - p.average) * 1.5));
+    p.glow += (want - p.glow) * Math.min(1, (want > p.glow ? 0.42 : 0.10) * k);
+    moving = Math.max(moving, p.glow);
   }
-  for (let c = 0; c < 3; c++) for (let j = 0; j < 3; j++) colours[c][j] += (goal[c][j] - colours[c][j]) * 0.05 * k;
+  for (let c = 0; c < 3; c++) for (let j = 0; j < 3; j++) colours[c][j] += (goal[c][j] - colours[c][j]) * 0.07 * k;
   // Silence: once everything has sunk, stop drawing until sound arrives again.
   if (moving < 0.012) { if (!quietSince) quietSince = now; } else quietSince = 0;
   draw(now / 1000);
@@ -53,51 +60,55 @@ function frame(now) {
   }
 }
 
+// tiles: [x, y, width, height, radius] in screen pixels
+function drawOutline() {
+  if (!canvas) return;
+  outline.width = canvas.width; outline.height = canvas.height;
+  const box = ([x, y, w, h, r], grow) => { line.beginPath(); line.roundRect(x - grow, y - grow, w + grow * 2, h + grow * 2, r + grow); };
+  line.strokeStyle = '#fff'; line.shadowColor = '#fff';
+  for (const tile of tiles) {
+    box(tile, 0.75);
+    line.lineWidth = 3; line.globalAlpha = 0.75; line.shadowBlur = 16; line.stroke();
+    line.lineWidth = 1.5; line.globalAlpha = 1; line.shadowBlur = 0; line.stroke();
+  }
+  // Nothing is ever drawn behind a tile's contents, however see-through the theme is.
+  line.globalCompositeOperation = 'destination-out'; line.globalAlpha = 1; line.fillStyle = '#000';
+  for (const tile of tiles) { box(tile, 0); line.fill(); }
+  line.globalCompositeOperation = 'source-over';
+}
+
 function draw(t) {
-  const W = canvas.width, H = canvas.height;
-  ctx.globalCompositeOperation = 'source-over';
-  ctx.clearRect(0, 0, W, H);
-  ctx.globalCompositeOperation = 'lighter';
-  const bass = (WAVES[0].v[0] + WAVES[0].v[1] + WAVES[0].v[2] + WAVES[0].v[3]) / 4;
-
-  // A glow that breathes with the bass.
-  const cx = W * (0.5 + 0.22 * Math.sin(t * 0.13)), r = W * (0.28 + 0.16 * bass);
-  const glow = ctx.createRadialGradient(cx, H, 0, cx, H, r);
-  glow.addColorStop(0, rgba(colours[0], 0.10 + 0.34 * bass)); glow.addColorStop(1, rgba(colours[0], 0));
-  ctx.fillStyle = glow; ctx.fillRect(0, 0, W, H);
-
-  // Low notes in the middle, high notes at both edges.
-  const n = BANDS * 2 - 1, step = W / (n - 1);
-  WAVES.forEach((w, c) => {
-    const y = (i) => {
-      const band = Math.min(BANDS - 1, Math.abs(i - (BANDS - 1)));
-      const b = Math.min(BANDS - 1, band + (band < BANDS - w.shift ? w.shift : 0));
-      const v = (w.v[b] * 2 + w.v[Math.max(0, b - 1)] + w.v[Math.min(BANDS - 1, b + 1)]) / 4;
-      const sway = Math.sin(i * 0.42 + t * w.drift * 4 + c * 2) * 0.5 + 0.5;
-      return H - H * (w.base * sway * Math.min(1, v * 3 + 0.25) + Math.pow(v, 1.3) * w.height * (0.72 + 0.28 * sway));
-    };
-    let px = 0, py = y(0);
-    ctx.beginPath(); ctx.moveTo(0, py);
-    for (let i = 1; i < n; i++) {
-      const x = i * step, ny = y(i);
-      ctx.quadraticCurveTo(px, py, (px + x) / 2, (py + ny) / 2);
-      px = x; py = ny;
-    }
-    ctx.lineTo(W, py);
-    ctx.lineWidth = 1.4; ctx.strokeStyle = rgba(lighter(colours[c]), 0.85); ctx.stroke();
-    ctx.lineTo(W, H); ctx.lineTo(0, H); ctx.closePath();
-    const fill = ctx.createLinearGradient(0, H * (1 - w.height), 0, H);
-    fill.addColorStop(0, rgba(colours[c], w.alpha)); fill.addColorStop(1, rgba(colours[c], w.alpha * 0.22));
-    ctx.fillStyle = fill; ctx.fill();
-  });
+  const W = field.width, H = field.height;
+  light.globalCompositeOperation = 'source-over';
+  light.clearRect(0, 0, W, H);
+  light.globalCompositeOperation = 'lighter';
+  for (const p of POOLS) {
+    if (p.glow < 0.01) continue;
+    const x = W * (p.x + 0.06 * Math.sin(t * p.pace + p.phase));
+    const y = H * (0.5 + 0.5 * Math.sin(t * p.pace * 1.7 + p.phase * 2));
+    const r = W * (0.10 + 0.11 * p.glow), g = light.createRadialGradient(x, y, 0, x, y, r);
+    const a = Math.min(1, p.glow * 2.6);
+    g.addColorStop(0, rgba(colours[p.c], a));
+    g.addColorStop(0.4, rgba(colours[p.c], 0.62 * a));
+    g.addColorStop(1, rgba(colours[p.c], 0));
+    light.fillStyle = g; light.fillRect(x - r, 0, r * 2, H);
+  }
+  ctx.globalCompositeOperation = 'copy';
+  ctx.drawImage(field, 0, 0, canvas.width, canvas.height);
+  ctx.globalCompositeOperation = 'destination-in';
+  ctx.drawImage(outline, 0, 0);
 }
 const rgba = (c, a) => 'rgba(' + (c[0] | 0) + ',' + (c[1] | 0) + ',' + (c[2] | 0) + ',' + a.toFixed(3) + ')';
-const lighter = (c) => c.map(v => v + (255 - v) * 0.45);
+
+// A thin line needs a strong colour: dark cover colours are lifted, all get a touch of white.
+const bright = (c) => { const k = 235 / Math.max(60, ...c); return c.map(v => Math.min(255, v * Math.max(1, k)) * 0.82 + 46); };
 
 onmessage = ({ data }) => {
   if (data.canvas) { canvas = data.canvas; ctx = canvas.getContext('2d'); }
   if (data.size) { canvas.width = data.size[0]; canvas.height = data.size[1]; }
-  if (data.colours) goal = data.colours;
+  if (data.tiles) tiles = data.tiles;
+  if (data.size || data.tiles) drawOutline();
+  if (data.colours) goal = data.colours.map(bright);
   if ('run' in data && data.run !== running) {
     running = data.run;
     if (running) connect(); else disconnect();

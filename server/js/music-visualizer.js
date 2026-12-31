@@ -1,11 +1,11 @@
 'use strict';
 
-// "Music Background Visualizer" (Settings → Background): waves in the cover's colours
-// behind the tiles while music plays. This file only decides when it runs; the drawing
+// "Music Background Visualizer" (Settings → Background): a fine line of light in
+// the cover's colours around the tiles while music plays, never behind their contents. This file only decides when it runs; the drawing
 // is in music-viz-worker.js and the levels come from /audio/levels. While it is off or
 // nothing plays, there is no worker activity, no stream and no listening.
 window.MusicVisualizer = (() => {
-  const SCALE = 4;             // one canvas pixel per 4x4 screen pixels
+  const MEASURE_MS = 1000;     // how soon the light follows a changed layout
   const RETRY_MS = 60000;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   let worker = null, on = false, failedAt = -Infinity, thumb = null, colourKey = '';
@@ -18,7 +18,31 @@ window.MusicVisualizer = (() => {
       && performance.now() - failedAt > RETRY_MS;
   }
 
-  const size = () => [Math.max(64, Math.round(innerWidth / SCALE)), Math.max(32, Math.round(innerHeight / SCALE))];
+  const size = () => [innerWidth, innerHeight];
+
+  // Where the visible tiles are. Told to the worker only when something moved.
+  let tilesKey = '', measureTimer = 0, moveTimer = 0;
+  function measure() {
+    const tiles = [];
+    for (const item of document.querySelectorAll('.pager-page .grid-stack-item-content')) {
+      const box = item.getBoundingClientRect();
+      if (box.width < 2 || box.right < 1 || box.left > innerWidth - 1) continue;
+      const panel = item.querySelector('.panel, .deck-device') || item;
+      const radius = parseFloat(getComputedStyle(item.querySelector('.deck-device') || panel).borderTopLeftRadius) || 0;
+      tiles.push([box.left, box.top, box.width, box.height, radius].map(n => Math.round(n * 2) / 2));
+    }
+    const key = tiles.join('|');
+    if (key === tilesKey) return;
+    tilesKey = key;
+    worker.postMessage({ tiles });
+  }
+  // While pages slide the outline would stay behind, so it steps aside until they rest.
+  document.addEventListener('scroll', (e) => {
+    if (!on || !e.target.querySelector || !e.target.querySelector('.pager-page')) return;
+    document.body.classList.add('viz-moving');
+    clearTimeout(moveTimer);
+    moveTimer = setTimeout(() => { measure(); document.body.classList.remove('viz-moving'); }, 180);
+  }, { capture: true, passive: true });
 
   function start() {
     if (worker) return true;
@@ -30,11 +54,11 @@ window.MusicVisualizer = (() => {
     const off = canvas.transferControlToOffscreen();
     worker.postMessage({ canvas: off, size: size() }, [off]);
     let timer = 0;
-    addEventListener('resize', () => { clearTimeout(timer); timer = setTimeout(() => worker.postMessage({ size: size() }), 200); });
+    addEventListener('resize', () => { clearTimeout(timer); timer = setTimeout(() => { worker.postMessage({ size: size() }); measure(); }, 200); });
     return true;
   }
 
-  // Three colours for the waves: the cover's own, filled up with neighbours of the first.
+  // Three colours for the light: the cover's own, filled up with neighbours of the first.
   function wavePalette(hexes) {
     const rgb = hexes.map(h => [1, 3, 5].map(i => parseInt(h.substr(i, 2), 16)));
     const turn = ([r, g, b], deg) => {       // hue rotation at constant brightness
@@ -69,6 +93,8 @@ window.MusicVisualizer = (() => {
     if (want) paintColours();
     if (want === on) return;
     on = want;
+    clearInterval(measureTimer);
+    if (on) { measure(); measureTimer = setInterval(measure, MEASURE_MS); }
     if (worker) worker.postMessage({ run: on });
     document.body.classList.toggle('viz-on', on);
   }

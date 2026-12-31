@@ -207,7 +207,7 @@ const DEFAULT_HUB_SETTINGS = Object.freeze({
   },
   clockFormat: 'auto', // 'auto' | '12' | '24' — auto follows the UI language (en → 12h)
   weekStart: 'mon', // 'mon' | 'sun' — calendar first day of week
-  musicVisualizer: false, // waves behind the tiles while music plays
+  musicVisualizer: false, // light between the tiles while music plays
   systemTopBar: false, // System tile: row of tabs and view buttons
   systemDrives: false, // System tile: free space per drive
   swipeNavigation: true, // drag / finger-swipe to change dashboard page (touchscreen-friendly)
