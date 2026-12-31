@@ -46,6 +46,7 @@ const { createWaveLink } = require('./actions/wavelink');
 const { createEmbeddedBrowser } = require('./embedded-browser');
 const browserAdblock = require('./embedded-browser-adblock');
 const { createYtMusic, companionOriginOk } = require('./ytmusic');
+const { createMediaSite } = require('./media-site');
 const { createBrowserSurfaceSync } = require('./browser-surface-sync');
 const { createSecondScreen } = require('./second-screen');
 const { createScreenCapture } = require('./screen-capture');
@@ -2931,6 +2932,10 @@ function applyStickyThumb(data) {
 }
 
 async function getMediaInfo(force = false) {
+  return mediaSite.annotate(await readMediaInfo(force));
+}
+
+async function readMediaInfo(force = false) {
   const age = Date.now() - mediaCache.updatedAt;
   if (!force && mediaCache.data && age < MEDIA_CACHE_MS) return liveMediaSnapshot(mediaCache.data, age);
   if (mediaPending) return mediaPending;
@@ -3030,7 +3035,7 @@ async function mediaAction(action) {
   return data;
 }
 
-// YouTube Music tile: lyrics, up next and related for the playing song.
+// YouTube Music view of the media tile: lyrics, up next and related for the playing song.
 const ytMusic = createYtMusic({
   openExternal: (url) => runPowerShellScript(DECK_ACTIONS_SCRIPT, ['open', url], 8000),
   pausePlayback: async () => {
@@ -3038,6 +3043,13 @@ const ytMusic = createYtMusic({
     if (m && m.playbackStatus === 'Playing') await mediaAction('playpause');
   },
   onQueue: (payload) => broadcastSSE('ytmusic', payload),
+});
+
+// Tells the media tile when a browser is playing YouTube Music.
+const mediaSite = createMediaSite({
+  listWindows: async () => (await runWindowsTool(['list'], 12000)).windows || [],
+  confirmed: (title) => ytMusic.isPlaying(title),
+  onChange: () => { broadcastMediaNow().catch(() => {}); },
 });
 
 function parseCsvLine(line) {
@@ -5395,7 +5407,7 @@ async function transcodeMp4BackgroundToWebm(sourcePath, targetPath) {
 
 const DashboardInstances = require('./js/dashboard-instances.js');
 
-const DASHBOARD_WIDGET_IDS = Object.freeze(['media', 'agenda', 'mic', 'audio', 'system', 'notes', 'tasks', 'calendar', 'timer', 'chat', 'deck', 'remote', 'twitch', 'obs', 'youtube', 'discord', 'spotify', 'browser', 'secondscreen', 'weather', 'smarthome', 'streamerbot', 'wavelink', 'lighting', 'notifications', 'stocks', 'football', 'news', 'claude', 'vitals', 'unifi', 'custom', 'digitalclock', 'lockpc', 'youtubemusic']);
+const DASHBOARD_WIDGET_IDS = Object.freeze(['media', 'agenda', 'mic', 'audio', 'system', 'notes', 'tasks', 'calendar', 'timer', 'chat', 'deck', 'remote', 'twitch', 'obs', 'youtube', 'discord', 'spotify', 'browser', 'secondscreen', 'weather', 'smarthome', 'streamerbot', 'wavelink', 'lighting', 'notifications', 'stocks', 'football', 'news', 'claude', 'vitals', 'unifi', 'custom', 'digitalclock', 'lockpc']);
 const DASHBOARD_PAGE_IDS = Object.freeze(['dashboard']);
 const DASHBOARD_TAB_IDS = Object.freeze(['main', 'net']);
 const CALENDAR_TAB_IDS = Object.freeze(['calendar', 'tasks', 'timer']);
@@ -5459,7 +5471,6 @@ const DEFAULT_DASHBOARD_LAYOUT = Object.freeze({
     custom:   Object.freeze({ x: 0, y: 28, w: 8, h: 8, visible: false, page: 'dashboard' }),
     digitalclock: Object.freeze({ x: 0, y: 0, w: 6, h: 6, visible: false, page: 'dashboard' }),
     lockpc: Object.freeze({ x: 0, y: 0, w: 4, h: 4, visible: false, page: 'dashboard' }),
-    youtubemusic: Object.freeze({ x: 0, y: 0, w: 10, h: 12, visible: false, page: 'dashboard' }),
   }),
   groups: Object.freeze({
     'media-group': Object.freeze({ id: 'media-group', members: Object.freeze(['media', 'chat']), active: 'media', x: 0, y: 0, w: 8, h: 8, page: 'dashboard', seeded: true, autoTabByMedia: true }),

@@ -1775,14 +1775,11 @@ const i18n = {
   },
   en: {
     // YouTube Music tile (other languages fall back to these)
-    layout_widget_youtubemusic: 'YouTube Music',
     ytm_tab_player: 'Player',
     ytm_tab_lyrics: 'Lyrics',
     ytm_tab_queue: 'Up next',
     ytm_tab_related: 'Related',
     ytm_seek: 'Seek',
-    ytm_idle: 'Nothing playing',
-    ytm_idle_sub: 'Play something in YouTube Music',
     ytm_loading: 'Loading…',
     ytm_failed: 'YouTube Music did not answer.',
     ytm_retry: 'Try again',

@@ -1,10 +1,12 @@
 'use strict';
-// YouTube Music tile: the playing song with its lyrics, up next and related music.
+// YouTube Music view of the media tile: the playing song with its lyrics, up next
+// and related music. It takes the tile over while YouTube Music is what is playing
+// (isYouTubeMusic) and hands it back to the regular player for anything else.
 //
 // Playback is whatever Windows reports (media.js owns that state and the transport);
-// this tile adds what Windows cannot give, from /ytmusic/*. How much is shown at
-// once follows the tile's own size, see layoutFor(). Lookups run only while a tile
-// is on screen.
+// this view adds what Windows cannot give, from /ytmusic/*. How much is shown at
+// once follows the tile's own size, see ytmLayoutFor(). Lookups run only while a
+// tile is on screen, and only for songs known to come from YouTube Music.
 
 // Pure: which arrangement fits a tile of w x h pixels.
 //   mini   player only
@@ -39,12 +41,16 @@ if (typeof window !== 'undefined') (function () {
     pause: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>',
     next: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 5l9 7-9 7zM16 5h2.4v14H16z"/></svg>',
     prev: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M18 5l-9 7 9 7zM5.6 5H8v14H5.6z"/></svg>',
+    volume: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 9v6h4l5 5V4L7 9H3Zm13.5 3A4.5 4.5 0 0 0 14 7.97v8.05c1.48-.73 2.5-2.25 2.5-4.02ZM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77Z"/></svg>',
     note: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>',
   };
   const TABS = ['player', 'lyrics', 'queue', 'related'];
   const TAB_KEY = 'xeneonedge.ytmTab.v1';
   const SCROLL_HOLD_MS = 5000;
 
+  let on = false;        // YouTube Music is what is playing
+  let volume = null;     // the audio session behind it, when Windows has one
+  let volumeTouch = 0;
   let song = null;       // { key, title, artist, duration } being shown, null when idle
   let info = null;       // /ytmusic/track answer for it: null while loading
   let lyrics;            // undefined = not asked, null = loading, else { lines, synced } or { none|failed }
@@ -53,7 +59,7 @@ if (typeof window !== 'undefined') (function () {
   let ticker = null;
   let tab = TABS.includes(localStorage.getItem(TAB_KEY)) ? localStorage.getItem(TAB_KEY) : 'player';
 
-  const tiles = () => Array.from(document.querySelectorAll('[data-dashboard-widget="youtubemusic"]')).filter(x => x.closest('.pager-page'));
+  const tiles = () => Array.from(document.querySelectorAll('[data-dashboard-widget="media"]')).filter(x => x.closest('.pager-page'));
   const isShown = (x) => !document.hidden && onVisiblePage(x) && x.getClientRects().length > 0;
   const mounts = () => tiles().map(x => x.querySelector('.ytm-mount')).filter(m => m && m._ui);
   const each = (fn) => mounts().forEach(m => fn(m._ui, m));
@@ -95,13 +101,31 @@ if (typeof window !== 'undefined') (function () {
     seek.append(ui.range, ui.cur, ui.tot);
     ui.range.addEventListener('input', () => { ui.dragging = true; paintRange(ui, Number(ui.range.value)); });
     ui.range.addEventListener('change', () => { ui.dragging = false; seekTo(Number(ui.range.value)); });
+    // Shares the scrubber's place, behind the speaker button.
+    const vol = el('label', 'ytm-volume');
+    vol.innerHTML = ICONS.volume;   // static, trusted SVG
+    ui.vol = el('input', 'ytm-range'); ui.vol.type = 'range'; ui.vol.min = '0'; ui.vol.max = '100';
+    ui.vol.setAttribute('aria-label', t('media_app_volume'));
+    ui.vol.addEventListener('input', () => {
+      volumeTouch = Date.now();
+      setMediaAppVolume(Number(ui.vol.value));
+      ui.vol.style.setProperty('--fill', ui.vol.value + '%');
+    });
+    vol.appendChild(ui.vol);
+    ui.other = el('button', 'ytm-other'); ui.other.type = 'button'; ui.other.hidden = true;
+    ui.other.addEventListener('click', () => { const s = otherMediaSources()[0]; if (s) setPreferredMediaSource(s.source); });
+    text.appendChild(ui.other);
     const controls = el('div', 'ytm-controls');
+    ui.volBtn = iconBtn('ytm-btn ytm-btn-vol', ICONS.volume, 'media_app_volume', () => {
+      ui.volBtn.classList.toggle('is-active', ui.wrap.classList.toggle('vol-open'));
+    });
     ui.play = iconBtn('ytm-btn ytm-btn-play', ICONS.play, 'tip_play', () => mediaAction('playpause'));
     controls.append(
       iconBtn('ytm-btn ytm-btn-prev', ICONS.prev, 'tip_prev', () => mediaAction('previous')),
       ui.play,
-      iconBtn('ytm-btn', ICONS.next, 'tip_next', () => mediaAction('next')));
-    player.append(ui.art, text, seek, controls);
+      iconBtn('ytm-btn', ICONS.next, 'tip_next', () => mediaAction('next')),
+      ui.volBtn);
+    player.append(ui.art, text, seek, vol, controls);
 
     const side = el('div', 'ytm-side');
     const tabs = el('div', 'ytm-tabs'); tabs.setAttribute('role', 'tablist');
@@ -181,9 +205,12 @@ if (typeof window !== 'undefined') (function () {
   }
 
   function paintPlayer(ui) {
-    ui.wrap.classList.toggle('is-idle', !song);
-    setText(ui.title, song ? song.title : t('ytm_idle'));
-    setText(ui.artist, song ? song.artist : t('ytm_idle_sub'));
+    setText(ui.title, song ? song.title : '');
+    setText(ui.artist, song ? song.artist : '');
+    // Another player sounding at the same time: one tap away.
+    const other = on ? otherMediaSources()[0] : null;
+    ui.other.hidden = !other;
+    if (other) setText(ui.other, '⇄ ' + (localizeAppName(refineBrowserApp(other, false)) || other.source));
     const art = song ? ((mediaData && mediaData.thumbnail) || (info && info.art) || '') : '';
     if (ui.artSrc !== art) {
       ui.artSrc = art;
@@ -193,6 +220,14 @@ if (typeof window !== 'undefined') (function () {
     const playing = !!song && _seek.playing;
     if (ui.playing !== playing) { ui.playing = playing; ui.play.innerHTML = playing ? ICONS.pause : ICONS.play; }   // static SVG
     paintSeekBar(ui);
+    paintVolume(ui);
+  }
+  function paintVolume(ui) {
+    ui.volBtn.hidden = !volume;
+    if (!volume) { ui.wrap.classList.remove('vol-open'); ui.volBtn.classList.remove('is-active'); return; }
+    if (Date.now() - volumeTouch < 1500) return;   // being dragged
+    ui.vol.value = String(volume.volume);
+    ui.vol.style.setProperty('--fill', volume.volume + '%');
   }
 
   function message(view, key, retry) {
@@ -206,8 +241,7 @@ if (typeof window !== 'undefined') (function () {
   }
   // What every view says before it has something of its own to show.
   function notReady(view) {
-    if (!song) message(view, 'ytm_idle');
-    else if (!info) message(view, 'ytm_loading');
+    if (!song || !info) message(view, 'ytm_loading');
     else if (info.ok === false) message(view, 'ytm_failed', () => { info = null; paintViews(); load(); });
     else return false;
     return true;
@@ -335,7 +369,7 @@ if (typeof window !== 'undefined') (function () {
   // Fetch what the tiles on screen need and do not have yet. Safe to call any time.
   async function load() {
     const shown = tiles().filter(isShown).map(x => x.querySelector('.ytm-mount')).filter(m => m && m._ui && m._ui.mode);
-    if (!shown.length || !song) return;
+    if (!shown.length || !song || !mediaData.siteChecked) return;
     const wants = new Set(shown.flatMap(m => visibleViews(m._ui.mode)));
     if (wants.size === 1 && wants.has('player')) return;
     const at = song;
@@ -375,7 +409,9 @@ if (typeof window !== 'undefined') (function () {
   // Called by media.js after every playback update.
   function sync() {
     if (!tiles().length) return;
-    const m = hasActiveMedia() ? mediaData : null;
+    const m = hasActiveMedia() && isYouTubeMusic(mediaData) ? mediaData : null;
+    on = !!m && !!cleanTitle(m.title);
+    tiles().forEach(x => x.classList.toggle('ytm-on', on));
     const title = m ? cleanTitle(m.title) : '';
     const key = title ? title + '|' + (m.artist || '') : '';
     const changed = key !== (song ? song.key : '');
@@ -422,5 +458,7 @@ if (typeof window !== 'undefined') (function () {
     sync();
   }
 
-  window.YouTubeMusicWidget = { renderWidgets, sync, onQueue };
+  function setVolume(session) { volume = session || null; if (on) each(paintVolume); }
+
+  window.YouTubeMusicWidget = { renderWidgets, sync, onQueue, setVolume };
 })();

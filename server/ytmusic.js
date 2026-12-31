@@ -381,7 +381,10 @@ function createYtMusic(deps) {
     return true;
   }
 
-  return { handle, track, lyrics, related, report, play };
+  // The tab itself says it is playing this.
+  const isPlaying = (title) => !!companionFor(title);
+
+  return { handle, track, lyrics, related, report, play, isPlaying };
 }
 
 module.exports = {

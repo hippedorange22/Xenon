@@ -1,7 +1,9 @@
-/* YouTube Music tile. youtube-music-widget.js measures the tile and sets data-mode
+/* YouTube Music view of the media tile. youtube-music-widget.js measures the tile and sets data-mode
    on .ytm-wrap (mini, tabs, stack, split, triple); everything here follows that.
    Touch targets are at least 44px. */
-.youtubemusic-panel { overflow: hidden; }
+.media-panel:not(.ytm-on) > .ytm-mount { display: none; }
+.media-panel.ytm-on { padding: 0; }
+.media-panel.ytm-on > :is(.media-bg, .media-bg-fallback, .media-overlay, .media-pane-play) { display: none; }
 .ytm-mount { width: 100%; height: 100%; min-height: 0; border-radius: inherit; container-type: size; }
 .ytm-wrap {
   position: relative; box-sizing: border-box; width: 100%; height: 100%; padding: 14px;
@@ -64,7 +66,20 @@
 .ytm-btn-play { flex-grow: 1.5; background: #f1f5f3; color: #0d1110 !important; }
 .ytm-btn-play svg { width: 32px; height: 32px; }
 .ytm-btn:active { transform: scale(0.96); }
-.is-idle .ytm-seek { visibility: hidden; }
+.ytm-btn-vol { flex-grow: 0.8; }
+.ytm-btn-vol.is-active { background: rgba(255,255,255,0.28); }
+.ytm-volume { grid-area: seek; display: none; grid-template-columns: 24px minmax(0, 1fr); column-gap: 12px; align-items: center; color: #d6dfdb; }
+.ytm-volume svg { width: 24px; height: 24px; }
+.ytm-volume .ytm-range { grid-column: 2; }
+.vol-open .ytm-volume { display: grid; }
+.vol-open .ytm-seek { visibility: hidden; }
+/* The other player's button sits beside the song's name. */
+.ytm-text:has(.ytm-other:not([hidden])) { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 10px; align-items: center; }
+.ytm-other {
+  grid-area: 1 / 2 / 3 / 3; max-width: 34cqw; height: 44px; padding: 0 14px; border-radius: 999px; overflow: hidden;
+  white-space: nowrap; text-overflow: ellipsis; border: 1px solid rgba(255,255,255,0.2); background: rgba(0,0,0,0.3);
+  font-size: 14px !important; font-weight: 700 !important;
+}
 
 /* ── Tabs and views ─────────────────────────────────────── */
 .ytm-side { display: flex; flex-direction: column; gap: 10px; }
@@ -163,7 +178,7 @@
 .ytm-wrap[data-mode="mini"] { padding: 10px; }
 .ytm-wrap[data-mode="mini"] .ytm-side { display: none; }
 .ytm-wrap[data-mode="mini"] .ytm-player { --art: 52px; gap: 8px 10px; grid-template-areas: "art text" "ctl ctl"; }
-.ytm-wrap[data-mode="mini"] .ytm-seek { display: none; }
+.ytm-wrap[data-mode="mini"] :is(.ytm-seek, .ytm-volume, .ytm-btn-vol, .ytm-other) { display: none; }
 .ytm-wrap[data-mode="mini"] .ytm-title { font-size: 16px; -webkit-line-clamp: 1; line-clamp: 1; }
 .ytm-wrap[data-mode="mini"] .ytm-artist { font-size: 14px; margin-top: 2px; }
 .ytm-wrap[data-mode="mini"] .ytm-btn { height: 48px; border-radius: 14px; }

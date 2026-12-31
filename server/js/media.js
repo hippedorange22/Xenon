@@ -36,6 +36,12 @@ function syncMediaSourceSelectLabel(select) {
   if (label && option) label.textContent = option.textContent.trim();
 }
 
+// Players sounding right now other than the one shown.
+function otherMediaSources() {
+  const seen = new Set([mediaData && mediaData.source]);
+  return ((mediaData && mediaData.sessions) || []).filter(s => isActiveMediaSession(s) && s.source && !seen.has(s.source) && seen.add(s.source));
+}
+
 function renderMediaSourcePicker(data) {
   const picker = $('media-source-picker');
   const select = $('media-source-select');
@@ -724,11 +730,14 @@ function browserStreamKey(data) {
   return String(data.source || '') + '|' + String(data.artist || data.title || '');
 }
 
+const isYouTubeMusic = (data) => !!data && data.site === 'youtubemusic';
+
 // Resolve what a browser-sourced media session is actually playing. Non-browser
 // sources (Spotify app, media players) are returned untouched. `track` enables
 // the background-tab memory (on for the live badge, off for picker enumeration
 // so transient rows can't pollute the remembered stream).
 function refineBrowserApp(data, track) {
+  if (isYouTubeMusic(data)) return 'YouTube Music';   // the server looked at the browser's windows
   if (!data || !BROWSER_SOURCE_RE.test(String(data.source || ''))) return (data && data.app) || '';
   const sessions = browserMediaSessions();
   const haystack = sessions.map(s => String(s.win || ''))
@@ -809,6 +818,7 @@ function updateMediaSource() {
   const session = findMediaAppSession();
   _mediaVolSession = session;
   updateMediaSourceIcon(session);
+  if (window.YouTubeMusicWidget) window.YouTubeMusicWidget.setVolume(session);
 
   const wrap = $('media-volume');
   if (!wrap) return;
@@ -829,6 +839,20 @@ function updateMediaSource() {
   if (muteBtn) muteBtn.classList.toggle('active', !!session.muted);
 }
 
+// Volume of the app that is playing, 0 to 100.
+function setMediaAppVolume(level) {
+  if (!_mediaVolSession) return;
+  const id = _mediaVolSession.id;
+  const proc = _mediaVolSession.proc || '';
+  clearTimeout(_mediaVolDebounce);
+  _mediaVolDebounce = setTimeout(() => {
+    fetch(SERVER + '/audio/app/volume', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, level, proc }),
+    }).catch(() => {});
+  }, 120);
+}
+
 function wireMediaVolume() {
   if (wireMediaVolume.done) return;
   const slider = $('media-vol-slider');
@@ -843,16 +867,7 @@ function wireMediaVolume() {
     slider.style.setProperty('--fill', level + '%');
     const wrap = $('media-volume');
     if (wrap) wrap.classList.remove('muted');
-    if (!_mediaVolSession) return;
-    const id = _mediaVolSession.id;
-    const proc = _mediaVolSession.proc || '';
-    clearTimeout(_mediaVolDebounce);
-    _mediaVolDebounce = setTimeout(() => {
-      fetch(SERVER + '/audio/app/volume', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id, level, proc }),
-      }).catch(() => {});
-    }, 120);
+    setMediaAppVolume(level);
   });
   if (muteBtn) muteBtn.addEventListener('click', () => {
     if (!_mediaVolSession) return;
