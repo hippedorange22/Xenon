@@ -601,3 +601,89 @@
 .system-tabs.is-circles .sys-tab {
   padding: 6px 8px; /* Slightly tighter padding when text is hidden */
 }
+
+
+/* ── Touch layout ──────────────────────────────────────────────
+   Sized from the tile, so the rings use whatever shape it is given: two by two in
+   a squarish tile, one row in a wide one, one column in a tall one. */
+[data-dashboard-widget="system"] { container: systile / size; }
+
+.system-tabs-left { flex-wrap: nowrap; }
+.sys-tab { min-height: 38px; }
+.sys-view-switcher { border-radius: 14px; padding: 3px; }
+.sys-view-btn { width: 40px; height: 38px; border-radius: 11px; touch-action: manipulation; }
+.sys-view-btn svg { width: 18px; height: 18px; }
+.sys-optimize-btn { min-height: 44px; padding: 0 14px; }
+.sys-tab, .sys-optimize-btn, .stat-box-circle, .disk-cycle-btn { touch-action: manipulation; }
+/* Larger touch area around the small in-card buttons without moving anything. */
+.disk-cycle-btn { position: relative; }
+.disk-cycle-btn::after { content: ""; position: absolute; inset: -12px; }
+
+/* Narrow tile: icon-only bar on a single row instead of four rows of tabs. */
+@container systile (max-width: 640px) {
+  .system-block .system-tabs { gap: 6px; padding: 0; }
+  .system-block .sys-tab span,
+  .system-block .sys-optimize-btn span { display: none; }
+  .system-block .sys-tab { width: 42px; padding: 0; }
+  .system-block .sys-tab svg { width: 18px; height: 18px; }
+  .system-block .sys-optimize-btn { width: 44px; padding: 0; justify-content: center; }
+  .system-block .sys-optimize-btn svg { width: 20px; height: 20px; }
+}
+@container systile (max-width: 440px) {
+  .system-block .sys-uptime { display: none; }
+}
+
+.system-grid-circles {
+  flex: 1 1 0;
+  min-height: 0;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: minmax(0, 1fr);
+  gap: 8px;
+  padding-bottom: 0;
+}
+@container systile (min-aspect-ratio: 2/1) {
+  .system-grid-circles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@container systile (max-aspect-ratio: 1/2) {
+  .system-grid-circles { grid-template-columns: minmax(0, 1fr); }
+}
+
+.stat-box-circle {
+  container: ringcard / size;
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  padding: 8px;
+  overflow: hidden;
+}
+.stat-box-circle:active[role="button"] { transform: scale(0.97); }
+.stat-box-circle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.stat-box-circle .circle-chart-container {
+  --ring: min(100cqw, calc(100cqh - 18px));
+  width: var(--ring);
+  height: var(--ring);
+  flex: 0 0 auto;
+}
+.stat-box-circle .circle-title {
+  position: absolute;
+  top: 8px;
+  left: 12px;
+  margin: 0;
+  font-size: 14px;
+  z-index: 1;
+}
+.stat-box-circle .circle-sub { margin-top: 4px; font-size: 12px; line-height: 14px; }
+.circle-bg, .circle-fill { stroke-width: 3; }
+.circle-bg { stroke: rgba(255,255,255,0.09); }
+.circle-val-pri { font-size: calc(var(--ring) * 0.25); }
+.circle-val-sec { font-size: max(13px, calc(var(--ring) * 0.13)); }
+.circle-val-net { font-size: max(12px, calc(var(--ring) * 0.115)); line-height: 1.45; font-weight: 900; color: #fff; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.stat-box-circle[data-heat="warm"] .circle-fill { stroke: var(--amber); }
+.stat-box-circle[data-heat="hot"] .circle-fill { stroke: var(--red); }
+
+@media (hover: none) {
+  .stat-box-circle:hover {
+    background: linear-gradient(145deg, rgba(30, 36, 40, 0.6), rgba(20, 24, 26, 0.8));
+    transform: none;
+  }
+}

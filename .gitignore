@@ -93,3 +93,6 @@ xenonedgehub.icuewidget
 # iCUE packaging step copies packages/core/src into the package instead.
 server/shared/
 widget/shared/
+
+# LibreHardwareMonitor library used by cpu-temp.ps1 - a local copy, never committed
+server/sensors/

@@ -4,8 +4,13 @@
 function sf(root, name) { return root.querySelector('[data-sf="' + name + '"]'); }
 
 let sysMonitorView = localStorage.getItem('sysMonitorView') || 'lines';
-let cpuCirclePrimary = 'usage';
-let gpuCirclePrimary = 'usage';
+// Which reading each ring leads with. The GPU leads with temperature; a tap swaps
+// it with load and the choice is remembered on this screen.
+const CIRCLE_METRIC_DEFAULTS = { cpu: 'usage', gpu: 'temp' };
+const circleMetric = Object.fromEntries(Object.entries(CIRCLE_METRIC_DEFAULTS).map(([card, fallback]) => {
+  const saved = localStorage.getItem('sysCircleMetric.' + card);
+  return [card, saved === 'usage' || saved === 'temp' ? saved : fallback];
+}));
 
 function setSysView(view) {
   sysMonitorView = view;
@@ -17,12 +22,30 @@ function setSysView(view) {
 }
 
 function cycleCircleMetric(card) {
-  if (card === 'cpu' && lastSystemData && Number(lastSystemData.cpuTemp) > 0) {
-    cpuCirclePrimary = cpuCirclePrimary === 'usage' ? 'temp' : 'usage';
-  } else if (card === 'gpu' && lastSystemData && Number(lastSystemData.gpuTemp) > 0) {
-    gpuCirclePrimary = gpuCirclePrimary === 'usage' ? 'temp' : 'usage';
-  }
-  if (lastSystemData) applySystem(lastSystemData);
+  // Nothing to swap to while the sensor reports no temperature.
+  if (!circleMetric[card] || !lastSystemData || !(Number(lastSystemData[card + 'Temp']) > 0)) return;
+  circleMetric[card] = circleMetric[card] === 'usage' ? 'temp' : 'usage';
+  localStorage.setItem('sysCircleMetric.' + card, circleMetric[card]);
+  applySystem(lastSystemData);
+}
+
+function applyCircleInto(root, card, usage, temp, name) {
+  const set = (field, text) => { const el = sf(root, card + '-circle-' + field); if (el) el.textContent = text; };
+  const hasTemp = Number.isFinite(temp) && temp > 0;
+  // A missing reading only changes what is drawn now, never the saved choice, so
+  // the ring goes back to temperature as soon as the sensor answers.
+  const showTemp = hasTemp && circleMetric[card] === 'temp';
+  const load = Number.isFinite(usage) ? usage + '%' : '--%';
+  const heat = hasTemp ? Math.round(temp) + '°C' : '';
+  set('pri', showTemp ? heat : load);
+  set('sec', showTemp ? load : heat);
+  set('name', name || '--');
+  const path = sf(root, card + '-circle-path');
+  if (!path) return;
+  const pct = showTemp ? temp : (Number.isFinite(usage) ? usage : 0);
+  path.style.strokeDasharray = `${Math.max(0, Math.min(100, pct))}, 100`;
+  const box = path.closest('.stat-box-circle');
+  if (box) box.dataset.heat = !showTemp ? '' : temp >= 88 ? 'hot' : temp >= 80 ? 'warm' : '';
 }
 
 function cycleDisk() {
@@ -178,34 +201,8 @@ function applySystemInto(root, data) {
   }
 
   // --- Circle UI Update ---
-  const cpuTempValid = Number.isFinite(cpuTemp) && cpuTemp > 0;
-  if (cpuCirclePrimary === 'temp' && !cpuTempValid) cpuCirclePrimary = 'usage';
-  
-  set('cpu-circle-name', shortHwName(data.cpuName) || '--');
-  if (cpuCirclePrimary === 'usage') {
-    set('cpu-circle-pri', cpu + '%');
-    set('cpu-circle-sec', cpuTempValid ? Math.round(cpuTemp) + '°C' : '');
-  } else {
-    set('cpu-circle-pri', Math.round(cpuTemp) + '°C');
-    set('cpu-circle-sec', cpu + '% uso');
-  }
-  const cpuCirclePath = sf(root, 'cpu-circle-path');
-  if (cpuCirclePath) cpuCirclePath.style.strokeDasharray = `${Math.max(0, Math.min(100, cpu))}, 100`;
-
-  const gpuTempValid = Number.isFinite(gpuTemp) && gpuTemp > 0;
-  if (gpuCirclePrimary === 'temp' && !gpuTempValid) gpuCirclePrimary = 'usage';
-
-  set('gpu-circle-name', shortHwName(data.gpuName) || '--');
-  let gpuUsage = Number.isFinite(data.gpu) ? data.gpu : 0;
-  if (gpuCirclePrimary === 'usage') {
-    set('gpu-circle-pri', gpuUsage + '%');
-    set('gpu-circle-sec', gpuTempValid ? Math.round(gpuTemp) + '°C' : '');
-  } else {
-    set('gpu-circle-pri', Math.round(gpuTemp) + '°C');
-    set('gpu-circle-sec', gpuUsage + '% uso');
-  }
-  const gpuCirclePath = sf(root, 'gpu-circle-path');
-  if (gpuCirclePath) gpuCirclePath.style.strokeDasharray = `${Math.max(0, Math.min(100, gpuUsage))}, 100`;
+  applyCircleInto(root, 'cpu', cpu, cpuTemp, shortHwName(data.cpuName));
+  applyCircleInto(root, 'gpu', data.gpu == null ? NaN : Number(data.gpu), gpuTemp, shortHwName(data.gpuName));
 
   set('ram-circle-name', (ramDetail.moduleName || data.ramName || '').split(' ')[0] || 'RAM');
   set('ram-circle-pri', ram + '%');

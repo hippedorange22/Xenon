@@ -418,6 +418,103 @@ function mf(root, name) { return root.querySelector('[data-mf="' + name + '"]');
 function eachMedia(fn) {
   if (window.DashboardGrid && window.DashboardGrid.forEachInstance) window.DashboardGrid.forEachInstance('media', fn);
 }
+// ── Scrubber ──────────────────────────────────────────────────────
+// Position and length come with every media update. Between updates the bar runs
+// on the local clock, and only while something is playing on a visible tile.
+const SEEK_HOLD_MS = 4000;
+const _seek = { key: '', base: 0, at: 0, duration: 0, playing: false, canSeek: false, dragging: false, holdUntil: 0 };
+let _seekTimer = null;
+
+function formatTrackTime(seconds) {
+  const s = Math.max(0, Math.floor(Number(seconds) || 0));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+  const ss = String(s % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
+}
+
+function seekPosition() {
+  const run = _seek.playing ? (Date.now() - _seek.at) / 1000 : 0;
+  return Math.max(0, Math.min(_seek.duration, _seek.base + run));
+}
+
+function setSeekBase(seconds) { _seek.base = seconds; _seek.at = Date.now(); }
+
+function syncSeek(data) {
+  const duration = data ? Number(data.duration) || 0 : 0;
+  const key = data ? `${data.source || ''}|${data.title || ''}|${data.artist || ''}` : '';
+  if (key !== _seek.key) { _seek.key = key; _seek.holdUntil = 0; _seek.dragging = false; }
+  const wasAt = seekPosition();
+  _seek.duration = duration;
+  _seek.playing = !!data && data.playbackStatus === 'Playing';
+  _seek.canSeek = !!data && data.canSeek === true;
+  // Players keep reporting the old position for a moment after a seek; hold ours
+  // meanwhile so the bar does not jump back.
+  setSeekBase(Date.now() < _seek.holdUntil ? wasAt : Number(data && data.position) || 0);
+  paintSeek();
+  if (_seek.playing && duration > 0) { if (!_seekTimer) _seekTimer = setInterval(paintSeek, 500); }
+  else if (_seekTimer) { clearInterval(_seekTimer); _seekTimer = null; }
+}
+
+function paintSeekInto(root, position) {
+  const row = mf(root, 'seek'), range = mf(root, 'seek-range');
+  if (!row || !range) return;
+  row.hidden = !(_seek.duration > 0);
+  if (row.hidden) return;
+  range.disabled = !_seek.canSeek;
+  range.max = String(_seek.duration);
+  range.value = String(Math.floor(position));
+  range.style.setProperty('--fill', (position / _seek.duration) * 100 + '%');
+  const text = (el, value) => { if (el && el.textContent !== value) el.textContent = value; };
+  text(mf(root, 'seek-cur'), formatTrackTime(position));
+  text(mf(root, 'seek-tot'), formatTrackTime(_seek.duration));
+  range.setAttribute('aria-valuetext', formatTrackTime(position));
+}
+
+function paintSeek() {
+  if (_seek.dragging || document.hidden) return;
+  const position = seekPosition();
+  eachMedia(root => paintSeekInto(root, position));
+}
+
+async function seekMedia(seconds) {
+  if (!_seek.canSeek || !mediaData) return;
+  setSeekBase(seconds);
+  _seek.holdUntil = Date.now() + SEEK_HOLD_MS;
+  paintSeek();
+  let ok = false;
+  try {
+    const res = await fetch(SERVER + '/media/seek', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ position: seconds, source: mediaData.source || '' }),
+    });
+    ok = res.ok && (await res.json()).ok === true;
+  } catch { }
+  if (!ok) { _seek.holdUntil = 0; fetchMedia(); } // refused: show where playback really is
+}
+
+// Delegated, so duplicated media tiles get a working scrubber too.
+document.addEventListener('input', event => {
+  const range = event.target;
+  if (!range.matches || !range.matches('[data-mf="seek-range"]')) return;
+  _seek.dragging = true;
+  const root = range.closest('[data-dashboard-widget="media"]');
+  if (root) paintSeekInto(root, Number(range.value));
+});
+document.addEventListener('change', event => {
+  const range = event.target;
+  if (!range.matches || !range.matches('[data-mf="seek-range"]')) return;
+  _seek.dragging = false;
+  seekMedia(Number(range.value));
+});
+document.addEventListener('visibilitychange', paintSeek);
+
+// Short tiles have no room for a permanent volume row, so the speaker button
+// swaps it in where the scrubber is.
+function toggleMediaVolume(button) {
+  const root = button.closest('.media-panel');
+  if (root) button.classList.toggle('active', root.classList.toggle('vol-open'));
+}
+
 // Update ONE media tile instance's display from a prepared context object.
 function applyMediaInto(root, ctx) {
   root.classList.remove('spotify', 'youtube', 'twitch');
@@ -500,6 +597,7 @@ function applyMedia(data) {
     isSpotify: /spotify/i.test(app), isYoutube: /youtube/i.test(app), isTwitch: /twitch/i.test(app),
   };
   eachMedia(root => applyMediaInto(root, ctx));
+  syncSeek(data);
 
   updateAlbumAccent(thumb);
   syncLockMediaPlaybackIcon(playing);
@@ -547,6 +645,7 @@ function refreshMediaEmpty() {
   updateAlbumAccent(''); // no media → restore the user's saved accent
   if (!$('media-panel')) return; // media tile transiently detached
   eachMedia(root => applyMediaInto(root, { empty: true }));
+  syncSeek(null);
   syncLockMediaPlaybackIcon(false);
   updateMediaSource();
   if (window.MediaSpotify) window.MediaSpotify.sync();
@@ -587,7 +686,9 @@ const MEDIA_APP_PROC_TOKENS = {
 // session's window title (Twitch/YouTube/SoundCloud all set it), falling back to
 // the SMTC title/album, and finally to naming the browser itself (shown with its
 // own icon) rather than guessing "YouTube" for everything.
-const BROWSER_SOURCE_RE = /chrome|msedge|edge|firefox|brave|opera|vivaldi/i;
+// Firefox registers with Windows under a hash of its install folder, not its name.
+const FIREFOX_AUMID = '308046B0AF4A39CB';
+const BROWSER_SOURCE_RE = new RegExp('chrome|msedge|edge|firefox|brave|opera|vivaldi|' + FIREFOX_AUMID, 'i');
 const MEDIA_SITE_PATTERNS = [
   { re: /\byoutube\b/i, app: 'YouTube' },
   { re: /\btwitch\b/i, app: 'Twitch' },
@@ -597,7 +698,7 @@ const MEDIA_SITE_PATTERNS = [
 const BROWSER_LABELS = [
   { re: /msedge|edge/i, app: 'Edge' },
   { re: /chrome/i, app: 'Chrome' },
-  { re: /firefox/i, app: 'Firefox' },
+  { re: new RegExp('firefox|' + FIREFOX_AUMID, 'i'), app: 'Firefox' },
   { re: /brave/i, app: 'Brave' },
   { re: /opera/i, app: 'Opera' },
   { re: /vivaldi/i, app: 'Vivaldi' },
@@ -719,7 +820,7 @@ function updateMediaSource() {
   const busy = document.activeElement === slider || (Date.now() - _mediaVolTouch < 1500);
   if (slider && !busy) {
     slider.value = session.volume;
-    slider.style.background = (typeof appMixSliderBg === 'function') ? appMixSliderBg(session.volume) : '';
+    slider.style.setProperty('--fill', session.volume + '%');
     if (val) val.textContent = session.volume + '%';
   }
   wrap.classList.toggle('muted', !!session.muted);
@@ -737,7 +838,7 @@ function wireMediaVolume() {
     _mediaVolTouch = Date.now();
     const val = $('media-vol-val');
     if (val) val.textContent = level + '%';
-    slider.style.background = (typeof appMixSliderBg === 'function') ? appMixSliderBg(level) : '';
+    slider.style.setProperty('--fill', level + '%');
     const wrap = $('media-volume');
     if (wrap) wrap.classList.remove('muted');
     if (!_mediaVolSession) return;
@@ -773,6 +874,8 @@ async function mediaAction(action) {
         const pi = mf(root, 'play-icon'); if (pi) pi.style.display = playing ? '' : 'none';
         const pa = mf(root, 'pause-icon'); if (pa) pa.style.display = playing ? 'none' : '';
       });
+      setSeekBase(seekPosition());
+      _seek.playing = !playing;
       mediaData.playbackStatus = playing ? 'Paused' : 'Playing';
       updateCalendarMiniPlayer();
       syncLockMediaPlaybackIcon(!playing);

@@ -97,7 +97,7 @@ function applyNetworkInto(root, data) {
   const set = (name, text) => { const el = sf(root, name); if (el) el.textContent = text; };
   set('net-circle-pri-down', '↓ ' + dn.value + ' ' + dn.unit);
   set('net-circle-pri-up', '↑ ' + up.value + ' ' + up.unit);
-  set('net-circle-name', data.iface || 'Rete');
+  set('net-circle-name', data.iface || 'Network');
 }
 
 function applyNetwork(data) {

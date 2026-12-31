@@ -1224,7 +1224,7 @@ function _ensureMediaHost() {
   return proc;
 }
 
-function runMediaHostRequest(action, timeout = 8000) {
+function runMediaHostRequest(action, timeout = 8000, extra = null) {
   return new Promise((resolve, reject) => {
     const proc = _ensureMediaHost();
     if (!proc) { reject(new Error('media host unavailable')); return; }
@@ -1235,7 +1235,7 @@ function runMediaHostRequest(action, timeout = 8000) {
     }, timeout);
     _mediaHost.pending.set(id, { resolve, reject, timer });
     try {
-      proc.stdin.write(JSON.stringify({ id, action, preferredSource: mediaPreferredSource || '' }) + '\n');
+      proc.stdin.write(JSON.stringify({ id, action, preferredSource: mediaPreferredSource || '', ...extra }) + '\n');
     } catch (e) {
       clearTimeout(timer);
       _mediaHost.pending.delete(id);
@@ -3020,6 +3020,20 @@ function getMediaFallback(error) {
         resolve({ active: false, app: '', source: '', title: '', artist: '', album: '', playbackStatus: 'Unavailable', thumbnail: null, position: 0, duration: 0, error });
       });
     });
+}
+
+// Move the player shown on the tile to `position` seconds.
+async function seekMedia(position, source) {
+  const preferredSource = String(source || mediaPreferredSource || '').slice(0, 240);
+  let data;
+  try {
+    data = parseJsonOutput(await runMediaHostRequest('seek', 5000, { preferredSource, position }));
+  } catch {
+    data = await runPowerShellScript(MEDIA_SCRIPT,
+      ['-Action', 'seek', '-Position', String(position), ...(preferredSource ? ['-PreferredSource', preferredSource] : [])], 5000);
+  }
+  mediaCache.updatedAt = 0;
+  return data;
 }
 
 async function mediaAction(action) {
@@ -9304,6 +9318,15 @@ const server = http.createServer(async (req, res) => {
   } else if (reqPath === '/media/previous' && (req.method === 'POST' || req.method === 'GET')) {
     try   { json(await mediaAction('previous')); }
     catch (e) { err500(e.message); }
+
+  } else if (reqPath === '/media/seek' && req.method === 'POST') {
+    try {
+      const body = JSON.parse(await readBody(req) || '{}');
+      if (typeof body.position !== 'number' || !Number.isFinite(body.position) || body.position < 0) {
+        res.writeHead(400); res.end('Invalid position'); return;
+      }
+      json(await seekMedia(body.position, body.source));
+    } catch (e) { err500(e.message); }
 
   } else if (reqPath === '/windows' && req.method === 'GET') {
     try   { json(await runWindowsTool(['list'], 12000)); }

@@ -28,7 +28,9 @@ function Add-CpuTempCandidate {
 }
 
 function Get-LibreHardwareMonitorDll {
-  $candidates = @()
+  # A copy kept beside the server wins: it does not depend on how (or whether)
+  # LibreHardwareMonitor was installed. The folder is git-ignored.
+  $candidates = @(Join-Path $PSScriptRoot 'sensors\LibreHardwareMonitorLib.dll')
 
   try {
     $command = Get-Command LibreHardwareMonitor.exe -ErrorAction SilentlyContinue

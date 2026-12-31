@@ -667,3 +667,127 @@
 @media (prefers-reduced-motion: reduce) {
   .msp-ctl, .msp-item-go, .msp-range::-webkit-slider-thumb { transition: none; }
 }
+
+/* ── Touch layout ──────────────────────────────────────────────
+   Laid out from the tile's own size rather than the window's: on a 1920x480 strip
+   the tiles are far shorter than the window rules above assume. The default suits
+   a small, roughly square tile: cover beside the text, then a full-width scrubber
+   and full-width buttons. Wide tiles move the cover to the side. */
+.media-panel { container: mediatile / size; }
+.media-pane-play:not([hidden]) {
+  --gap: 10px;
+  --seek-h: 50px;
+  --btn-h: 60px;
+  --extra: 0px;   /* height taken by optional rows, so the cover gives way to them */
+  --art: clamp(60px, calc(100cqh - var(--seek-h) - var(--btn-h) - var(--extra) - 2 * var(--gap)), 40cqw);
+  height: 100%;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto auto auto auto;
+  grid-template-areas: "art info" "seek seek" "msp msp" "actions actions" "vol vol";
+  gap: 0;
+  align-items: center;
+}
+.media-content { display: contents; }
+.media-pane-play .media-art { grid-area: art; width: var(--art); max-width: none; margin-right: 14px; }
+.media-info { grid-area: info; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.media-app-row { flex-wrap: nowrap; min-width: 0; }
+.media-app-row .app-pill { min-width: 0; }
+.media-app-row .app-pill > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.media-source-picker .cs-trigger { height: 36px; min-width: 0; }
+.media-info .media-title { font-size: clamp(17px, 5.6cqw, 30px); }
+.media-info .media-artist { font-size: clamp(13px, 3.7cqw, 18px); }
+
+/* Scrubber: a thin bar inside a finger-sized strip. */
+.media-seek { grid-area: seek; display: grid; grid-template-columns: 1fr 1fr; margin-top: var(--gap); height: var(--seek-h); }
+.media-seek[hidden] { display: none; }
+.media-seek-range { grid-column: 1 / -1; }
+.media-seek-range,
+.msp-range,
+.media-vol-slider {
+  -webkit-appearance: none; appearance: none;
+  width: 100%; height: 36px; margin: 0; background: transparent !important;
+  cursor: pointer; outline: none; touch-action: none;
+}
+.media-seek-range::-webkit-slider-runnable-track,
+.media-vol-slider::-webkit-slider-runnable-track {
+  height: 8px; border-radius: 999px;
+  background: linear-gradient(to right, var(--accent) 0 var(--fill, 0%), rgba(255,255,255,0.22) var(--fill, 0%) 100%);
+}
+.media-vol-slider { --fill: 100%; }
+.media-seek-range::-webkit-slider-thumb,
+.msp-range::-webkit-slider-thumb,
+.media-vol-slider::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none;
+  width: 22px; height: 22px; margin-top: -7px; border-radius: 50%;
+  background: #fff; box-shadow: 0 1px 6px rgba(0,0,0,0.55); opacity: 1;
+}
+.msp-range::-webkit-slider-runnable-track { height: 8px; }
+.media-seek-range:active::-webkit-slider-thumb { transform: scale(1.2); }
+/* The player does not accept seeking: still a progress bar, just not a handle. */
+.media-seek-range:disabled { cursor: default; }
+.media-seek-range:disabled::-webkit-slider-thumb { opacity: 0; }
+.media-seek-range:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--accent); outline-offset: 2px; }
+.media-seek-time { font-size: 13px; line-height: 14px; font-weight: 800; color: #d6dfdb; font-variant-numeric: tabular-nums; text-shadow: 0 1px 6px rgba(0,0,0,0.6); }
+.media-seek-time:last-child { text-align: right; }
+
+/* Transport: the buttons share the whole width. */
+.media-pane-play .media-actions { grid-area: actions; gap: 8px; margin-top: var(--gap); }
+.media-pane-play .control-btn { flex: 1 1 0; min-width: 0; width: auto; height: var(--btn-h); border-radius: 18px; touch-action: manipulation; }
+.media-pane-play .control-btn.primary { flex-grow: 1.5; width: auto; height: var(--btn-h); }
+.media-pane-play .control-btn svg { width: 26px; height: 26px; }
+.media-pane-play .control-btn.primary svg { width: 32px; height: 32px; }
+.media-pane-play .media-vol-btn { flex-grow: 0.8; }
+.media-vol-btn.active { color: var(--accent); border-color: rgba(var(--accent-rgb), 0.5); }
+.media-pane-play:has(.media-volume[hidden]) .media-vol-btn { display: none; }
+
+/* Volume swaps in for the scrubber on short tiles. */
+.media-pane-play .media-volume { grid-area: seek; max-width: none; height: var(--seek-h); margin-top: var(--gap); display: none; }
+.media-panel.vol-open .media-volume:not([hidden]) { display: flex; }
+.media-panel.vol-open:has(.media-volume:not([hidden])) :is(.media-seek, .msp) { display: none; }
+.media-vol-mute { width: 44px; height: 44px; }
+.media-vol-mute svg { width: 20px; height: 20px; }
+.media-vol-val { font-size: 14px; }
+
+/* Spotify strip: it brings its own scrubber, so the general one steps aside. */
+.media-pane-play .msp { grid-area: msp; max-width: none; gap: 4px; margin-top: var(--gap); }
+.media-pane-play:has(.msp:not([hidden])) { --extra: 40px; }
+.media-pane-play:has(.msp:not([hidden])) .media-seek { display: none; }
+.msp-ctl { width: 44px; height: 44px; }
+.msp-ctl svg { width: 20px; height: 20px; }
+.msp-pill { height: 44px; }
+.msp-item { min-height: 48px; }
+.msp-sheet-close { width: 44px; height: 44px; }
+
+/* Room for a permanent volume row. */
+@container mediatile (min-height: 360px) {
+  .media-pane-play:not([hidden]) { --btn-h: 68px; }
+  .media-pane-play:has(.media-volume:not([hidden])) { --extra: 60px; }
+  .media-pane-play:has(.msp:not([hidden])) { --extra: 100px; }
+  .media-pane-play .media-volume:not([hidden]) { grid-area: vol; display: flex; }
+  .media-panel.vol-open:has(.media-volume:not([hidden])) .media-seek:not([hidden]) { display: grid; }
+  .media-panel.vol-open:has(.media-volume:not([hidden])) .msp:not([hidden]) { display: flex; }
+  .media-pane-play:has(.msp:not([hidden])) .media-seek:not([hidden]) { display: none !important; }
+  .media-pane-play .media-vol-btn { display: none; }
+}
+
+/* Wide and short: full-height cover, everything else beside it. */
+@container mediatile (min-aspect-ratio: 19/10) {
+  .media-pane-play:not([hidden]) {
+    --art: min(100cqh, 40cqw);
+    grid-template-areas: "art info" "art seek" "art msp" "art actions" "art vol";
+  }
+  .media-pane-play .media-art { margin-right: 20px; }
+  .media-info .media-title { font-size: clamp(17px, 11cqh, 34px); }
+  .media-info .media-artist { font-size: clamp(13px, 7cqh, 20px); }
+}
+@container mediatile (max-height: 200px) {
+  .media-pane-play:not([hidden]) { --gap: 6px; --btn-h: 48px; }
+  .media-info .media-title { -webkit-line-clamp: 1; line-clamp: 1; }
+  .media-info .media-app-row { display: none; }
+}
+
+/* A finger leaves :hover stuck on the last thing it touched. */
+@media (hover: none) {
+  .control-btn:hover { background: rgba(15,20,19,0.55); border-color: rgba(255,255,255,0.12); }
+  .control-btn.primary:hover { background: #f1f5f3; }
+}

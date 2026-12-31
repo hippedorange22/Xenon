@@ -78,11 +78,12 @@ internal static class Program
                 id = ReadId(root);
                 var action = ReadString(root, "action");
                 var preferredSource = ReadString(root, "preferredSource");
+                var position = ReadNumber(root, "position");
                 // SMTC misbehaves when called from this (console main) thread:
                 // with the manager already cached, a synchronous call from here
                 // returns zero sessions. Threadpool threads work reliably, so
                 // every request is pushed onto one.
-                var result = await Task.Run(() => media.HandleRequestAsync(action, preferredSource));
+                var result = await Task.Run(() => media.HandleRequestAsync(action, preferredSource, position));
                 WriteFrame(new Dictionary<string, object?>
                 {
                     ["id"] = id,
@@ -128,6 +129,11 @@ internal static class Program
             JsonValueKind.String => el.GetString(),
             _ => null,
         };
+    }
+
+    private static double ReadNumber(JsonElement root, string name)
+    {
+        return root.TryGetProperty(name, out var el) && el.ValueKind == JsonValueKind.Number && el.TryGetDouble(out var n) ? n : -1;
     }
 
     private static string ReadString(JsonElement root, string name)
