@@ -7,8 +7,10 @@
 (function (root) {
   const PARTS = [
     { from: 0, to: 5, fade: 210, gap: 150 },     // kick and bass
-    { from: 6, to: 15, fade: 150, gap: 110 },    // voice, snare, chords
-    { from: 15, to: 24, fade: 100, gap: 80 },    // hats and air
+    { from: 5, to: 10, fade: 170, gap: 120 },    // chords and low voice
+    { from: 10, to: 15, fade: 150, gap: 110 },   // voice and snare
+    { from: 15, to: 20, fade: 120, gap: 90 },    // edge of the voice, cymbals
+    { from: 20, to: 24, fade: 100, gap: 80 },    // hats and air
   ];
 
   function createBeat() {

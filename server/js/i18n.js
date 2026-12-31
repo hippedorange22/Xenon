@@ -1780,7 +1780,7 @@ const i18n = {
     net_usage_month: 'Month',
     ytm_hide_panel: 'Hide panel',
     settings_viz: 'Music Background Visualizer',
-    settings_viz_hint: 'a line of light in the song\'s colours, around the tiles',
+    settings_viz_hint: 'light in the song\'s colours, climbing around the tiles',
     settings_viz_note: 'Moves with whatever sound the PC is playing, while music is on. Pauses during games and in performance mode.',
     settings_systile: 'System tile',
     settings_systile_hint: 'what the tile shows',

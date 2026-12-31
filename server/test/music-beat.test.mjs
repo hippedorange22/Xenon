@@ -35,7 +35,7 @@ test('the glow is full at the hit and gone before the next one', () => {
 
 test('silence keeps it dark', () => {
   const b = createBeat();
-  for (let t = 0; t < 2000; t += 20) assert.deepEqual(b.push(new Array(24).fill(0), t), [0, 0, 0]);
+  for (let t = 0; t < 2000; t += 20) assert.deepEqual(b.push(new Array(24).fill(0), t), [0, 0, 0, 0, 0]);
   assert.equal(b.pulse(0, 2000), 0);
 });
 
