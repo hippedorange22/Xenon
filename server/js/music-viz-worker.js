@@ -67,9 +67,9 @@ function drawOutline() {
   const box = ([x, y, w, h, r], grow) => { line.beginPath(); line.roundRect(x - grow, y - grow, w + grow * 2, h + grow * 2, r + grow); };
   line.strokeStyle = '#fff'; line.shadowColor = '#fff';
   for (const tile of tiles) {
-    box(tile, 0.75);
-    line.lineWidth = 3; line.globalAlpha = 0.75; line.shadowBlur = 16; line.stroke();
-    line.lineWidth = 1.5; line.globalAlpha = 1; line.shadowBlur = 0; line.stroke();
+    box(tile, 1);
+    line.lineWidth = 4; line.globalAlpha = 0.9; line.shadowBlur = 20; line.stroke();
+    line.lineWidth = 2; line.globalAlpha = 1; line.shadowBlur = 0; line.stroke();
   }
   // Nothing is ever drawn behind a tile's contents, however see-through the theme is.
   line.globalCompositeOperation = 'destination-out'; line.globalAlpha = 1; line.fillStyle = '#000';
@@ -86,8 +86,8 @@ function draw(t) {
     if (p.glow < 0.01) continue;
     const x = W * (p.x + 0.06 * Math.sin(t * p.pace + p.phase));
     const y = H * (0.5 + 0.5 * Math.sin(t * p.pace * 1.7 + p.phase * 2));
-    const r = W * (0.10 + 0.11 * p.glow), g = light.createRadialGradient(x, y, 0, x, y, r);
-    const a = Math.min(1, p.glow * 2.6);
+    const r = W * (0.115 + 0.125 * p.glow), g = light.createRadialGradient(x, y, 0, x, y, r);
+    const a = Math.min(1, p.glow * 3.4);
     g.addColorStop(0, rgba(colours[p.c], a));
     g.addColorStop(0.4, rgba(colours[p.c], 0.62 * a));
     g.addColorStop(1, rgba(colours[p.c], 0));
