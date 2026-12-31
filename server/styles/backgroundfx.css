@@ -375,6 +375,9 @@ body.viz-on .deck-panel { background: none; }
 body.viz-on .deck-device:is(.deck-root[data-plate] *, .deck-device) { background: rgba(14, 16, 20, 0.46); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07); }
 body.viz-on .deck-well { background: rgba(5, 6, 10, 0.3); box-shadow: inset 0 1px 8px rgba(0, 0, 0, 0.35); }
 body.viz-on .stat-box-circle { background: rgba(18, 22, 25, 0.42); }
+/* The clock is in the same colour as the waves, so it gets a lighter shade and a darker tile. */
+body.viz-on .digitalclock-panel { background: rgba(9, 11, 13, 0.72); }
+body.viz-on :is(.dclock-hour, .dclock-colon, .dclock-min, .dclock-ampm, .dclock-date) { color: color-mix(in srgb, var(--accent) 55%, #fff) !important; opacity: 1; }
 body.viz-on .ytm-wrap { background: none; }
 body.viz-on .ytm-bg { opacity: 0.5; }
 :root[data-appearance="light"] body.viz-on .panel:not(.deck-panel) { background: rgba(255, 255, 255, 0.72); }
