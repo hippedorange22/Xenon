@@ -2890,7 +2890,7 @@ async function getDataUsage() {
   if (Date.now() < _dataUsage.next) return _dataUsage.days;
   if (!_dataUsage.pending) {
     _dataUsage.pending = runPowerShellScript(DATA_USAGE_SCRIPT, [], 20000)
-      .then(days => {
+      .then(({ days }) => {
         if (!Array.isArray(days)) throw new Error('unexpected data usage reply');
         _dataUsage.days = days;
         _dataUsage.next = Date.now() + DATA_USAGE_TTL_MS;

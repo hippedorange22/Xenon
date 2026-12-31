@@ -45,4 +45,5 @@ foreach ($job in $jobs) {
 $out = for ($i = 0; $i -lt $Days; $i++) {
   [pscustomobject]@{ date = $from.AddDays($i).ToString('yyyy-MM-dd'); rx = $rx[$i]; tx = $tx[$i] }
 }
-ConvertTo-Json @($out) -Compress
+# server.js reads objects, not bare lists.
+ConvertTo-Json @{ days = @($out) } -Compress
