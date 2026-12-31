@@ -50,8 +50,9 @@
          0.5.2 = media position interpolated from the SMTC LastUpdatedTime stamp;
          0.5.3 = media "seek" action + canSeek in the info payload;
          0.5.4 = album art is re-read when a player swaps the cover late;
-         0.6.0 = audio-serve (band levels for the background visualizer). -->
-    <Version>0.6.0</Version>
+         0.6.0 = audio-serve (band levels for the background visualizer);
+         0.6.1 = levels twice as often, so the light keeps up with the beat. -->
+    <Version>0.6.1</Version>
     <Description>Xenon Helper — native companion process for the Xenon dashboard server</Description>
   </PropertyGroup>
 

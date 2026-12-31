@@ -5,7 +5,7 @@ namespace XenonHelper;
 // Loudness per frequency band of whatever the PC is playing, for the dashboard's
 // background visualizer. WASAPI loopback on the default output, 24 kHz mono.
 //
-// Output, one line per frame while there is sound (about 30 a second):
+// Output, one line per frame while there is sound (about 45 a second):
 //   48 hex digits = 24 bands, low to high, 00 (silent) to FF
 // and a single line of zeros when the sound stops. Only these levels leave the
 // process: the samples stay in one small ring buffer that is constantly overwritten.
@@ -13,7 +13,7 @@ namespace XenonHelper;
 // COM is called through raw vtables because trimmed builds have no built-in COM interop.
 internal static unsafe class AudioHost
 {
-    private const int Rate = 24000, Size = 1024, Bands = 24, FrameMs = 33;
+    private const int Rate = 24000, Size = 1024, Bands = 24, FrameMs = 20;
     private static readonly Guid ClsidEnumerator = new("BCDE0395-E52F-467C-8E3D-C4579291692E");
     private static readonly Guid IidEnumerator = new("A95664D2-9614-4F35-A746-DE8DB63617E6");
     private static readonly Guid IidAudioClient = new("1CB9AD4C-DBFA-4C32-B178-C2F568A703B2");
@@ -21,6 +21,8 @@ internal static unsafe class AudioHost
 
     [DllImport("ole32.dll")] private static extern int CoInitializeEx(void* reserved, uint mode);
     [DllImport("ole32.dll")] private static extern int CoCreateInstance(Guid* cls, void* outer, uint ctx, Guid* iid, void** obj);
+
+    [DllImport("winmm.dll")] private static extern uint timeBeginPeriod(uint ms);
 
     [StructLayout(LayoutKind.Sequential, Pack = 1)]
     private struct WaveFormat { public ushort Tag, Channels; public uint Rate, BytesPerSec; public ushort Align, Bits, Extra; }
@@ -41,6 +43,7 @@ internal static unsafe class AudioHost
         new Thread(() => { try { while (Console.In.ReadLine() != null) { } } catch { } _stop = true; })
         { IsBackground = true, Name = "stdin-watch" }.Start();
 
+        _ = timeBeginPeriod(1);      // without it a 20 ms wait takes 31: the light would trail the beat
         _ = CoInitializeEx(null, 0);
         void* en = null;
         Guid cls = ClsidEnumerator, iid = IidEnumerator;
@@ -130,7 +133,7 @@ internal static unsafe class AudioHost
                     Console.Out.Flush();
                 }
                 wasSilent = silent;
-                if (++ticks % 60 == 0)
+                if (++ticks % 90 == 0)
                 {
                     void* now = DefaultDevice(en);
                     try { if (IdOf(now) != id) return; } finally { Release(ref now); }

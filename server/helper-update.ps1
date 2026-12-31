@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Stop'
 
 # THE required helper version. Bump this whenever a helper stdio protocol or behaviour
 # changes together with helper/XenonHelper.csproj <Version>.
-$minVersion = [Version]'0.6.0'
+$minVersion = [Version]'0.6.1'
 
 if (-not $HelperDir) { $HelperDir = Join-Path $PSScriptRoot 'helper' }
 $exe = Join-Path $HelperDir 'xenon-helper.exe'

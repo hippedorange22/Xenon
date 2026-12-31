@@ -1,102 +1,105 @@
 'use strict';
 
 // Draws the music light off the main thread: a fine line of light around each tile with
-// a tight glow outside it. A few soft pools of light, one per part of the sound, drift
-// behind that line, so what you see is light running along the edges. The outline is
-// drawn once per layout; a frame is the pools, one stretch and one mask.
+// a glow outside it. Bass hits light every edge at once and swell the glow; voices and
+// treble light their own stretches. Hits come from music-beat.js and show on the very
+// next screen frame. The outlines are drawn once per layout.
 
-const FRAME_MS = 1000 / 20;
-const BANDS = 24;
+importScripts('music-beat.js');
+
+const BANDS = 24, MIN_FRAME_MS = 15;
 const field = new OffscreenCanvas(120, 30), light = field.getContext('2d');
-const outline = new OffscreenCanvas(1, 1), line = outline.getContext('2d');
-let tiles = [];
-let canvas, ctx, source = null, raf = 0, last = 0, running = false, quietSince = 0;
-const target = new Float32Array(BANDS);
-// Each pool follows its own part of the sound: bass in the middle, treble at the ends.
+const fine = new OffscreenCanvas(1, 1), wide = new OffscreenCanvas(1, 1);
+const levels = new Float32Array(BANDS);
+const beat = createBeat();
+// Stretches of light: which part of the sound (0 bass, 1 middle, 2 treble) and colour.
 const POOLS = [
-  { x: 0.03, from: 16, to: 24, c: 2, pace: 0.21 },
-  { x: 0.24, from: 6, to: 11, c: 1, pace: 0.16 },
-  { x: 0.54, from: 0, to: 5, c: 0, pace: 0.12 },
-  { x: 0.82, from: 9, to: 15, c: 1, pace: 0.18 },
-  { x: 0.98, from: 4, to: 9, c: 2, pace: 0.14 },
-].map((p, i) => ({ ...p, phase: i * 1.9, average: 0, glow: 0 }));
+  { x: 0.03, part: 2, c: 2 }, { x: 0.24, part: 1, c: 1 }, { x: 0.54, part: 0, c: 0 },
+  { x: 0.80, part: 1, c: 1 }, { x: 0.98, part: 2, c: 2 },
+].map((p, i) => ({ ...p, phase: i * 1.9 }));
+let tiles = [], canvas, ctx, source = null, raf = 0, last = 0, travel = 0, running = false, darkSince = 0;
 let colours = [[30, 215, 96], [30, 160, 215], [120, 215, 30]], goal = colours.map(c => c.slice());
 
 function connect() {
   source = new EventSource('/audio/levels');
   source.onmessage = (e) => {
-    for (let i = 0; i < BANDS; i++) target[i] = parseInt(e.data.substr(i * 2, 2), 16) / 255;
+    for (let i = 0; i < BANDS; i++) levels[i] = parseInt(e.data.substr(i * 2, 2), 16) / 255;
+    beat.push(levels, performance.now());
     wake();
   };
   source.onerror = () => {
     if (source && source.readyState === EventSource.CLOSED) { disconnect(); postMessage('unavailable'); }
   };
 }
-function disconnect() { if (source) { source.close(); source = null; } target.fill(0); }
+function disconnect() {
+  if (source) { source.close(); source = null; }
+  beat.push(levels.fill(0), performance.now());
+}
 function wake() { if (!raf && canvas) raf = requestAnimationFrame(frame); }
 
-function frame(now) {
-  raf = requestAnimationFrame(frame);
-  if (now - last < FRAME_MS - 4) return;
-  const k = Math.min(3, (now - last) / FRAME_MS || 1);
+// One screen frame per new reading. After the sound stops it runs on until dark.
+function frame() {
+  raf = 0;
+  const now = performance.now(), dt = Math.min(100, now - last);
+  if (dt < MIN_FRAME_MS) return wake();
   last = now;
-  let moving = 0;
-  for (const p of POOLS) {
-    let v = 0;
-    for (let i = p.from; i < p.to; i++) v += target[i] / (p.to - p.from);
-    p.average += (v - p.average) * 0.04 * k;
-    // Mostly the beat (louder than a moment ago), with a little of the overall loudness.
-    const want = Math.max(0, Math.min(1, v * 0.42 + (v - p.average) * 1.5));
-    p.glow += (want - p.glow) * Math.min(1, (want > p.glow ? 0.42 : 0.10) * k);
-    moving = Math.max(moving, p.glow);
-  }
-  for (let c = 0; c < 3; c++) for (let j = 0; j < 3; j++) colours[c][j] += (goal[c][j] - colours[c][j]) * 0.07 * k;
-  // Silence: once everything has sunk, stop drawing until sound arrives again.
-  if (moving < 0.012) { if (!quietSince) quietSince = now; } else quietSince = 0;
-  draw(now / 1000);
-  if (quietSince && now - quietSince > 800) {
-    cancelAnimationFrame(raf); raf = 0; quietSince = 0;
-    if (!running) ctx.clearRect(0, 0, canvas.width, canvas.height);
-  }
+  for (let c = 0; c < 3; c++) for (let j = 0; j < 3; j++) colours[c][j] += (goal[c][j] - colours[c][j]) * Math.min(1, dt / 500);
+  const lit = draw(now, dt);
+  darkSince = lit > 0.01 ? 0 : darkSince || now;
+  if (!darkSince) wakeLater();
 }
+let later = 0;
+function wakeLater() { clearTimeout(later); later = setTimeout(wake, 60); }
 
 // tiles: [x, y, width, height, radius] in screen pixels
-function drawOutline() {
+function drawOutlines() {
   if (!canvas) return;
-  outline.width = canvas.width; outline.height = canvas.height;
-  const box = ([x, y, w, h, r], grow) => { line.beginPath(); line.roundRect(x - grow, y - grow, w + grow * 2, h + grow * 2, r + grow); };
-  line.strokeStyle = '#fff'; line.shadowColor = '#fff';
-  for (const tile of tiles) {
-    box(tile, 1);
-    line.lineWidth = 4; line.globalAlpha = 0.9; line.shadowBlur = 20; line.stroke();
-    line.lineWidth = 2; line.globalAlpha = 1; line.shadowBlur = 0; line.stroke();
+  for (const [target, glow, width] of [[fine, 18, 3.5], [wide, 34, 7]]) {
+    target.width = canvas.width; target.height = canvas.height;
+    const line = target.getContext('2d');
+    const box = ([x, y, w, h, r], grow) => { line.beginPath(); line.roundRect(x - grow, y - grow, w + grow * 2, h + grow * 2, r + grow); };
+    line.strokeStyle = line.shadowColor = '#fff';
+    for (const tile of tiles) {
+      box(tile, 1);
+      line.lineWidth = width; line.globalAlpha = 0.85; line.shadowBlur = glow; line.stroke();
+      line.lineWidth = 2; line.globalAlpha = 1; line.shadowBlur = 0; line.stroke();
+    }
+    // Nothing is ever drawn behind a tile's contents, however see-through the theme is.
+    line.globalCompositeOperation = 'destination-out'; line.fillStyle = '#000';
+    for (const tile of tiles) { box(tile, 0); line.fill(); }
   }
-  // Nothing is ever drawn behind a tile's contents, however see-through the theme is.
-  line.globalCompositeOperation = 'destination-out'; line.globalAlpha = 1; line.fillStyle = '#000';
-  for (const tile of tiles) { box(tile, 0); line.fill(); }
-  line.globalCompositeOperation = 'source-over';
 }
 
-function draw(t) {
+function draw(now, dt) {
   const W = field.width, H = field.height;
+  const kick = beat.pulse(0, now);
+  // Light moves along the edges on the hits and almost rests between them.
+  travel += dt / 1000 * (0.12 + 1.5 * kick);
   light.globalCompositeOperation = 'source-over';
   light.clearRect(0, 0, W, H);
   light.globalCompositeOperation = 'lighter';
+  const wash = Math.min(1, 0.10 * beat.loud(0) + 0.62 * kick);
+  light.fillStyle = rgba(colours[0], wash); light.fillRect(0, 0, W, H);
+  let lit = wash;
   for (const p of POOLS) {
-    if (p.glow < 0.01) continue;
-    const x = W * (p.x + 0.06 * Math.sin(t * p.pace + p.phase));
-    const y = H * (0.5 + 0.5 * Math.sin(t * p.pace * 1.7 + p.phase * 2));
-    const r = W * (0.115 + 0.125 * p.glow), g = light.createRadialGradient(x, y, 0, x, y, r);
-    const a = Math.min(1, p.glow * 3.4);
+    const pulse = beat.pulse(p.part, now), a = Math.min(1, 0.26 * beat.loud(p.part) + 0.95 * pulse);
+    lit = Math.max(lit, a);
+    if (a < 0.01) continue;
+    const x = W * (p.x + 0.07 * Math.sin(travel * 0.6 + p.phase));
+    const y = H * (0.5 + 0.5 * Math.sin(travel + p.phase * 2));
+    const r = W * (0.13 + 0.09 * pulse), g = light.createRadialGradient(x, y, 0, x, y, r);
     g.addColorStop(0, rgba(colours[p.c], a));
-    g.addColorStop(0.4, rgba(colours[p.c], 0.62 * a));
+    g.addColorStop(0.45, rgba(colours[p.c], 0.6 * a));
     g.addColorStop(1, rgba(colours[p.c], 0));
     light.fillStyle = g; light.fillRect(x - r, 0, r * 2, H);
   }
   ctx.globalCompositeOperation = 'copy';
+  ctx.drawImage(fine, 0, 0);
+  ctx.globalCompositeOperation = 'source-over';
+  if (kick > 0.02) { ctx.globalAlpha = Math.min(1, kick); ctx.drawImage(wide, 0, 0); ctx.globalAlpha = 1; }
+  ctx.globalCompositeOperation = 'source-in';
   ctx.drawImage(field, 0, 0, canvas.width, canvas.height);
-  ctx.globalCompositeOperation = 'destination-in';
-  ctx.drawImage(outline, 0, 0);
+  return lit;
 }
 const rgba = (c, a) => 'rgba(' + (c[0] | 0) + ',' + (c[1] | 0) + ',' + (c[2] | 0) + ',' + a.toFixed(3) + ')';
 
@@ -107,7 +110,7 @@ onmessage = ({ data }) => {
   if (data.canvas) { canvas = data.canvas; ctx = canvas.getContext('2d'); }
   if (data.size) { canvas.width = data.size[0]; canvas.height = data.size[1]; }
   if (data.tiles) tiles = data.tiles;
-  if (data.size || data.tiles) drawOutline();
+  if (data.size || data.tiles) drawOutlines();
   if (data.colours) goal = data.colours.map(bright);
   if ('run' in data && data.run !== running) {
     running = data.run;
