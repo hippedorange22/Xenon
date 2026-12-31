@@ -38,3 +38,15 @@ test('silence keeps it dark', () => {
   for (let t = 0; t < 2000; t += 20) assert.deepEqual(b.push(new Array(24).fill(0), t), [0, 0, 0]);
   assert.equal(b.pulse(0, 2000), 0);
 });
+
+test('the swell rises with the music, eases down after it and goes dark in silence', () => {
+  const b = createBeat();
+  const at = (level, from, to) => { for (let t = from; t < to; t += 20) b.push(new Array(24).fill(level), t); return b.swell(0); };
+  at(0.4, 0, 3000);
+  const up = at(0.8, 3000, 3160);
+  assert.ok(up > 0.75, 'up within 160 ms: ' + up);
+  const easing = at(0.4, 3160, 3280);
+  assert.ok(easing < up && easing > 0.35, 'still easing: ' + easing);
+  assert.ok(at(0.4, 3280, 4400) < 0.3);
+  assert.ok(at(0, 4400, 6000) < 0.01);
+});

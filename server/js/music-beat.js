@@ -1,7 +1,8 @@
 'use strict';
 
-// Finds the hits in a stream of band levels: a sudden rise in a part of the sound,
-// compared with how that part has been moving lately. Pure logic, no drawing, so it
+// Follows a stream of band levels in two ways. The swell is how loud each part of the
+// sound is within its own recent range, rising fast and easing down. A hit is a sudden
+// rise compared with how that part has been moving lately. Pure logic, no drawing, so it
 // can be tested. Used by music-viz-worker.js.
 (function (root) {
   const PARTS = [
@@ -11,7 +12,7 @@
   ];
 
   function createBeat() {
-    const parts = PARTS.map(p => ({ ...p, usual: 0.02, top: 0.08, hitAt: -1e9, hit: 0, loud: 0 }));
+    const parts = PARTS.map(p => ({ ...p, usual: 0.02, top: 0.08, hitAt: -1e9, hit: 0, floor: 1, ceil: 0, swell: 0 }));
     let prev = null, lastAt = 0;
 
     // levels: 24 numbers 0..1; now in ms. Returns, per part, whether a hit starts here.
@@ -25,7 +26,13 @@
           // Quiet bands jitter a lot, so a rise counts by how loud it ends up.
           if (prev) rise += Math.max(0, levels[i] - prev[i]) * levels[i] / n;
         }
-        p.loud = loud;
+        // The recent range closes in slowly, so quiet and loud songs both use all of it.
+        const slow = 1 - Math.exp(-dt / 6000);
+        p.floor = Math.min(loud, p.floor + (loud - p.floor) * slow);
+        p.ceil = Math.max(loud, p.ceil + (loud - p.ceil) * slow);
+        const place = Math.max(0, (loud - p.floor) / Math.max(0.14, p.ceil - p.floor));
+        const want = loud < 0.02 ? 0 : (0.2 + 0.8 * place) * Math.min(1, 0.35 + loud);
+        p.swell += (want - p.swell) * (1 - Math.exp(-dt / (want > p.swell ? 45 : 240)));
         const over = rise - p.usual * 1.5;
         const strength = Math.min(1, over / Math.max(0.03, p.top - p.usual * 1.5));
         p.usual += (rise - p.usual) * (1 - Math.exp(-dt / 900));
@@ -42,7 +49,7 @@
 
     // How strongly each part still glows from its last hit: full at once, then a fade.
     const pulse = (i, now) => parts[i].hit * Math.exp(-Math.max(0, now - parts[i].hitAt) / parts[i].fade);
-    return { push, pulse, loud: (i) => parts[i].loud };
+    return { push, pulse, swell: (i) => parts[i].swell };
   }
 
   root.createBeat = createBeat;

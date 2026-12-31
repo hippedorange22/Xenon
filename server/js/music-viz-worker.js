@@ -1,9 +1,9 @@
 'use strict';
 
 // Draws the music light off the main thread: a fine line of light around each tile with
-// a glow outside it. Bass hits light every edge at once and swell the glow; voices and
-// treble light their own stretches. Hits come from music-beat.js and show on the very
-// next screen frame. The outlines are drawn once per layout.
+// a glow outside it. The light rises and falls with the song: bass lifts every edge
+// together, voices and treble their own stretches, and a hit adds a small accent. The
+// numbers come from music-beat.js and show on the very next screen frame. The outlines are drawn once per layout.
 
 importScripts('music-beat.js');
 
@@ -54,15 +54,15 @@ function wakeLater() { clearTimeout(later); later = setTimeout(wake, 60); }
 // tiles: [x, y, width, height, radius] in screen pixels
 function drawOutlines() {
   if (!canvas) return;
-  for (const [target, glow, width] of [[fine, 18, 3.5], [wide, 34, 7]]) {
+  for (const [target, glow, width] of [[fine, 16, 3], [wide, 30, 6]]) {
     target.width = canvas.width; target.height = canvas.height;
     const line = target.getContext('2d');
     const box = ([x, y, w, h, r], grow) => { line.beginPath(); line.roundRect(x - grow, y - grow, w + grow * 2, h + grow * 2, r + grow); };
     line.strokeStyle = line.shadowColor = '#fff';
     for (const tile of tiles) {
-      box(tile, 1);
+      box(tile, 0.75);
       line.lineWidth = width; line.globalAlpha = 0.85; line.shadowBlur = glow; line.stroke();
-      line.lineWidth = 2; line.globalAlpha = 1; line.shadowBlur = 0; line.stroke();
+      line.lineWidth = 1.5; line.globalAlpha = 1; line.shadowBlur = 0; line.stroke();
     }
     // Nothing is ever drawn behind a tile's contents, however see-through the theme is.
     line.globalCompositeOperation = 'destination-out'; line.fillStyle = '#000';
@@ -72,22 +72,22 @@ function drawOutlines() {
 
 function draw(now, dt) {
   const W = field.width, H = field.height;
-  const kick = beat.pulse(0, now);
-  // Light moves along the edges on the hits and almost rests between them.
-  travel += dt / 1000 * (0.12 + 1.5 * kick);
+  const bass = beat.swell(0);
+  // Light moves along the edges while the song is up and almost rests when it is down.
+  travel += dt / 1000 * (0.1 + 0.6 * bass);
   light.globalCompositeOperation = 'source-over';
   light.clearRect(0, 0, W, H);
   light.globalCompositeOperation = 'lighter';
-  const wash = Math.min(1, 0.10 * beat.loud(0) + 0.62 * kick);
+  const wash = Math.min(1, 0.85 * Math.pow(bass, 1.4) + 0.12 * beat.pulse(0, now));
   light.fillStyle = rgba(colours[0], wash); light.fillRect(0, 0, W, H);
   let lit = wash;
   for (const p of POOLS) {
-    const pulse = beat.pulse(p.part, now), a = Math.min(1, 0.26 * beat.loud(p.part) + 0.95 * pulse);
+    const swell = beat.swell(p.part), a = Math.min(1, 1.1 * Math.pow(swell, 1.4) + 0.15 * beat.pulse(p.part, now));
     lit = Math.max(lit, a);
     if (a < 0.01) continue;
     const x = W * (p.x + 0.07 * Math.sin(travel * 0.6 + p.phase));
     const y = H * (0.5 + 0.5 * Math.sin(travel + p.phase * 2));
-    const r = W * (0.13 + 0.09 * pulse), g = light.createRadialGradient(x, y, 0, x, y, r);
+    const r = W * (0.13 + 0.08 * swell), g = light.createRadialGradient(x, y, 0, x, y, r);
     g.addColorStop(0, rgba(colours[p.c], a));
     g.addColorStop(0.45, rgba(colours[p.c], 0.6 * a));
     g.addColorStop(1, rgba(colours[p.c], 0));
@@ -96,7 +96,7 @@ function draw(now, dt) {
   ctx.globalCompositeOperation = 'copy';
   ctx.drawImage(fine, 0, 0);
   ctx.globalCompositeOperation = 'source-over';
-  if (kick > 0.02) { ctx.globalAlpha = Math.min(1, kick); ctx.drawImage(wide, 0, 0); ctx.globalAlpha = 1; }
+  if (bass > 0.02) { ctx.globalAlpha = Math.min(1, 1.1 * Math.pow(bass, 1.4)); ctx.drawImage(wide, 0, 0); ctx.globalAlpha = 1; }
   ctx.globalCompositeOperation = 'source-in';
   ctx.drawImage(field, 0, 0, canvas.width, canvas.height);
   return lit;
