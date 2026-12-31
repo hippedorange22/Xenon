@@ -207,6 +207,8 @@ const DEFAULT_HUB_SETTINGS = Object.freeze({
   },
   clockFormat: 'auto', // 'auto' | '12' | '24' — auto follows the UI language (en → 12h)
   weekStart: 'mon', // 'mon' | 'sun' — calendar first day of week
+  systemTopBar: false, // System tile: row of tabs and view buttons
+  systemDrives: false, // System tile: free space per drive
   swipeNavigation: true, // drag / finger-swipe to change dashboard page (touchscreen-friendly)
   swipeHomeGesture: true, // native app: swipe up from the bottom → Windows desktop (native-bridge.js)
   hideOnRdp: false, // native app: hide the kiosk during a Windows Remote Desktop session (opt-in; native-bridge.js)
@@ -1105,6 +1107,8 @@ function normalizeSettings(source) {
     topbarClock: normalizeTopbarClock(value.topbarClock),
     clockFormat: ['auto', '12', '24'].includes(value.clockFormat) ? value.clockFormat : DEFAULT_HUB_SETTINGS.clockFormat,
     weekStart: ['mon', 'sun'].includes(value.weekStart) ? value.weekStart : DEFAULT_HUB_SETTINGS.weekStart,
+    systemTopBar: value.systemTopBar === true,
+    systemDrives: value.systemDrives === true,
     swipeNavigation: value.swipeNavigation !== false,
     swipeHomeGesture: value.swipeHomeGesture !== false,
     hideOnRdp: value.hideOnRdp === true,
@@ -2804,6 +2808,7 @@ function applyThemeSurfaceTokens(root, retro) {
 }
 
 function applyHubSettings() {
+  syncSystemTileControls();
   hubSettings = normalizeSettings(hubSettings);
   // Restore the persisted language from server settings (covers browser-storage resets on PC restart)
   if (hubSettings.language && typeof setLang === 'function') setLang(hubSettings.language);
@@ -5548,6 +5553,38 @@ function syncAutoOpenBrowserControl() {
 // Reflects the checkbox and re-applies the gesture on the pager (native
 // horizontal scroll + JS drag-pan). Default on; disabling keeps dot/keyboard
 // navigation working.
+function syncSystemTileControls() {
+  const bar = hubSettings.systemTopBar === true, drives = hubSettings.systemDrives === true;
+  document.body.classList.toggle('sys-no-bar', !bar);
+  document.body.classList.toggle('sys-no-drives', !drives);
+  if ($('settings-system-bar')) $('settings-system-bar').checked = bar;
+  if ($('settings-system-drives')) $('settings-system-drives').checked = drives;
+  // Without the tabs there is no way back from Volume, Microphone or History.
+  if (!bar) {
+    if (typeof setSystemTab === 'function' && typeof currentSysTab !== 'undefined' && currentSysTab !== 'main') setSystemTab('main');
+    document.querySelectorAll('.system-block .sys-tab[data-systab="main"]:not(.active)').forEach(b => b.click());
+  }
+  syncSystemViewControls();
+}
+
+// Which of the two views the System tile draws. Kept per screen, like the buttons
+// in the tile's own bar.
+function syncSystemViewControls() {
+  document.querySelectorAll('.settings-system-view[data-system-view]').forEach(btn => {
+    const active = btn.dataset.systemView === sysMonitorView;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  });
+}
+
+function updateSystemTile(key, checked) {
+  if (key !== 'systemTopBar' && key !== 'systemDrives') return;
+  hubSettings = normalizeSettings({ ...hubSettings, [key]: checked === true });
+  saveHubSettings();
+  syncSystemTileControls();
+  setSettingsStatus('settings_saved', 'ok');
+}
+
 function syncSwipeNavigationControl() {
   const el = $('settings-swipe-nav');
   if (el) el.checked = hubSettings.swipeNavigation !== false;

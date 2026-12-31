@@ -62,6 +62,7 @@
 .deck-toast.visible { opacity: 1; transform: translate(-50%, 0); }
 .deck-root {
   display: flex; flex-direction: column; width: 100%; height: 100%;
+  container-type: size;
   /* Per-instance knobs (key footprint preset drives the cap scale + gap).
      --deck-gap MUST mirror KEY_GAPS in deck-model.js (7/10/13 by keysize):
      gridForSize counts how many caps fit using those same gaps, so changing
@@ -104,16 +105,17 @@
   background: radial-gradient(130% 70% at 50% -12%, rgba(255, 255, 255, .07), transparent 50%);
 }
 
-/* ── Faceplate header: profile name · page arrows · edit ──────────── */
+/* ── Control row under the keys: back · page buttons · edit ───────── */
 .deck-bar {
   position: relative; z-index: 1;
-  display: flex; align-items: center; gap: 8px; min-height: 22px;
+  display: flex; align-items: stretch; gap: 8px; flex: 0 0 auto;
+  height: clamp(40px, 12.5cqh, 56px);
   font-size: 12px; color: var(--text-dim, #aeb4c2);
 }
 .deck-bar .deck-back {
-  width: 26px; height: 26px; border-radius: 8px; border: 1px solid rgba(255,255,255,.1);
+  width: 60px; border-radius: 12px; border: 1px solid rgba(255,255,255,.1);
   background: linear-gradient(180deg, rgba(255,255,255,.1), rgba(255,255,255,.02));
-  color: inherit; cursor: pointer; font-size: 15px;
+  color: inherit; cursor: pointer; font-size: 26px;
   display: flex; align-items: center; justify-content: center;
   box-shadow: inset 0 1px 0 rgba(255,255,255,.14), 0 1px 2px rgba(0,0,0,.4);
   transition: transform .12s ease, filter .12s ease;
@@ -124,7 +126,7 @@
 /* Profile name styled as a device label, prefixed by a small power LED. */
 .deck-bar .deck-crumb {
   display: inline-flex; align-items: center; gap: 8px;
-  font-weight: 600; font-size: 11.5px; letter-spacing: .09em; text-transform: uppercase;
+  font-weight: 600; font-size: 13px; letter-spacing: .06em; text-transform: uppercase;
   color: var(--text, #e7e9ee);
 }
 .deck-bar .deck-crumb::before {
@@ -134,13 +136,13 @@
 }
 .deck-bar .deck-spacer { flex: 1; }
 .deck-bar .deck-edit {
-  width: 38px; height: 32px; border-radius: 8px; border: 1px solid rgba(255,255,255,.1); cursor: pointer;
+  width: 60px; flex: 0 0 auto; border-radius: 12px; border: 1px solid rgba(255,255,255,.1); cursor: pointer;
   background: linear-gradient(180deg, rgba(255,255,255,.1), rgba(255,255,255,.02)); color: var(--text-dim, #aeb4c2);
   display: flex; align-items: center; justify-content: center;
   box-shadow: inset 0 1px 0 rgba(255,255,255,.14), 0 1px 2px rgba(0,0,0,.4);
   transition: transform .12s ease, filter .12s ease, background .15s ease, color .15s ease;
 }
-.deck-bar .deck-edit svg { width: 14px; height: 14px; fill: currentColor; }
+.deck-bar .deck-edit svg { width: 22px; height: 22px; fill: currentColor; }
 .deck-bar .deck-edit:hover { filter: brightness(1.18); color: var(--text, #e7e9ee); }
 .deck-bar .deck-edit:active { transform: translateY(1px); }
 .deck-root.is-editing .deck-bar .deck-edit {
@@ -151,21 +153,21 @@
 
 /* ── Profile switcher: crumb-as-button + anchored popover ──────────── */
 .deck-bar .deck-crumb-btn {
-  gap: 7px; margin: -3px 0 -3px -4px; padding: 3px 7px 3px 4px;
-  background: none; border: 0; border-radius: 9px; cursor: pointer;
+  gap: 8px; padding: 0 14px;
+  background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.1); border-radius: 12px; cursor: pointer;
   -webkit-user-select: none; user-select: none;
   transition: background .15s ease;
 }
-.deck-bar .deck-crumb-btn:hover { background: rgba(255,255,255,.06); }
-.deck-bar .deck-crumb-btn.is-open { background: rgba(255,255,255,.09); }
-.deck-crumb-caret { font-size: 8px; opacity: .55; transition: transform .15s ease; }
+.deck-bar .deck-crumb-btn:hover { background: rgba(255,255,255,.1); }
+.deck-bar .deck-crumb-btn.is-open { background: rgba(255,255,255,.14); }
+.deck-crumb-caret { font-size: 11px; opacity: .55; transition: transform .15s ease; }
 .deck-crumb-btn.is-open .deck-crumb-caret { transform: rotate(180deg); }
 
 /* The popover is portaled to <body> (so the tile's overflow:hidden can't clip it)
    and positioned via JS; fixed + a high z-index keeps it above the dashboard. */
 .deck-pmenu {
   position: fixed; top: 0; left: 0; z-index: 80;
-  min-width: 184px; max-width: min(86vw, 280px); padding: 8px;
+  min-width: 220px; max-width: min(86vw, 340px); max-height: calc(100vh - 16px); box-sizing: border-box; overflow-y: auto; padding: 8px;
   border-radius: 14px;
   background: rgba(16, 19, 26, .97); border: 1px solid rgba(255, 255, 255, .1);
   box-shadow: 0 18px 44px rgba(0, 0, 0, .6), inset 0 1px 0 rgba(255, 255, 255, .06);
@@ -185,8 +187,8 @@
 .deck-pmenu-row.active { background: rgba(var(--accent-rgb, 43,108,255), .16); }
 .deck-pmenu-pick {
   flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px;
-  padding: 8px 10px; border: 0; border-radius: 10px; background: none; cursor: pointer;
-  color: var(--text, #e7e9ee); font-size: 12.5px; text-align: left;
+  min-height: 44px; padding: 8px 10px; border: 0; border-radius: 10px; background: none; cursor: pointer;
+  color: var(--text, #e7e9ee); font-size: 14px; text-align: left;
 }
 .deck-pmenu-pick:hover { background: rgba(255, 255, 255, .05); }
 .deck-pmenu-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -197,12 +199,12 @@
 }
 .deck-pmenu-tools { display: flex; gap: 3px; padding-right: 5px; }
 .deck-pmenu-tool {
-  width: 26px; height: 26px; border-radius: 7px; border: 1px solid rgba(255, 255, 255, .1); cursor: pointer;
+  width: 40px; height: 40px; border-radius: 9px; border: 1px solid rgba(255, 255, 255, .1); cursor: pointer;
   background: linear-gradient(180deg, rgba(255, 255, 255, .08), rgba(255, 255, 255, .02)); color: var(--text-dim, #aeb4c2);
   display: flex; align-items: center; justify-content: center; font-size: 12px;
   transition: filter .12s ease, color .12s ease;
 }
-.deck-pmenu-tool svg { width: 12px; height: 12px; fill: currentColor; }
+.deck-pmenu-tool svg { width: 17px; height: 17px; fill: currentColor; }
 .deck-pmenu-tool:hover { filter: brightness(1.2); color: var(--text, #e7e9ee); }
 .deck-pmenu-tool.danger { color: #ff6b6b; }
 .deck-pmenu-tool.danger:hover { color: #ff8f8f; }
@@ -533,12 +535,14 @@ body.perf-mode .deck-key .deck-key-anim { opacity: 0; }
 .deck-arrow:hover:not([disabled]) { filter: brightness(1.25); color: var(--text, #e7e9ee); }
 .deck-arrow:active:not([disabled]), .deck-arrow.is-drop:not([disabled]) { transform: translateY(1px); background: rgba(255, 255, 255, 0.15); border-radius: 4px; }
 .deck-arrow[disabled] { opacity: .3; cursor: default; }
-/* In the header: drawn small to leave the height to the keys, but each control
-   answers to touches in a 44px-high area around it. */
-.deck-bar .deck-foot { gap: 6px; margin-right: 6px; }
-.deck-bar .deck-arrow { width: 48px; height: 32px; font-size: 17px; }
+.deck-bar .deck-foot { flex: 1 1 0; min-width: 0; align-items: stretch; gap: 8px; }
+.deck-bar .deck-arrow { width: 56px; height: auto; border-radius: 12px; font-size: 20px; }
+.deck-bar :is(.deck-prev, .deck-next) { flex: 1 1 0; min-width: 44px; font-size: 28px; }
+.deck-bar .deck-dots { padding: 0 6px; }
+.deck-bar .deck-dots i { height: 8px; width: 8px; }
+.deck-bar .deck-dots i.active { width: 20px; border-radius: 4px; }
 .deck-bar :is(.deck-arrow, .deck-edit, .deck-back, .deck-crumb-btn) { position: relative; touch-action: manipulation; }
-.deck-bar :is(.deck-arrow, .deck-edit, .deck-back, .deck-crumb-btn)::after { content: ''; position: absolute; inset: -6px -3px; }
+.deck-bar :is(.deck-arrow, .deck-edit, .deck-back, .deck-crumb-btn)::after { content: ''; position: absolute; inset: -6px -4px; }
 .deck-dots { display: flex; gap: 6px; align-items: center; }
 .deck-dots i {
   width: 6px; height: 6px; border-radius: 50%; background: rgba(255,255,255,.18);
@@ -779,7 +783,7 @@ body.perf-mode .deck-key .deck-key-anim { opacity: 0; }
 /* iOS-style delete badge in the top-left corner of every placed key. */
 .deck-key-del {
   position: absolute; top: 5px; left: 5px; z-index: 6; padding: 0;
-  width: 20px; height: 20px; border-radius: 50%; cursor: pointer;
+  width: clamp(20px, calc(var(--deck-cell, 60px) * .34), 28px); height: clamp(20px, calc(var(--deck-cell, 60px) * .34), 28px); border-radius: 50%; cursor: pointer;
   display: flex; align-items: center; justify-content: center;
   color: #fff; background: linear-gradient(180deg, #ff5b52, #e0352b);
   border: 1.5px solid rgba(255, 255, 255, .9);
@@ -845,14 +849,14 @@ body.perf-mode .deck-key .deck-key-anim { opacity: 0; }
 .deck-tools-row > * { flex: 0 0 auto; }
 .deck-tools-grp { display: flex; align-items: center; gap: 6px; }
 .deck-tools-cap {
-  font-size: 9px; text-transform: uppercase; letter-spacing: .08em;
+  font-size: 11px; text-transform: uppercase; letter-spacing: .05em;
   color: var(--text-dim, #8b91a1); margin-right: 1px;
 }
 .deck-seg { display: inline-flex; padding: 2px; border-radius: 9px; gap: 2px;
   background: rgba(8,11,18,.6); border: 1px solid rgba(255,255,255,.07); }
 .deck-seg button {
   border: 0; background: none; cursor: pointer; color: var(--text-dim, #9aa1b1);
-  font-size: 11px; font-weight: 600; padding: 5px 10px; border-radius: 7px;
+  font-size: 13px; font-weight: 600; min-width: 40px; min-height: 36px; padding: 0 12px; border-radius: 7px;
   transition: background .15s ease, color .15s ease;
 }
 .deck-seg button.active {
@@ -864,7 +868,7 @@ body.perf-mode .deck-key .deck-key-anim { opacity: 0; }
 .deck-seg button svg { width: 13px; height: 13px; display: block; fill: none; stroke: currentColor; stroke-width: 1.5; }
 .deck-pill {
   display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
-  padding: 5px 11px; border-radius: 9px; font-size: 11px; font-weight: 600;
+  min-height: 40px; padding: 0 14px; border-radius: 9px; font-size: 13px; font-weight: 600;
   color: var(--text-dim, #9aa1b1); border: 1px solid rgba(255,255,255,.1);
   background: linear-gradient(180deg, rgba(255,255,255,.07), rgba(255,255,255,.015));
   transition: color .15s ease, border-color .15s ease, background .15s ease;
@@ -879,7 +883,7 @@ body.perf-mode .deck-key .deck-key-anim { opacity: 0; }
 }
 .deck-pill.on::before { background: var(--accent, #7aa2ff); box-shadow: 0 0 8px rgba(var(--accent-rgb,43,108,255),.9); }
 .deck-step {
-  width: 24px; height: 24px; border-radius: 7px; cursor: pointer; font-size: 14px; line-height: 1;
+  width: 40px; height: 40px; border-radius: 9px; cursor: pointer; font-size: 20px; line-height: 1;
   border: 1px solid rgba(255,255,255,.1); color: var(--text, #e7e9ee);
   background: linear-gradient(180deg, rgba(255,255,255,.08), rgba(255,255,255,.015));
   display: flex; align-items: center; justify-content: center;

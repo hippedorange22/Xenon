@@ -15,6 +15,7 @@ const circleMetric = Object.fromEntries(Object.entries(CIRCLE_METRIC_DEFAULTS).m
 function setSysView(view) {
   sysMonitorView = view;
   localStorage.setItem('sysMonitorView', view);
+  if (typeof syncSystemViewControls === 'function') syncSystemViewControls();
   if (typeof setSystemTab === 'function' && typeof currentSysTab !== 'undefined') {
     setSystemTab(currentSysTab);
   }

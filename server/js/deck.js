@@ -1941,7 +1941,7 @@
     // a press-and-hold triggers OUR hold gesture instead of the native menu.
     root.addEventListener('contextmenu', (e) => e.preventDefault());
 
-    // Navigation bar (Option B)
+    // Control row under the keys: back and folder name, page buttons, edit.
     const bar = el('div', 'deck-bar');
     const back = el('button', 'deck-back');
     back.type = 'button';
@@ -1949,9 +1949,10 @@
     back.hidden = state.path.length === 0;
     back.addEventListener('click', () => { state.path = state.path.slice(0, -1); state.pageIndex = 0; closeProfileMenu(state, instanceId); render(tile, instanceId); });
     bar.appendChild(back);
-    // At the profile root the crumb is a switcher: tap to open the profile menu.
-    // Inside a folder it stays a plain breadcrumb (the back button handles nav).
-    if (state.path.length === 0) {
+    // The profile switcher only takes room while editing. Inside a folder there is a
+    // plain name next to the back button.
+    if (!state.editing && state.path.length === 0) state.profileMenu = false;
+    if (state.path.length === 0 && state.editing) {
       const crumbBtn = el('button', 'deck-crumb deck-crumb-btn' + (state.profileMenu ? ' is-open' : ''));
       crumbBtn.type = 'button';
       crumbBtn.appendChild(el('span', 'deck-crumb-text', crumbLabel(cfg, state)));
@@ -1964,10 +1965,9 @@
         render(tile, instanceId);
       });
       bar.appendChild(crumbBtn);
-    } else {
+    } else if (state.path.length) {
       bar.appendChild(el('span', 'deck-crumb', crumbLabel(cfg, state)));
     }
-    bar.appendChild(el('span', 'deck-spacer'));
     const edit = el('button', 'deck-edit');
     edit.type = 'button';
     if (state.editing) edit.classList.add('is-on');
@@ -1981,10 +1981,9 @@
     // when it isn't meant to be open.
     if (!(state.profileMenu && state.path.length === 0)) closeProfileMenu(state, instanceId);
 
-    // Everything lives inside one device chassis: faceplate header, recessed key
-    // well, page footer, and the optional now-playing screen.
+    // Everything lives inside one device chassis: recessed key well, the optional
+    // now-playing screen, and the control row.
     const device = el('div', 'deck-device');
-    device.appendChild(bar);
     if (state.editing) device.appendChild(buildTools(tile, instanceId, cfg));
 
     const well = el('div', 'deck-well');
@@ -2024,9 +2023,8 @@
     well.appendChild(grid);
     device.appendChild(well);
 
-    // Arrows + page dots (only when more than one page, or in edit mode). They sit in
-    // the header, which leaves the height to the keys; editing adds more buttons and
-    // keeps them in a footer.
+    // Page buttons with dots between them (only with more than one page, or while
+    // editing). They stretch across the row, so they are easy to hit.
     if (view.pageCount > 1 || state.editing) {
       const foot = el('div', 'deck-foot');
       const prev = el('button', 'deck-arrow deck-prev', '‹'); prev.type = 'button';
@@ -2058,13 +2056,16 @@
           foot.appendChild(delPg);
         }
       }
-      if (state.editing) device.appendChild(foot); else bar.insertBefore(foot, edit);
+      bar.insertBefore(foot, edit);
+    } else {
+      bar.insertBefore(el('span', 'deck-spacer'), edit);
     }
 
     // Now-playing dock (optional). Hidden while editing: it steals vertical
     // space the edit grid needs for touch-sized caps, and it isn't editable —
     // the "Musica" toolbar pill still shows/toggles the setting.
     if (cfg.showMedia && !state.editing) device.appendChild(buildNowPlaying(cfg.mediaStyle));
+    device.appendChild(bar);
 
     root.appendChild(device);
     tile.appendChild(root);

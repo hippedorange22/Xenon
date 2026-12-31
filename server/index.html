@@ -1282,6 +1282,34 @@
 
       <div class="settings-group settings-behavior-group" data-settings-cat="general">
         <div class="settings-group-head">
+          <span data-i18n="settings_systile">System tile</span>
+          <span class="settings-hint" data-i18n="settings_systile_hint">what the tile shows</span>
+        </div>
+        <div class="settings-row full">
+          <span class="settings-label-line"><span data-i18n="settings_systile_view">View</span></span>
+          <div class="settings-segmented" role="group" aria-label="View">
+            <button class="settings-system-view settings-segment-btn" type="button" data-system-view="circles" onclick="setSysView('circles')" aria-pressed="false" data-i18n="settings_systile_dials">Dials</button>
+            <button class="settings-system-view settings-segment-btn" type="button" data-system-view="lines" onclick="setSysView('lines')" aria-pressed="false" data-i18n="settings_systile_bars">Bars</button>
+          </div>
+        </div>
+        <label class="settings-toggle-row">
+          <input class="settings-check" id="settings-system-drives" type="checkbox" onchange="updateSystemTile('systemDrives', this.checked)">
+          <span class="settings-label-line">
+            <span data-i18n="settings_systile_drives">Show drives</span>
+            <span class="settings-hint" data-i18n="settings_systile_drives_hint">free space on each drive, below memory</span>
+          </span>
+        </label>
+        <label class="settings-toggle-row">
+          <input class="settings-check" id="settings-system-bar" type="checkbox" onchange="updateSystemTile('systemTopBar', this.checked)">
+          <span class="settings-label-line">
+            <span data-i18n="settings_systile_bar">Show the top bar</span>
+            <span class="settings-hint" data-i18n="settings_systile_bar_hint">tabs for volume, microphone and history, plus the optimize and view buttons</span>
+          </span>
+        </label>
+      </div>
+
+      <div class="settings-group settings-behavior-group" data-settings-cat="general">
+        <div class="settings-group-head">
           <span data-i18n="settings_calendar">Calendario</span>
           <span class="settings-hint" data-i18n="settings_calendar_hint">primo giorno della settimana</span>
         </div>
