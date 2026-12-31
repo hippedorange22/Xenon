@@ -12,6 +12,7 @@ const crypto = require('crypto');
 const path = require('path');
 const fpsMonitor = require('./fpsmon');
 const gameDetect = require('./gamedetect');
+const { pickArtworkUrl, createBroadcastTrimmer } = require('./media-art');
 const winNotif = require('./winnotif');
 const wakeWord = require('./wakeword');
 const sdkWidgets = require('./sdk-widgets');
@@ -1762,9 +1763,8 @@ async function hydrateArtwork(data) {
 
   try {
     const term = encodeURIComponent(`${artist} ${title}`);
-    const result = await fetchJson(`https://itunes.apple.com/search?term=${term}&entity=song&limit=1`, 2500);
-    const art = result && result.results && result.results[0] && result.results[0].artworkUrl100;
-    const bigArt = art ? art.replace('100x100bb', '600x600bb') : null;
+    const result = await fetchJson(`https://itunes.apple.com/search?term=${term}&entity=song&limit=5`, 2500);
+    const bigArt = pickArtworkUrl(result && result.results, { title, artist });
     // LRU eviction: cap cache at 200 entries to prevent unbounded growth.
     if (artworkCache.size >= 200) artworkCache.delete(artworkCache.keys().next().value);
     artworkCache.set(key, bigArt);
@@ -2936,7 +2936,8 @@ async function getMediaInfo(force = false) {
   mediaPending = (async () => {
   try {
     const data = await runMediaRequest('info', 12000);
-    const hydrated = applyStickyThumb(await hydrateArtwork(data));
+    // Sticky first: a momentary gap must not swap the player's own cover for a looked-up one.
+    const hydrated = applyStickyThumb(await hydrateArtwork(applyStickyThumb(data)));
     mediaCache = { data: hydrated, updatedAt: Date.now() };
     mediaPending = null;
     return hydrated;
@@ -2958,24 +2959,10 @@ async function getMediaInfo(force = false) {
 // 2s 'media' broadcast is pure waste once the client holds it: the client caches
 // the last thumbnail per track (media.js `_lastThumb`) and reuses it whenever a
 // payload omits one for the same track. So strip the thumbnail from BROADCASTS
-// while the track is unchanged — the SSE connect-seed and GET /media still carry
+// while the track and its cover are unchanged — the SSE connect-seed and GET /media still carry
 // it in full so a fresh or reconnecting client always gets the art. The key
 // mirrors the client's `trackKey` so we re-send whenever the client would clear.
-let _lastBroadcastThumbKey = null;
-function mediaForBroadcast(info) {
-  if (!info) return info;
-  if (!info.thumbnail) {
-    if (!info.active) _lastBroadcastThumbKey = null; // reset so the next track re-sends
-    return info;
-  }
-  const key = `${info.title || ''}|${info.artist || info.album || ''}`;
-  if (key === _lastBroadcastThumbKey) {
-    const { thumbnail, ...rest } = info;             // same track → drop the heavy payload
-    return rest;
-  }
-  _lastBroadcastThumbKey = key;
-  return info;
-}
+const mediaForBroadcast = createBroadcastTrimmer();
 
 function getMediaFallback(error) {
   return new Promise(resolve => {

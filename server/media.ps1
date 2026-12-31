@@ -154,16 +154,24 @@ function New-SessionSummary($Info, $SelectedSource) {
   }
 }
 
-# Album-art read with a single-slot per-track cache (serve mode only): the art
-# only changes with the track, so re-opening the WinRT thumbnail stream and
+# Album-art read with a single-slot per-track cache (serve mode only). Players
+# often announce a track with the previous cover still attached, so the art is
+# read again while a track is new and every 30s after that. Otherwise re-opening the WinRT thumbnail stream and
 # re-encoding ~50-100KB of base64 on EVERY 2s poll was pure waste. A failed
 # read is NOT cached, so a transient broker hiccup retries on the next poll.
 $script:thumbCacheKey = $null
 $script:thumbCacheValue = $null
+$script:thumbReadAt = [DateTime]::MinValue
+$script:thumbTrackKey = $null
+$script:thumbTrackAt = [DateTime]::MinValue
 function Read-Thumbnail($Selected) {
   if ($null -eq $Selected -or $null -eq $Selected.thumbnailRef) { return $null }
   $cacheKey = ($Selected.source + '|' + $Selected.title + '|' + $Selected.artist + '|' + $Selected.album)
-  if ($Serve -and $cacheKey -eq $script:thumbCacheKey) { return $script:thumbCacheValue }
+  $now = [DateTime]::UtcNow
+  if ($cacheKey -ne $script:thumbTrackKey) { $script:thumbTrackKey = $cacheKey; $script:thumbTrackAt = $now }
+  if ($Serve -and $cacheKey -eq $script:thumbCacheKey -and
+      ($now - $script:thumbTrackAt).TotalSeconds -gt 10 -and
+      ($now - $script:thumbReadAt).TotalSeconds -lt 30) { return $script:thumbCacheValue }
 
   $thumbnail = $null
   $stream = $null
@@ -199,6 +207,7 @@ function Read-Thumbnail($Selected) {
   if ($Serve -and $null -ne $thumbnail) {
     $script:thumbCacheKey = $cacheKey
     $script:thumbCacheValue = $thumbnail
+    $script:thumbReadAt = $now
   }
   return $thumbnail
 }

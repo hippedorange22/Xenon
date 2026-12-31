@@ -47,11 +47,22 @@ internal sealed class MediaHost
     private int _emptyEnumerations;
     private long _lastEmptyReacquireTick;
 
-    // Single-slot per-track album-art cache: the art only changes with the
-    // track, so re-reading the WinRT stream and re-encoding ~50-100KB of
-    // base64 on every poll is pure waste. Failed reads are NOT cached.
+    // Single-slot per-track album-art cache, so a poll does not re-read the
+    // WinRT stream and re-encode the image every time. Failed reads are NOT
+    // cached. The first read of a track is not trusted for long: players
+    // (browsers above all) publish the new title with the previous cover still
+    // attached and replace the cover a moment later. So the art is read again
+    // on every poll while a track is new, whenever the session says its
+    // properties changed, and now and then after that.
+    private const long ThumbSettleMs = 10000;
+    private const long ThumbMaxAgeMs = 30000;
     private string? _thumbCacheKey;
     private string? _thumbCacheValue;
+    private int _thumbCacheVersion;
+    private long _thumbReadTick;
+    private string? _thumbTrackKey;
+    private long _thumbTrackTick;
+    private int _mediaPropsVersion;
 
     public MediaHost(Action notifyChanged)
     {
@@ -87,6 +98,9 @@ internal sealed class MediaHost
             var currentSession = manager.GetCurrentSession();
             var currentSource = currentSession != null ? (currentSession.SourceAppUserModelId ?? "") : null;
 
+            // Taken before the properties are read, so a change that lands while this
+            // request runs still counts as newer than the cover it returns.
+            var propsVersion = Volatile.Read(ref _mediaPropsVersion);
             var candidates = new List<SessionInfo>();
             foreach (var session in manager.GetSessions())
             {
@@ -174,7 +188,7 @@ internal sealed class MediaHost
                 };
             }
 
-            var thumbnail = await ReadThumbnailAsync(selected);
+            var thumbnail = await ReadThumbnailAsync(selected, propsVersion);
 
             return new Dictionary<string, object?>
             {
@@ -361,11 +375,16 @@ internal sealed class MediaHost
         return payload;
     }
 
-    private async Task<string?> ReadThumbnailAsync(SessionInfo selected)
+    private async Task<string?> ReadThumbnailAsync(SessionInfo selected, int propsVersion)
     {
         if (selected.ThumbnailRef == null) return null;
         var cacheKey = selected.Source + "|" + selected.Title + "|" + selected.Artist + "|" + selected.Album;
-        if (cacheKey == _thumbCacheKey) return _thumbCacheValue;
+        var now = Environment.TickCount64;
+        if (cacheKey != _thumbTrackKey) { _thumbTrackKey = cacheKey; _thumbTrackTick = now; }
+        if (cacheKey == _thumbCacheKey
+            && propsVersion == _thumbCacheVersion
+            && now - _thumbTrackTick > ThumbSettleMs
+            && now - _thumbReadTick < ThumbMaxAgeMs) return _thumbCacheValue;
 
         string? thumbnail = null;
         try
@@ -394,6 +413,8 @@ internal sealed class MediaHost
         {
             _thumbCacheKey = cacheKey;
             _thumbCacheValue = thumbnail;
+            _thumbCacheVersion = propsVersion;
+            _thumbReadTick = now;
         }
         return thumbnail;
     }
@@ -469,7 +490,11 @@ internal sealed class MediaHost
         }
     }
 
-    private void OnSessionMediaProperties(GlobalSystemMediaTransportControlsSession sender, MediaPropertiesChangedEventArgs args) => OnMediaEvent();
+    private void OnSessionMediaProperties(GlobalSystemMediaTransportControlsSession sender, MediaPropertiesChangedEventArgs args)
+    {
+        Interlocked.Increment(ref _mediaPropsVersion);
+        OnMediaEvent();
+    }
 
     private void OnSessionPlaybackInfo(GlobalSystemMediaTransportControlsSession sender, PlaybackInfoChangedEventArgs args) => OnMediaEvent();
 
