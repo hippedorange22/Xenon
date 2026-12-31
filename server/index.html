@@ -78,6 +78,7 @@
 <link rel="stylesheet" href="components/Ticker/Ticker.css">
 <link rel="stylesheet" href="components/CustomWidget/CustomWidget.css">
 <link rel="stylesheet" href="components/SpotifyWidget/SpotifyWidget.css">
+<link rel="stylesheet" href="components/YouTubeMusicWidget/YouTubeMusicWidget.css">
 <link rel="stylesheet" href="components/BrowserPanel/BrowserPanel.css">
 <link rel="stylesheet" href="components/SecondScreenPanel/SecondScreenPanel.css">
 <link rel="stylesheet" href="components/SmartHomePanel/SmartHomePanel.css">
@@ -480,6 +481,12 @@
       <!-- Digital Clock — minimal digital clock. -->
       <section class="panel digitalclock-panel dashboard-widget" data-dashboard-widget="digitalclock" data-dashboard-size="normal" data-dashboard-order="26" data-dashboard-hidden="true">
         <div class="digitalclock-widget-mount"></div>
+      </section>
+
+      <!-- YouTube Music: lyrics, up next and related for the playing song. Hidden by
+           default, added from the "+" palette. -->
+      <section class="panel youtubemusic-panel dashboard-widget" data-dashboard-widget="youtubemusic" data-dashboard-size="normal" data-dashboard-order="28" data-dashboard-hidden="true">
+        <div class="ytm-mount"></div>
       </section>
 
         <!-- Lock PC Widget -->
@@ -3285,6 +3292,7 @@
 <script src="js/widget-templates.js"></script>
 <script src="js/widget-creator.js"></script>
 <script src="js/spotify-widget.js"></script>
+<script src="js/youtube-music-widget.js"></script>
 <script src="js/browser-tile.js"></script>
 <script src="js/second-screen-tile.js"></script>
 <script src="js/smart-home.js"></script>

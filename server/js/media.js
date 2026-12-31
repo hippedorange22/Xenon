@@ -553,6 +553,8 @@ function applyMediaInto(root, ctx) {
 
 function applyMedia(data) {
   mediaData = data;
+  // After this update has settled, whichever way it leaves the function.
+  if (window.YouTubeMusicWidget) queueMicrotask(window.YouTubeMusicWidget.sync);
   renderMediaSourcePicker(data);
   if (!$('media-panel')) return; // media tile transiently detached (tab-group build)
 

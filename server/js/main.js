@@ -227,6 +227,9 @@ if (['full', 'agenda'].includes(activePanel)) { if (typeof loadTimers === 'funct
         if (window.CustomWidget) window.CustomWidget.onData('media', d);
       } catch {}
     });
+    es.addEventListener('ytmusic', e => {
+      try { if (window.YouTubeMusicWidget) window.YouTubeMusicWidget.onQueue(JSON.parse(e.data)); } catch {}
+    });
     es.addEventListener('system', e => {
       try {
         const d = JSON.parse(e.data);

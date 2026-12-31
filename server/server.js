@@ -45,6 +45,7 @@ const { createChroma } = require('./actions/chroma');
 const { createWaveLink } = require('./actions/wavelink');
 const { createEmbeddedBrowser } = require('./embedded-browser');
 const browserAdblock = require('./embedded-browser-adblock');
+const { createYtMusic, companionOriginOk } = require('./ytmusic');
 const { createBrowserSurfaceSync } = require('./browser-surface-sync');
 const { createSecondScreen } = require('./second-screen');
 const { createScreenCapture } = require('./screen-capture');
@@ -3029,6 +3030,16 @@ async function mediaAction(action) {
   return data;
 }
 
+// YouTube Music tile: lyrics, up next and related for the playing song.
+const ytMusic = createYtMusic({
+  openExternal: (url) => runPowerShellScript(DECK_ACTIONS_SCRIPT, ['open', url], 8000),
+  pausePlayback: async () => {
+    const m = await getMediaInfo();
+    if (m && m.playbackStatus === 'Playing') await mediaAction('playpause');
+  },
+  onQueue: (payload) => broadcastSSE('ytmusic', payload),
+});
+
 function parseCsvLine(line) {
   const fields = [];
   let cur = '', inQuote = false;
@@ -5384,7 +5395,7 @@ async function transcodeMp4BackgroundToWebm(sourcePath, targetPath) {
 
 const DashboardInstances = require('./js/dashboard-instances.js');
 
-const DASHBOARD_WIDGET_IDS = Object.freeze(['media', 'agenda', 'mic', 'audio', 'system', 'notes', 'tasks', 'calendar', 'timer', 'chat', 'deck', 'remote', 'twitch', 'obs', 'youtube', 'discord', 'spotify', 'browser', 'secondscreen', 'weather', 'smarthome', 'streamerbot', 'wavelink', 'lighting', 'notifications', 'stocks', 'football', 'news', 'claude', 'vitals', 'unifi', 'custom', 'digitalclock', 'lockpc']);
+const DASHBOARD_WIDGET_IDS = Object.freeze(['media', 'agenda', 'mic', 'audio', 'system', 'notes', 'tasks', 'calendar', 'timer', 'chat', 'deck', 'remote', 'twitch', 'obs', 'youtube', 'discord', 'spotify', 'browser', 'secondscreen', 'weather', 'smarthome', 'streamerbot', 'wavelink', 'lighting', 'notifications', 'stocks', 'football', 'news', 'claude', 'vitals', 'unifi', 'custom', 'digitalclock', 'lockpc', 'youtubemusic']);
 const DASHBOARD_PAGE_IDS = Object.freeze(['dashboard']);
 const DASHBOARD_TAB_IDS = Object.freeze(['main', 'net']);
 const CALENDAR_TAB_IDS = Object.freeze(['calendar', 'tasks', 'timer']);
@@ -5448,6 +5459,7 @@ const DEFAULT_DASHBOARD_LAYOUT = Object.freeze({
     custom:   Object.freeze({ x: 0, y: 28, w: 8, h: 8, visible: false, page: 'dashboard' }),
     digitalclock: Object.freeze({ x: 0, y: 0, w: 6, h: 6, visible: false, page: 'dashboard' }),
     lockpc: Object.freeze({ x: 0, y: 0, w: 4, h: 4, visible: false, page: 'dashboard' }),
+    youtubemusic: Object.freeze({ x: 0, y: 0, w: 10, h: 12, visible: false, page: 'dashboard' }),
   }),
   groups: Object.freeze({
     'media-group': Object.freeze({ id: 'media-group', members: Object.freeze(['media', 'chat']), active: 'media', x: 0, y: 0, w: 8, h: 8, page: 'dashboard', seeded: true, autoTabByMedia: true }),
@@ -8387,6 +8399,9 @@ function isAllowedRequest(req) {
   // Layer 3: If an Origin header is present, it must also be loopback or opaque.
   // 'null' = opaque origin from Qt WebEngine (file:// or qrc:// page) — allowed.
   const origin = req.headers.origin;
+  // The YouTube Music companion script reports from that site's tab; its own route
+  // re-checks the origin and accepts nothing but a queue.
+  if (origin && req.url === '/ytmusic/companion' && companionOriginOk(origin)) return true;
   if (origin && origin !== 'null') {
     try {
       // URL parsing strips the brackets from an IPv6 literal, so an
@@ -9314,6 +9329,9 @@ const server = http.createServer(async (req, res) => {
       }
       json(await seekMedia(body.position, body.source));
     } catch (e) { err500(e.message); }
+
+  } else if (await ytMusic.handle(req, res, urlObj, { json, readBody, port: PORT })) {
+    // /ytmusic/* answered
 
   } else if (reqPath === '/windows' && req.method === 'GET') {
     try   { json(await runWindowsTool(['list'], 12000)); }
