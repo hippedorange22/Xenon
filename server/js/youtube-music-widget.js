@@ -12,7 +12,8 @@
 //   mini   player only
 //   tabs   one view at a time, the player being one of the tabs
 //   stack  player on top, tabs below        (tall)
-//   split  player left, tabs right          (wide)
+//   split  player left, tabs right          (wide); on the Player tab, the player
+//          has the whole tile and the rest is hidden (drawn as "full")
 //   triple player, lyrics, and tabs for the rest   (very wide)
 function ytmLayoutFor(w, h) {
   if (w < 250 || h < 230) return 'mini';
@@ -42,6 +43,7 @@ if (typeof window !== 'undefined') (function () {
     next: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 5l9 7-9 7zM16 5h2.4v14H16z"/></svg>',
     prev: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M18 5l-9 7 9 7zM5.6 5H8v14H5.6z"/></svg>',
     volume: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 9v6h4l5 5V4L7 9H3Zm13.5 3A4.5 4.5 0 0 0 14 7.97v8.05c1.48-.73 2.5-2.25 2.5-4.02ZM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77Z"/></svg>',
+    expand: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5v14M20 12H9M15 7l5 5-5 5"/></svg>',
     note: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>',
   };
   const TABS = ['player', 'lyrics', 'queue', 'related'];
@@ -131,7 +133,10 @@ if (typeof window !== 'undefined') (function () {
     const tabs = el('div', 'ytm-tabs'); tabs.setAttribute('role', 'tablist');
     ui.tabs = {}; ui.views = { player };
     TABS.forEach(id => {
-      const b = el('button', 'ytm-tab', t('ytm_tab_' + id)); b.type = 'button'; b.setAttribute('role', 'tab');
+      const b = el('button', 'ytm-tab'); b.type = 'button'; b.setAttribute('role', 'tab');
+      if (id === 'player') b.innerHTML = ICONS.expand;   // static SVG, shown where the label has no room
+      b.appendChild(el('span', '', t('ytm_tab_' + id)));
+      b.setAttribute('aria-label', t('ytm_tab_' + id));
       b.addEventListener('click', () => selectTab(id));
       ui.tabs[id] = b; tabs.appendChild(b);
       if (id === 'player') return;
@@ -152,7 +157,7 @@ if (typeof window !== 'undefined') (function () {
     new ResizeObserver(() => {
       const mode = ytmLayoutFor(mount.clientWidth, mount.clientHeight);
       if (!mount.clientWidth || mode === ui.mode) return;
-      ui.mode = mode; wrap.dataset.mode = mode;
+      ui.mode = mode;
       showViews(ui); load();
       scrollToLine(ui, true);
     }).observe(mount);
@@ -162,7 +167,7 @@ if (typeof window !== 'undefined') (function () {
   // screen elsewhere, so they fall through to the next useful one.
   function tabIn(mode) {
     if (mode === 'triple') return tab === 'related' ? 'related' : 'queue';
-    if (mode === 'split' || mode === 'stack') return tab === 'player' ? 'lyrics' : tab;
+    if (mode === 'stack') return tab === 'player' ? 'lyrics' : tab;
     return mode === 'mini' ? 'player' : tab;
   }
   function visibleViews(mode) {
@@ -179,7 +184,7 @@ if (typeof window !== 'undefined') (function () {
       ui.tabs[id].classList.toggle('is-active', id === active);
       ui.tabs[id].setAttribute('aria-selected', String(id === active));
     });
-    ui.wrap.dataset.tab = active;
+    ui.wrap.dataset.mode = ui.mode === 'split' && active === 'player' ? 'full' : ui.mode;
   }
   function selectTab(id) {
     tab = id; localStorage.setItem(TAB_KEY, id);
