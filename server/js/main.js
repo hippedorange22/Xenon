@@ -199,7 +199,6 @@ if (['full', 'agenda'].includes(activePanel)) { if (typeof loadTimers === 'funct
         // stale/duplicate old server is answering — ignore it (and don't lower
         // the tracked version), or old↔new flip-flops would reload us forever (#78).
         if (!versionIsNewer(data.version, serverVersionSeen)) return;
-        serverVersionSeen = data.version;
         // Already reloaded to this version (or newer) earlier this tab session?
         // Then this forward jump is the one we already acted on — don't reload
         // again (this is what actually breaks the iCUE dual-server loop).
@@ -208,7 +207,12 @@ if (['full', 'agenda'].includes(activePanel)) { if (typeof loadTimers === 'funct
         if (versionReloadFired) return;
         if (document.body && document.body.classList.contains('layout-editing')) return;
         const ae = document.activeElement;
-        if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable)) return;
+        // Only fields that hold typed text: a slider or tick box keeps the focus long
+        // after it was touched, and would hold the old page open for good.
+        const typing = ae && (ae.tagName === 'TEXTAREA' || ae.isContentEditable
+          || (ae.tagName === 'INPUT' && !/^(range|checkbox|radio|button|submit|reset|color|file)$/.test(ae.type)));
+        if (typing) return;
+        serverVersionSeen = data.version;
         versionReloadFired = true;
         try { sessionStorage.setItem('xenon.versionReloadedTo', data.version); } catch { /* best-effort */ }
         location.reload();
