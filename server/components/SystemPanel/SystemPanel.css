@@ -556,19 +556,22 @@
   .system-block .sys-uptime { display: none; }
 }
 
-/* Two dials, then memory and drives, then network. */
+/* CPU and GPU lead: a wide half dial each. Memory, drives and network follow, always
+   in smaller type than the dials. */
 .system-grid-circles {
   flex: 1 1 0;
   min-height: 0;
-  grid-template: "cpu gpu" minmax(0, min(47cqw, 38cqh)) "mem mem" auto "net net" minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1fr);
+  grid-template: "cpu" minmax(0, 1.2fr) "gpu" minmax(0, 1.2fr) "mem" auto "net" minmax(0, 1fr) / minmax(0, 1fr);
   gap: 6px;
   padding-bottom: 0;
 }
+@container systile (min-aspect-ratio: 1/1) {
+  .system-grid-circles { grid-template: "cpu gpu" minmax(0, 1.3fr) "mem mem" auto "net net" minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1fr); }
+}
 @container systile (min-aspect-ratio: 2/1) {
-  .system-grid-circles { grid-template: "cpu gpu mem net" minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.9fr) minmax(0, 1.4fr); }
+  .system-grid-circles { grid-template: "cpu gpu mem net" minmax(0, 1fr) / minmax(0, 1.6fr) minmax(0, 1.6fr) minmax(0, 1.7fr) minmax(0, 1.5fr); }
 }
 @container systile (max-aspect-ratio: 1/2) {
-  .system-grid-circles { grid-template: "cpu" minmax(0, 1fr) "gpu" minmax(0, 1fr) "mem" auto "net" minmax(0, 0.8fr) / minmax(0, 1fr); }
   .meter-word { display: none; }
   .meters { gap: 9px; }
 }
@@ -581,24 +584,25 @@
 .stat-box-circle:active[role="button"] { transform: scale(0.97); }
 .stat-box-circle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
-/* Dial: outer ring load, inner ring temperature, the part's name in the opening. */
+/* Dial: outer ring load, inner ring temperature. */
 .dial-card { container: dialcard / size; padding: 5px; }
-.dial { --d: min(100cqw, calc(100cqh / 0.9)); position: relative; width: var(--d); height: calc(var(--d) * 0.9); flex: 0 0 auto; }
+.dial { --d: min(100cqw, calc(100cqh / 0.525)); position: relative; width: var(--d); height: calc(var(--d) * 0.525); flex: 0 0 auto; }
 .dial svg { display: block; width: 100%; height: auto; }
-.dial-bg, .dial-fill { fill: none; stroke-linecap: round; stroke-width: 7; }
+.dial-bg, .dial-fill { fill: none; stroke-linecap: round; stroke-width: 9; }
 .dial-bg { stroke: rgba(255,255,255,0.09); }
-.dial-heat { stroke-width: 4; }
+.dial-heat { stroke-width: 5; }
 .dial-fill { transition: stroke-dasharray 0.5s ease-out, stroke 0.3s ease; }
 .cpu-fill { stroke: var(--green); }
 .gpu-fill { stroke: #4c8cff; }
 .dial-fill.dial-heat { stroke: #d5dedb; }
 [data-heat="warm"] .dial-fill.dial-heat { stroke: var(--amber); }
 [data-heat="hot"] .dial-fill.dial-heat { stroke: var(--red); }
-.dial-text { position: absolute; inset: 3% 0 5%; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.1; pointer-events: none; font-variant-numeric: tabular-nums; }
-.dial-title { color: #a9b8b2; font-size: max(12px, calc(var(--d) * 0.1)); font-weight: 850; letter-spacing: 0.8px; }
-.circle-val-pri { color: #fff; font-size: calc(var(--d) * 0.215); font-weight: 900; letter-spacing: -0.035em; }
-.circle-val-sec { color: #c8d2ce; font-size: max(12px, calc(var(--d) * 0.13)); font-weight: 800; }
-.dial-name { position: absolute; left: 20%; right: 20%; bottom: 0; text-align: center; color: #a9b8b2; font-size: clamp(12px, calc(var(--d) * 0.107), 16px); line-height: 1.15; font-weight: 750; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dial-text { position: absolute; inset: 0 0 1%; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; line-height: 1; pointer-events: none; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dial-title { color: #a9b8b2; font-size: max(11px, calc(var(--d) * 0.068)); font-weight: 850; letter-spacing: 0.8px; }
+.circle-val-pri { color: #fff; font-size: calc(var(--d) * 0.215); font-weight: 900; letter-spacing: -0.03em; margin: 1px 0 2px; }
+.dial-foot { display: flex; align-items: baseline; gap: 7px; }
+.circle-val-sec { color: #dfe6e3; font-size: max(13px, calc(var(--d) * 0.092)); font-weight: 850; }
+.dial-name { color: #a9b8b2; font-size: max(12px, calc(var(--d) * 0.066)); font-weight: 750; }
 
 /* Memory and drives */
 .mem-card { align-items: stretch; gap: 7px; }
@@ -624,29 +628,22 @@
 .net-graph { flex: 1 1 0; min-width: 0; height: 100%; border-bottom: 1px solid rgba(255,255,255,0.14); }
 .net-area { fill: currentColor; opacity: 0.16; }
 .net-line { fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
-.net-facts { flex: 0 0 auto; display: flex; justify-content: space-between; gap: 8px; font-size: 12px; line-height: 15px; font-weight: 700; color: #a9b8b2; white-space: nowrap; }
+.net-facts { flex: 0 0 auto; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; font-size: 12px; line-height: 15px; font-weight: 700; color: #a9b8b2; white-space: nowrap; }
 .net-facts [hidden] { display: none; }
 .net-facts b { color: #fff; font-weight: 800; font-variant-numeric: tabular-nums; }
 .net-usage { display: inline-block; }
 
-/* Hidden unless switched on in Settings; the room goes to larger readings. */
+/* Hidden unless switched on in Settings; the room goes to the dials and larger type. */
 .sys-no-bar .system-block .system-tabs { display: none; }
 .sys-no-drives .drives { display: none; }
-.sys-no-drives .mem-card { padding: 11px 12px; }
-/* Memory takes a full-width line each: name, amount, percentage, then the bar. */
-.sys-no-drives .meters { grid-auto-flow: row; gap: 11px; }
-.sys-no-drives .meter { display: grid; grid-template: "name sub pct" auto "bar bar bar" auto / auto 1fr auto; align-items: baseline; column-gap: 9px; }
-.sys-no-drives .meter[hidden] { display: none; }
-.sys-no-drives .meter-head { display: contents; }
-.sys-no-drives .meter-head span { grid-area: name; font-size: 16px; line-height: 26px; }
-.sys-no-drives .meter-head b { grid-area: pct; font-size: 22px; line-height: 26px; }
-.sys-no-drives .meter-sub { grid-area: sub; font-size: 14px; line-height: 26px; }
-.sys-no-drives .meter-track { grid-area: bar; height: 12px; margin: 3px 0 0; border-radius: 6px; }
-.sys-no-drives .meter-track i { border-radius: 6px; }
-.sys-no-bar .circle-val-net { font-size: 18px; }
-.sys-no-bar .net-speeds { min-width: 112px; }
-.sys-no-bar .net-facts { font-size: 14px; line-height: 18px; }
-.sys-no-bar .net-facts:has([data-sf="net-fact-fps"]:not([hidden])) { font-size: 13px; gap: 5px; }
+.sys-no-drives .meter-head { font-size: 14px; line-height: 18px; }
+.sys-no-drives .meter-head b { font-size: 16px; }
+.sys-no-drives .meter-track { height: 7px; border-radius: 4px; }
+.sys-no-drives .meter-track i { border-radius: 4px; }
+.sys-no-drives .meter-sub { font-size: 13px; line-height: 16px; }
+.sys-no-bar .circle-val-net { font-size: 16px; }
+.sys-no-bar .net-speeds { min-width: 100px; }
+.sys-no-bar .net-facts { font-size: 13px; line-height: 16px; gap: 5px; }
 
 @media (hover: none) {
   .stat-box-circle:hover {

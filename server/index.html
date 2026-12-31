@@ -604,34 +604,32 @@
         <div class="system-grid-circles" id="sys-grid-circles" hidden>
           <div class="stat-box-circle dial-card" data-system-card="cpu" role="button" tabindex="0" onclick="cycleCircleMetric('cpu')">
             <div class="dial">
-              <svg viewBox="0 0 100 88" aria-hidden="true">
-                <path class="dial-bg" pathLength="100" d="M17.8 82.2 A45.5 45.5 0 1 1 82.2 82.2" />
-                <path class="dial-fill cpu-fill" data-sf="cpu-circle-path" pathLength="100" stroke-dasharray="0 200" d="M17.8 82.2 A45.5 45.5 0 1 1 82.2 82.2" />
-                <path class="dial-bg dial-heat" pathLength="100" d="M23.1 76.9 A38 38 0 1 1 76.9 76.9" />
-                <path class="dial-fill dial-heat" data-sf="cpu-circle-heat" pathLength="100" stroke-dasharray="0 200" d="M23.1 76.9 A38 38 0 1 1 76.9 76.9" />
+              <svg viewBox="0 0 200 105" aria-hidden="true">
+                <path class="dial-bg" pathLength="100" d="M5 100 A95 95 0 0 1 195 100" />
+                <path class="dial-fill cpu-fill" data-sf="cpu-circle-path" pathLength="100" stroke-dasharray="0 200" d="M5 100 A95 95 0 0 1 195 100" />
+                <path class="dial-bg dial-heat" pathLength="100" d="M16 100 A84 84 0 0 1 184 100" />
+                <path class="dial-fill dial-heat" data-sf="cpu-circle-heat" pathLength="100" stroke-dasharray="0 200" d="M16 100 A84 84 0 0 1 184 100" />
               </svg>
               <div class="dial-text">
                 <span class="dial-title">CPU</span>
                 <span class="circle-val-pri" data-sf="cpu-circle-pri">--%</span>
-                <span class="circle-val-sec" data-sf="cpu-circle-sec"></span>
+                <span class="dial-foot"><span class="circle-val-sec" data-sf="cpu-circle-sec"></span><span class="dial-name" data-sf="cpu-circle-name">--</span></span>
               </div>
-              <span class="dial-name" data-sf="cpu-circle-name">--</span>
             </div>
           </div>
           <div class="stat-box-circle dial-card" data-system-card="gpu" role="button" tabindex="0" onclick="cycleCircleMetric('gpu')">
             <div class="dial">
-              <svg viewBox="0 0 100 88" aria-hidden="true">
-                <path class="dial-bg" pathLength="100" d="M17.8 82.2 A45.5 45.5 0 1 1 82.2 82.2" />
-                <path class="dial-fill gpu-fill" data-sf="gpu-circle-path" pathLength="100" stroke-dasharray="0 200" d="M17.8 82.2 A45.5 45.5 0 1 1 82.2 82.2" />
-                <path class="dial-bg dial-heat" pathLength="100" d="M23.1 76.9 A38 38 0 1 1 76.9 76.9" />
-                <path class="dial-fill dial-heat" data-sf="gpu-circle-heat" pathLength="100" stroke-dasharray="0 200" d="M23.1 76.9 A38 38 0 1 1 76.9 76.9" />
+              <svg viewBox="0 0 200 105" aria-hidden="true">
+                <path class="dial-bg" pathLength="100" d="M5 100 A95 95 0 0 1 195 100" />
+                <path class="dial-fill gpu-fill" data-sf="gpu-circle-path" pathLength="100" stroke-dasharray="0 200" d="M5 100 A95 95 0 0 1 195 100" />
+                <path class="dial-bg dial-heat" pathLength="100" d="M16 100 A84 84 0 0 1 184 100" />
+                <path class="dial-fill dial-heat" data-sf="gpu-circle-heat" pathLength="100" stroke-dasharray="0 200" d="M16 100 A84 84 0 0 1 184 100" />
               </svg>
               <div class="dial-text">
                 <span class="dial-title">GPU</span>
                 <span class="circle-val-pri" data-sf="gpu-circle-pri">--%</span>
-                <span class="circle-val-sec" data-sf="gpu-circle-sec"></span>
+                <span class="dial-foot"><span class="circle-val-sec" data-sf="gpu-circle-sec"></span><span class="dial-name" data-sf="gpu-circle-name">--</span></span>
               </div>
-              <span class="dial-name" data-sf="gpu-circle-name">--</span>
             </div>
           </div>
           <div class="stat-box-circle mem-card" data-system-card="ram">
