@@ -1665,6 +1665,24 @@ function applyDashboardWidgets(layout) {
       window.DashboardGrid.applyWidgetGeometry(targetGrid.gridstack, item, copy);
     }
   });
+  // 2.8) Tiles are placed one at a time, so a later one can push an earlier one off
+  // its saved spot while the page is still filling up (GridStack resolves each
+  // collision as it happens). With everything placed, put back whatever moved.
+  if (window.DashboardGrid && !dashboardLayoutEditing) {
+    const saved = { ...groups };
+    DASHBOARD_WIDGET_IDS.forEach(id => { if (layout.widgets[id].visible && !groupOf(id)) saved[id] = layout.widgets[id]; });
+    (Array.isArray(layout.copies) ? layout.copies : []).forEach(c => { if (!groupOf(c.id)) saved[c.id] = c; });
+    for (let pass = 0; pass < 3; pass++) {
+      let moved = false;
+      document.querySelectorAll('.grid-stack > .grid-stack-item[gs-id]').forEach(it => {
+        const p = saved[it.getAttribute('gs-id')], n = it.gridstackNode;
+        if (!p || !n || !n.grid || (n.x === p.x && n.y === p.y)) return;
+        window.DashboardGrid.applyWidgetGeometry(n.grid, it, p);
+        moved = true;
+      });
+      if (!moved) break;
+    }
+  }
   // 2.9) an instance that is now a group member must not also keep a standalone
   // tile (its atom/clone was relocated into the group body, leaving an empty
   // wrapper). Pool a primary's wrapper; drop a copy's empty wrapper.

@@ -55,6 +55,32 @@ function setSystemTab(name, options = {}) {
   }
 }
 
+// Recent traffic for the graph on the network card, oldest first: [down, up] in bytes/s.
+const NET_GRAPH_POINTS = 40;          // two minutes at one reading every 3 s
+const NET_GRAPH_FLOOR = 125000;       // 1 Mbps: idle chatter stays near the bottom
+const netHistory = [];
+
+// Pure: SVG paths for one direction in a 100 x 40 box, newest reading at the right edge.
+function netGraphPaths(values, max) {
+  if (values.length < 2) return { line: '', area: '' };
+  const step = 100 / (NET_GRAPH_POINTS - 1);
+  const x0 = 100 - (values.length - 1) * step;
+  const pts = values.map((v, i) => (x0 + i * step).toFixed(1) + ' ' + (39 - 37 * Math.min(1, v / max)).toFixed(1));
+  const line = 'M' + pts.join('L');
+  return { line, area: line + 'L100 40L' + x0.toFixed(1) + ' 40Z' };
+}
+
+function paintNetGraph(root) {
+  const max = Math.max(NET_GRAPH_FLOOR, ...netHistory.flat());
+  ['down', 'up'].forEach((dir, i) => {
+    const p = netGraphPaths(netHistory.map(h => h[i]), max);
+    ['line', 'area'].forEach(part => {
+      const path = sf(root, 'net-graph-' + dir + '-' + part);
+      if (path) path.setAttribute('d', p[part]);
+    });
+  });
+}
+
 function applyNetworkInto(root, data) {
   const ping = data.ping;
   const lat  = data.latency;
@@ -97,10 +123,12 @@ function applyNetworkInto(root, data) {
   const set = (name, text) => { const el = sf(root, name); if (el) el.textContent = text; };
   set('net-circle-pri-down', '↓ ' + dn.value + ' ' + dn.unit);
   set('net-circle-pri-up', '↑ ' + up.value + ' ' + up.unit);
-  set('net-circle-name', data.iface || 'Network');
+  paintNetGraph(root);
 }
 
 function applyNetwork(data) {
+  netHistory.push([Number(data.downloadBps) || 0, Number(data.uploadBps) || 0]);
+  if (netHistory.length > NET_GRAPH_POINTS) netHistory.shift();
   if (window.DashboardGrid && window.DashboardGrid.forEachInstance) {
     window.DashboardGrid.forEachInstance('system', root => applyNetworkInto(root, data));
   }

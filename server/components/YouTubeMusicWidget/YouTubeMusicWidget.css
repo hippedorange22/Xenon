@@ -113,8 +113,8 @@
 .ytm-source { padding: 12px 4px; font-size: 13px; color: #a6b1ad; }
 
 /* Up next and related */
-.ytm-note { display: flex; align-items: center; gap: 12px; padding: 0 4px 10px; font-size: 14px; line-height: 1.35; color: #cbd3d0; }
-.ytm-note > span { flex: 1 1 0; }
+.ytm-note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 0 4px 10px; font-size: 14px; line-height: 1.35; color: #cbd3d0; }
+.ytm-note > span { flex: 1 1 180px; }
 .ytm-link { flex: 0 0 auto; }
 .ytm-row {
   width: 100%; min-height: 60px; padding: 6px; border: 0; border-radius: 12px; background: none; text-align: left;
@@ -160,10 +160,10 @@
 /* Beside the tabs there is height to spare: cover on top, text under it. */
 @container (min-height: 360px) {
   .ytm-wrap:is([data-mode="split"], [data-mode="triple"]) .ytm-player {
-    --art: min(calc(100cqh - 262px), 24cqw);
+    --art: min(calc(100cqh - 288px), max(24cqw, 200px));
     grid-template-columns: minmax(0, 1fr); grid-template-areas: "art" "text" "seek" "ctl";
   }
-  .ytm-wrap:is([data-mode="split"], [data-mode="triple"]) .ytm-title { -webkit-line-clamp: 1; line-clamp: 1; }
+  .ytm-wrap:is([data-mode="split"], [data-mode="triple"]) .ytm-title { font-size: 20px; }
 }
 
 /* Short tiles that still have tabs: a tighter player, without the time labels. */

@@ -116,7 +116,7 @@ test('only YouTube Music and script managers may report as the companion', () =>
 });
 
 test('the arrangement follows the tile size', () => {
-  const at = { mini: [[160, 160], [400, 150], [900, 200]], tabs: [[400, 312], [300, 235], [300, 470]], stack: [[400, 700]], split: [[640, 300], [800, 470]], triple: [[1200, 470], [1900, 470]] };
+  const at = { mini: [[160, 160], [400, 150], [900, 200]], tabs: [[400, 312], [300, 235], [300, 400]], stack: [[400, 700], [380, 441]], split: [[640, 300], [536, 440], [800, 470]], triple: [[1200, 470], [1900, 470]] };
   for (const mode in at) for (const [w, h] of at[mode]) assert.equal(ytmLayoutFor(w, h), mode, `${w}x${h}`);
 });
 

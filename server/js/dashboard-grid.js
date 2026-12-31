@@ -54,6 +54,9 @@ const GRID_COLUMNS = 24;
 // "my widget disappears when I add another next to it" bug). 4 half-rows sits well
 // below the smallest size preset (h:6), so it only ever catches degenerate slivers.
 const MIN_TILE_H = 4;
+// A clock is one line of text, so it stays usable a row shorter than the rest.
+const MIN_TILE_H_BY_WIDGET = { digitalclock: 3 };
+const minTileH = (id) => MIN_TILE_H_BY_WIDGET[id] || MIN_TILE_H;
 // Row floor used by fitGridHeights() ONLY on a page that holds a single tile. A
 // lone tile otherwise drives the row height to whatever fills the viewport, so its
 // saved height became meaningless and shrinking it (fewer rows over the same height
@@ -408,8 +411,9 @@ function applyWidgetGeometry(grid, el, pref) {
     // max() heals a layout already saved with a degenerate height (e.g. h:1) so it
     // renders usably instead of a 1-row crush; the corrected height persists on the
     // next serialize.
-    const h = Math.max(Number(pref.h) || 1, MIN_TILE_H);
-    grid.update(el, { x: pref.x, y: pref.y, w: pref.w, h, minH: MIN_TILE_H });
+    const minH = minTileH(el.getAttribute('gs-id'));
+    const h = Math.max(Number(pref.h) || 1, minH);
+    grid.update(el, { x: pref.x, y: pref.y, w: pref.w, h, minH });
   } catch (e) { console.error('grid place failed', e); }
   _suppress = false;
 }

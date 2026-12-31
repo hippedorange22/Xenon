@@ -71,6 +71,10 @@
 }
 .deck-root[data-keysize="sm"] { --deck-gap: 7px; }
 .deck-root[data-keysize="lg"] { --deck-gap: 13px; }
+/* With a hand-picked grid nothing is counted from the gap, so the keys can have it. */
+.deck-root[data-fit="fixed"] { --deck-gap: 9px; }
+.deck-root[data-fit="fixed"] .deck-device { padding: 10px; }
+.deck-root[data-fit="fixed"] .deck-bar { padding: 0 6px; }
 
 /* ── The device chassis: a matte body holding faceplate + key well + screen ── */
 .deck-device {
@@ -100,7 +104,7 @@
   background: radial-gradient(130% 70% at 50% -12%, rgba(255, 255, 255, .07), transparent 50%);
 }
 
-/* ── Faceplate header: profile name · page readout · edit ──────────── */
+/* ── Faceplate header: profile name · page arrows · edit ──────────── */
 .deck-bar {
   position: relative; z-index: 1;
   display: flex; align-items: center; gap: 8px; min-height: 22px;
@@ -129,17 +133,8 @@
   box-shadow: 0 0 8px rgba(var(--accent-rgb, 43,108,255), .9), inset 0 0 2px rgba(255,255,255,.6);
 }
 .deck-bar .deck-spacer { flex: 1; }
-.deck-bar .deck-index {
-  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
-  font-size: 10.5px; font-variant-numeric: tabular-nums; letter-spacing: .06em;
-  color: color-mix(in srgb, var(--accent, #7aa2ff) 82%, #cfe0ff);
-  padding: 3px 8px; border-radius: 6px;
-  background: rgba(6, 9, 15, .8); border: 1px solid rgba(255,255,255,.06);
-  box-shadow: inset 0 0 8px rgba(var(--accent-rgb, 43,108,255), .25);
-  text-shadow: 0 0 6px rgba(var(--accent-rgb, 43,108,255), .55);
-}
 .deck-bar .deck-edit {
-  width: 26px; height: 26px; border-radius: 8px; border: 1px solid rgba(255,255,255,.1); cursor: pointer;
+  width: 38px; height: 32px; border-radius: 8px; border: 1px solid rgba(255,255,255,.1); cursor: pointer;
   background: linear-gradient(180deg, rgba(255,255,255,.1), rgba(255,255,255,.02)); color: var(--text-dim, #aeb4c2);
   display: flex; align-items: center; justify-content: center;
   box-shadow: inset 0 1px 0 rgba(255,255,255,.14), 0 1px 2px rgba(0,0,0,.4);
@@ -538,6 +533,12 @@ body.perf-mode .deck-key .deck-key-anim { opacity: 0; }
 .deck-arrow:hover:not([disabled]) { filter: brightness(1.25); color: var(--text, #e7e9ee); }
 .deck-arrow:active:not([disabled]), .deck-arrow.is-drop:not([disabled]) { transform: translateY(1px); background: rgba(255, 255, 255, 0.15); border-radius: 4px; }
 .deck-arrow[disabled] { opacity: .3; cursor: default; }
+/* In the header: drawn small to leave the height to the keys, but each control
+   answers to touches in a 44px-high area around it. */
+.deck-bar .deck-foot { gap: 6px; margin-right: 6px; }
+.deck-bar .deck-arrow { width: 48px; height: 32px; font-size: 17px; }
+.deck-bar :is(.deck-arrow, .deck-edit, .deck-back, .deck-crumb-btn) { position: relative; touch-action: manipulation; }
+.deck-bar :is(.deck-arrow, .deck-edit, .deck-back, .deck-crumb-btn)::after { content: ''; position: absolute; inset: -6px -3px; }
 .deck-dots { display: flex; gap: 6px; align-items: center; }
 .deck-dots i {
   width: 6px; height: 6px; border-radius: 50%; background: rgba(255,255,255,.18);

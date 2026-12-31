@@ -1410,6 +1410,7 @@
     root.dataset.capstyle = cfg.capStyle;
     root.dataset.shape = cfg.keyShape;
     root.dataset.plate = cfg.plate;
+    root.dataset.fit = cfg.autoFit ? 'auto' : 'fixed';
     root.style.setProperty('--deck-cols', cfg.cols);
     root.style.setProperty('--deck-rows', cfg.rows);
     root.style.setProperty('--deck-key-min', keyMinFor(cfg) + 'px');
@@ -1932,6 +1933,7 @@
     root.dataset.capstyle = cfg.capStyle;
     root.dataset.shape = cfg.keyShape;
     root.dataset.plate = cfg.plate;
+    root.dataset.fit = cfg.autoFit ? 'auto' : 'fixed';
     root.style.setProperty('--deck-cols', cfg.cols);
     root.style.setProperty('--deck-rows', cfg.rows);
     root.style.setProperty('--deck-key-min', keyMinFor(cfg) + 'px');
@@ -1966,7 +1968,6 @@
       bar.appendChild(el('span', 'deck-crumb', crumbLabel(cfg, state)));
     }
     bar.appendChild(el('span', 'deck-spacer'));
-    bar.appendChild(el('span', 'deck-index', (view.pageIndex + 1) + ' / ' + view.pageCount));
     const edit = el('button', 'deck-edit');
     edit.type = 'button';
     if (state.editing) edit.classList.add('is-on');
@@ -2023,7 +2024,9 @@
     well.appendChild(grid);
     device.appendChild(well);
 
-    // Footer: arrows + page dots (only when more than one page, or in edit mode)
+    // Arrows + page dots (only when more than one page, or in edit mode). They sit in
+    // the header, which leaves the height to the keys; editing adds more buttons and
+    // keeps them in a footer.
     if (view.pageCount > 1 || state.editing) {
       const foot = el('div', 'deck-foot');
       const prev = el('button', 'deck-arrow deck-prev', '‹'); prev.type = 'button';
@@ -2055,7 +2058,7 @@
           foot.appendChild(delPg);
         }
       }
-      device.appendChild(foot);
+      if (state.editing) device.appendChild(foot); else bar.insertBefore(foot, edit);
     }
 
     // Now-playing dock (optional). Hidden while editing: it steals vertical

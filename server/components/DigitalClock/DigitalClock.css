@@ -94,3 +94,11 @@
   .dclock-ampm { font-size: 0.85rem; }
   .dclock-date { display: none; }
 }
+
+/* Short and wide: the date sits beside the time instead of under it. */
+@container digitalclock (max-height: 130px) and (min-aspect-ratio: 5/2) {
+  .dclock-wrap { flex-direction: row; gap: 5cqi; padding: 6px 14px; }
+  .dclock-hour, .dclock-colon, .dclock-min { font-size: min(62cqh, 18cqi); }
+  .dclock-ampm { font-size: max(13px, 4.5cqi); }
+  .dclock-date { display: block; font-size: max(14px, 4.6cqi); opacity: 0.75; }
+}

@@ -17,8 +17,8 @@
 function ytmLayoutFor(w, h) {
   if (w < 250 || h < 230) return 'mini';
   if (w >= 1040 && h >= 240) return 'triple';
-  if (w >= 560 && w / h >= 1.25) return 'split';
-  if (h >= 520) return 'stack';
+  if (w >= 500 && w / h >= 1.15) return 'split';
+  if (h >= 420) return 'stack';
   return 'tabs';
 }
 

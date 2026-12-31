@@ -646,17 +646,16 @@
           </div>
           <div class="stat-box-circle" data-system-card="net">
             <div class="circle-title">NET</div>
-            <div class="circle-chart-container">
-              <svg class="circle-chart" viewBox="0 0 36 36">
-                <path class="circle-bg" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
-                <path class="circle-fill net-fill" stroke-dasharray="100, 100" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
+            <div class="net-card">
+              <div class="circle-val-net net-down" data-sf="net-circle-pri-down">↓ --</div>
+              <div class="circle-val-net net-up" data-sf="net-circle-pri-up">↑ --</div>
+              <svg class="net-graph" viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true">
+                <path class="net-area net-down" data-sf="net-graph-down-area" />
+                <path class="net-area net-up" data-sf="net-graph-up-area" />
+                <path class="net-line net-down" data-sf="net-graph-down-line" />
+                <path class="net-line net-up" data-sf="net-graph-up-line" />
               </svg>
-              <div class="circle-content">
-                <div class="circle-val-net" data-sf="net-circle-pri-down">↓ --</div>
-                <div class="circle-val-net" data-sf="net-circle-pri-up">↑ --</div>
-              </div>
             </div>
-            <div class="circle-sub" data-sf="net-circle-name">--</div>
           </div>
         </div>
         <div class="sys-subsection" id="sys-net-label" data-i18n="sys_tab_net" hidden>Rete &amp; Gaming</div>

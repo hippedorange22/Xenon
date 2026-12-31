@@ -559,7 +559,6 @@
 .cpu-fill { stroke: var(--green); }
 .gpu-fill { stroke: #4c8cff; }
 .ram-fill { stroke: #ffb74d; }
-.net-fill { stroke: #a374ff; }
 
 .circle-content {
   position: absolute;
@@ -629,6 +628,15 @@
   .system-block .sys-optimize-btn { width: 44px; padding: 0; justify-content: center; }
   .system-block .sys-optimize-btn svg { width: 20px; height: 20px; }
 }
+/* Very narrow: the two view buttons become one that switches to the other view. */
+@container systile (max-width: 330px) {
+  .system-block .system-tabs-left { padding: 3px; gap: 0; }
+  .system-block .sys-tab { width: 38px; }
+  .system-block .sys-optimize-btn { width: 42px; }
+  .system-block .sys-view-btn.active { display: none; }
+  .stat-box-circle { padding: 6px; }
+  .system-block .stat-head-name { display: none; }
+}
 @container systile (max-width: 440px) {
   .system-block .sys-uptime { display: none; }
 }
@@ -678,6 +686,14 @@
 .circle-val-pri { font-size: calc(var(--ring) * 0.25); }
 .circle-val-sec { font-size: max(13px, calc(var(--ring) * 0.13)); }
 .circle-val-net { font-size: max(12px, calc(var(--ring) * 0.115)); line-height: 1.45; font-weight: 900; color: #fff; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* Network has no natural 100%, so its card is a graph of the last two minutes. */
+.net-card { flex: 1 1 0; align-self: stretch; min-height: 0; margin-top: 22px; display: flex; flex-direction: column; }
+.net-card .circle-val-net { font-size: clamp(12px, 12cqw, 19px); line-height: 1.3; padding-left: 4px; }
+.net-card .net-down { color: #b794ff; }
+.net-card .net-up { color: #4cc9e8; }
+.net-graph { flex: 1 1 0; min-height: 0; width: 100%; margin-top: 6px; border-bottom: 1px solid rgba(255,255,255,0.14); }
+.net-area { fill: currentColor; opacity: 0.16; }
+.net-line { fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 .stat-box-circle[data-heat="warm"] .circle-fill { stroke: var(--amber); }
 .stat-box-circle[data-heat="hot"] .circle-fill { stroke: var(--red); }
 

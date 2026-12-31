@@ -39,7 +39,8 @@ function applyCircleInto(root, card, usage, temp, name) {
   const heat = hasTemp ? Math.round(temp) + '°C' : '';
   set('pri', showTemp ? heat : load);
   set('sec', showTemp ? load : heat);
-  set('name', name || '--');
+  // The maker's name is dropped: the model is what tells parts apart, and it has to fit.
+  set('name', (name || '--').replace(/^(AMD|NVIDIA|Intel)\s+/i, ''));
   const path = sf(root, card + '-circle-path');
   if (!path) return;
   const pct = showTemp ? temp : (Number.isFinite(usage) ? usage : 0);
@@ -204,7 +205,10 @@ function applySystemInto(root, data) {
   applyCircleInto(root, 'cpu', cpu, cpuTemp, shortHwName(data.cpuName));
   applyCircleInto(root, 'gpu', data.gpu == null ? NaN : Number(data.gpu), gpuTemp, shortHwName(data.gpuName));
 
-  set('ram-circle-name', (ramDetail.moduleName || data.ramName || '').split(' ')[0] || 'RAM');
+  // The reading inside the ring is what is used; under it, what is installed. Windows
+  // reports a little less than the sticks add up to, hence the rounding.
+  const ramTotal = data.memory ? Math.round(data.memory.total / 1073741824) + ' GB' : '';
+  set('ram-circle-name', [ramTotal, ramDetail.type || 'RAM'].filter(Boolean).join(' '));
   set('ram-circle-pri', ram + '%');
   set('ram-circle-sec', data.memory ? formatBytes(data.memory.used) : '');
   const ramCirclePath = sf(root, 'ram-circle-path');

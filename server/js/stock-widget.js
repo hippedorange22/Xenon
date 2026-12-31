@@ -29,6 +29,7 @@
   let gradSeq = 0;              // unique gradient ids so two charts never collide
 
   // ── search (add box) state — shared across mounts ──
+  let searchOpen = false;   // the box is behind a button in the header
   let searchQuery = '';
   let searchResults = [];   // [{symbol,name,exchange,type}]
   let searchBusy = false;
@@ -130,7 +131,8 @@
     right.appendChild(el('div', 'sw-row-price', fmtPrice(q.price, q.currency)));
     right.appendChild(changePill(q.changePct));
     r.appendChild(right);
-    r.appendChild(removeBtn(q.symbol));
+    // No remove button here: it only showed on hover, so on a touchscreen it was an
+    // invisible spot that deleted the row. The detail view has a visible one.
     r.addEventListener('click', () => { view = { mode: 'detail', symbol: q.symbol, range: view.range || '1d' }; paint(); loadChart(q.symbol, view.range); });
     return r;
   }
@@ -143,12 +145,12 @@
     main.append(el('div', 'sw-row-name', q.name || q.symbol), el('div', 'sw-row-sym', q.symbol));
     r.appendChild(main);
     r.appendChild(el('div', 'sw-row-nodata', t('stocks_no_data', 'No data')));
-    r.appendChild(removeBtn(q.symbol, true));
+    r.appendChild(removeBtn(q.symbol));
     return r;
   }
 
-  function removeBtn(sym, always) {
-    const b = el('button', 'sw-row-rm' + (always ? ' is-shown' : ''));
+  function removeBtn(sym) {
+    const b = el('button', 'sw-row-rm');
     b.type = 'button';
     b.setAttribute('aria-label', t('stocks_remove', 'Remove') + ' ' + sym);
     b.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
@@ -157,6 +159,30 @@
   }
 
   // ── search-driven add box ──
+  const SEARCH_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>';
+  function clearSearch() {
+    if (searchTimer) { clearTimeout(searchTimer); searchTimer = 0; }
+    searchSeq++;                 // drop an answer still on its way
+    searchQuery = ''; searchResults = []; searchResultsFor = ''; searchBusy = false;
+  }
+  function setSearchOpen(open, mount) {
+    searchOpen = open;
+    if (!open) clearSearch();
+    paint();
+    const input = open && mount.querySelector('.sw-add-input');
+    if (input) input.focus();
+  }
+  function searchBtn(mount) {
+    const b = el('button', 'sw-search-btn' + (searchOpen ? ' is-active' : ''));
+    b.type = 'button';
+    b.innerHTML = SEARCH_SVG;    // static, trusted SVG
+    b.title = t('stocks_search_ph', 'Search a company or symbol…');
+    b.setAttribute('aria-label', b.title);
+    b.setAttribute('aria-expanded', String(searchOpen));
+    b.addEventListener('click', () => setSearchOpen(!searchOpen, mount));
+    return b;
+  }
+
   function addBox() {
     const box = el('div', 'sw-add');
     const field = el('div', 'sw-add-field');
@@ -179,7 +205,7 @@
       scheduleSearch();            // updates ONLY the dropdown, keeps focus + caret
     });
     input.addEventListener('keydown', async (e) => {
-      if (e.key === 'Escape') { searchQuery = ''; input.value = ''; searchResults = []; searchResultsFor = ''; searchBusy = false; refreshResults(); return; }
+      if (e.key === 'Escape') { setSearchOpen(false); return; }
       if (e.key !== 'Enter') return;
       e.preventDefault();
       const raw = input.value.trim();
@@ -267,12 +293,12 @@
   async function addSymbol(r) {
     if (!r || !r.symbol) return;
     const ok = await postWatchlist('add', r.symbol, r.name);
-    if (ok) { searchQuery = ''; searchResults = []; searchSeq++; await refresh(); }
+    if (ok) { searchOpen = false; clearSearch(); await refresh(); }
     else if (window.XenonToast) window.XenonToast.show({ type: 'error', title: t('stocks_add_fail', 'Could not add symbol'), message: r.symbol });
   }
   async function addRawSymbol(raw) {
     const ok = await postWatchlist('add', raw, '');
-    if (ok) { searchQuery = ''; searchResults = []; searchSeq++; await refresh(); }
+    if (ok) { searchOpen = false; clearSearch(); await refresh(); }
     else if (window.XenonToast) window.XenonToast.show({ type: 'error', title: t('stocks_add_fail', 'Could not add symbol'), message: raw });
   }
 
@@ -456,14 +482,19 @@
     const rows = displayRows();
     if (rows.length) titleWrap.appendChild(el('span', 'sw-count', String(rows.length)));
     head.appendChild(titleWrap);
+    const right = el('div', 'sw-head-right');
     if (meta.provider) {
       const src = el('span', 'sw-src');
       src.append(el('span', 'sw-src-dot'), el('span', null, providerLabel(meta.provider)));
-      head.appendChild(src);
+      right.appendChild(src);
     }
+    // With nothing listed the box is the only thing to do here, so it stays open.
+    const empty = quotes !== null && !rows.length;
+    if (!empty) right.appendChild(searchBtn(mount));
+    head.appendChild(right);
     wrap.appendChild(head);
 
-    wrap.appendChild(addBox());
+    if (searchOpen || empty) wrap.appendChild(addBox());
 
     const list = el('div', 'sw-list');
     if (quotes === null && !watchlist.length) {
