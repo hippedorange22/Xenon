@@ -77,7 +77,7 @@ window.MusicVisualizer = (() => {
     thumb = src;
     const send = (pair) => {
       if (src !== thumb) return;
-      const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
+      const accent = document.documentElement.style.getPropertyValue('--accent').trim();   // computed, it is an rgb()
       const hexes = pair ? (pair.ledPalette && pair.ledPalette.length ? pair.ledPalette : [pair.led]) : [/^#[0-9a-f]{6}$/i.test(accent) ? accent : '#1ed760'];
       const key = hexes.join();
       if (key === colourKey) return;

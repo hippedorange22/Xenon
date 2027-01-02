@@ -12,7 +12,7 @@ const SPOTIFY = { active: true, source: 'Spotify.exe', playbackStatus: 'Playing'
 const VIDEO = { ...SPOTIFY, source: 'Chrome', title: 'SECRET video', artist: 'SECRET channel' };
 
 test('the feed is exactly the allow-list, whatever the payload holds', () => {
-  assert.deepEqual(Object.keys(publicState(SPOTIFY, AMBIENT, OWN)).sort(), ['artist', 'blackout', 'closable', 'darkAfter', 'lights', 'offAfter', 'open', 'playing', 'resident', 'screens', 'show', 'title']);
+  assert.deepEqual(Object.keys(publicState(SPOTIFY, AMBIENT, OWN)).sort(), ['artist', 'blackout', 'closable', 'darkAfter', 'glow', 'lights', 'offAfter', 'open', 'playing', 'resident', 'screens', 'show', 'tint', 'title']);
   for (const m of [SPOTIFY, VIDEO, { ...VIDEO, source: '' }, { ...VIDEO, active: false }, null]) {
     assert.ok(!JSON.stringify([publicState(m, AMBIENT, OWN), publicArt(m)]).includes('SECRET'));
   }
@@ -33,7 +33,7 @@ function rig(settings, retryMs) {
   const log = [];
   const box = { media: SPOTIFY, ambient: { ...AMBIENT } };
   const idle = createIdle({
-    getMedia: async () => box.media, ambientView: () => box.ambient, media: async (a) => log.push(a),
+    colors: () => box.colors || {}, getMedia: async () => box.media, ambientView: () => box.ambient, media: async (a) => log.push(a),
     woke: () => log.push('woke'), ambient: async (n, m) => log.push(`${n} ${m}`), startHelper: async (n) => log.push(n > 1 ? `start ${n}` : 'start'), retryMs, onCovered: (c) => log.push(`covered ${c}`), lockedDark: (d) => { if (d || box.dark) log.push(`dark ${d}`); box.dark = d; },
   }, settings);
   const attach = () => {
@@ -159,4 +159,27 @@ test('a closed panel uncovers the dashboard', async () => {
   a.req.emit('close');
   assert.equal(log.pop(), 'covered false');
   assert.equal(idle.change('toggle').on, true);
+});
+
+test('the panel gets the lights only while it shows, and only when no cover decides', async () => {
+  const { idle, box, attach, tick } = rig();
+  const room = 'ff8000'.repeat(8);
+  box.colors = { cover: true, follow: true, accent: '#123456', room };
+  const a = attach(); await tick();
+  const state = () => a.got.filter((g) => 'show' in g).pop();
+  const rooms = () => a.got.filter((g) => 'room' in g).map((g) => g.room);
+  await idle.command({ cmd: 'covered', on: true });
+  assert.deepEqual([state().glow, state().tint, rooms()], [true, '', []]);
+  box.colors = { ...box.colors, cover: false };               // paused for three minutes
+  await idle.refresh();
+  assert.deepEqual([state().glow, state().tint, rooms()], [false, '#123456', [room]]);
+  await idle.command({ cmd: 'covered', on: false });
+  box.colors.room = '0080ff'.repeat(8); idle.paint();
+  assert.equal(rooms().length, 1);                            // hidden: left alone
+  await idle.command({ cmd: 'covered', on: true });
+  box.colors.room = null; idle.paint();                       // the lights went out
+  assert.deepEqual(rooms(), [room, '0080ff'.repeat(8), null]);
+  box.colors = { cover: true, follow: false, accent: 'javascript', room };
+  box.media = VIDEO; await idle.command({ cmd: 'locked', on: true }); await tick();
+  assert.deepEqual([state().glow, state().tint, rooms().pop()], [false, '', room]);   // a hidden cover can't decide
 });

@@ -231,6 +231,9 @@ if (['full', 'agenda'].includes(activePanel)) { if (typeof loadTimers === 'funct
         if (window.CustomWidget) window.CustomWidget.onData('media', d);
       } catch {}
     });
+    es.addEventListener('accent_source', e => {
+      try { setAccentSource(JSON.parse(e.data)); } catch {}
+    });
     es.addEventListener('ytmusic', e => {
       try { if (window.YouTubeMusicWidget) window.YouTubeMusicWidget.onQueue(JSON.parse(e.data)); } catch {}
     });

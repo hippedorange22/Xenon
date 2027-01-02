@@ -796,6 +796,8 @@ async function installWidgetPayload(payload, origin) {
 const { writeFileAtomic } = require('./atomic-write');
 const { createAmbient, parseRecentEffects } = require('./ambient');
 const { createIdle } = require('./idle');
+const { createSignalColors, savedZones } = require('./signal-colors');
+const { createCoverLead } = require('./cover-lead');
 
 const BACKGROUND_MAX_BYTES = 200 * 1024 * 1024;
 const BACKGROUND_TRANSCODE_TIMEOUT_MS = 10 * 60 * 1000;
@@ -2963,7 +2965,9 @@ function applyStickyThumb(data) {
 }
 
 async function getMediaInfo(force = false) {
-  return mediaSite.annotate(await readMediaInfo(force));
+  const media = await mediaSite.annotate(await readMediaInfo(force));
+  coverLead.update(media);
+  return media;
 }
 
 async function readMediaInfo(force = false) {
@@ -8345,19 +8349,25 @@ function signalRgbBuiltInDir() {
 
 // SignalRGB names an effect by id in its own records: a cache folder for a
 // downloaded one, a file name for a built-in one. Its launcher wants the title.
-function signalRgbEffectTitle(id) {
+function signalRgbEffectFile(id) {
   const s = String(id || '');
   if (/^[\w-]{8,64}$/.test(s)) {
-    for (const base of [process.env.LOCALAPPDATA, process.env.APPDATA]) {
-      const title = base && readSignalRgbEffectTitle(path.join(base, 'WhirlwindFX', 'SignalRgb', 'cache', 'effects', s, 'effect.html'));
-      if (title) return title;
-    }
-    return null;
+    return [process.env.LOCALAPPDATA, process.env.APPDATA].filter(Boolean)
+      .map((base) => path.join(base, 'WhirlwindFX', 'SignalRgb', 'cache', 'effects', s, 'effect.html'))
+      .find((file) => readSignalRgbEffectTitle(file)) || null;
   }
   if (!/^[\w '&!().-]{1,100}\.html$/i.test(s)) return null;
   const dir = signalRgbBuiltInDir();
-  return dir ? readSignalRgbEffectTitle(path.join(dir, s)) : null;
+  return dir ? path.join(dir, s) : null;
 }
+function signalRgbEffectTitle(id) {
+  const file = signalRgbEffectFile(id);
+  return file ? readSignalRgbEffectTitle(file) : null;
+}
+const recentSignalRgbEffects = () => new Promise((resolve) => {
+  execFile('reg.exe', ['query', 'HKCU\\Software\\WhirlwindFX\\SignalRgb\\recentlyPlayed', '/s', '/v', 'items'],
+    { windowsHide: true, timeout: 5000 }, (err, stdout) => resolve(err ? [] : parseRecentEffects(stdout)));
+});
 
 const BLACKOUT_PROBE = process.env.XENON_BLACKOUT_PROBE === '1' ? ['--probe'] : []; // invisible, writes nothing: for testing
 let _blackoutChild = null;
@@ -8365,10 +8375,7 @@ const ambient = createAmbient({
   load: async () => JSON.parse(await fs.promises.readFile(AMBIENT_FILE, 'utf8')),
   save: (state) => writeFileAtomic(AMBIENT_FILE, JSON.stringify(state)),
   bootTime: () => Date.now() - os.uptime() * 1000,
-  recentEffectIds: () => new Promise((resolve) => {
-    execFile('reg.exe', ['query', 'HKCU\\Software\\WhirlwindFX\\SignalRgb\\recentlyPlayed', '/s', '/v', 'items'],
-      { windowsHide: true, timeout: 5000 }, (err, stdout) => resolve(err ? [] : parseRecentEffects(stdout)));
-  }),
+  recentEffectIds: recentSignalRgbEffects,
   effectTitle: signalRgbEffectTitle,
   applyEffect: (name) => deckRegistryDeps.signalRgbEffect(name),
   startHelper: async () => {
@@ -8392,6 +8399,7 @@ const ambient = createAmbient({
 
 // Idle mode's panel: the same helper program, run a second time with --idle.
 const idle = createIdle({
+  colors: () => ({ cover: coverLead.leads(), follow: !!(_serverHubSettings && _serverHubSettings.followSignalRgb === true), accent: _serverHubSettings && _serverHubSettings.accent, room: signalColors.room() }),
   getMedia: () => getMediaInfo(),
   ambientView: () => ambient.view(),
   media: (action) => mediaAction(action),
@@ -8411,6 +8419,26 @@ const idle = createIdle({
   woke: () => { ambient.wake().catch((e) => console.error('Ending the blackout:', e.message)); },
   lockedDark: (on) => { ambient.lockedDark(on).catch((e) => console.error('Locked blackout:', e.message)); },
 }, { lockPanel: hasLockScreen(), ...(() => { try { return JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'idle.json'), 'utf8')); } catch { return {}; } })() });
+
+// The lights' colours, for the panel and as the dashboard's accent.
+const signalColors = createSignalColors({
+  watched: () => sseClients.size > 0 || idle.covered(),
+  onRoom: () => idle.paint(),
+  onAccent: () => broadcastSSE('accent_source', accentSource()),
+  saved: async () => {
+    const [id] = await recentSignalRgbEffects();
+    const file = signalRgbEffectFile(id);
+    if (!file) return null;
+    const html = await fs.promises.readFile(file, 'utf8');
+    const values = await new Promise((resolve) => {
+      execFile('reg.exe', ['query', `HKCU\\Software\\WhirlwindFX\\SignalRgb\\effects\\${id}`], { windowsHide: true, timeout: 5000, maxBuffer: 4e6 }, (err, stdout) => resolve(err ? '' : stdout));
+    });
+    return savedZones(html, values);
+  },
+});
+const coverLead = createCoverLead({ onChange: () => { broadcastSSE('accent_source', accentSource()); idle.refresh().catch(() => {}); } });
+const accentSource = () => ({ cover: coverLead.leads(), lights: signalColors.accent() });
+function refreshSignalColors() { signalColors.enable(!!(_serverHubSettings && _serverHubSettings.followSignalRgb === true)); }
 
 async function scanSignalRgbEffects() {
   const localAppData = process.env.LOCALAPPDATA;
@@ -10393,6 +10421,7 @@ const server = http.createServer(async (req, res) => {
       // (sync() is idempotent) and re-filter the stored feed in case the
       // per-app mute list changed.
       refreshWinNotifWatch();
+      refreshSignalColors();
       winNotif.applyExclusions();
       // Wake word toggled → start/stop the mic listener (sync() is idempotent).
       refreshWakeWordWatch();
@@ -13258,6 +13287,7 @@ const server = http.createServer(async (req, res) => {
       else res.write('event: audio\ndata: {"unavailable":true}\n\n');
       res.write(now);
     }).catch(() => {});
+    res.write(`event: accent_source\ndata: ${JSON.stringify(accentSource())}\n\n`);
     // Seed the just-connected client with the current OBS state (if watching).
     if (obsStopWatch) { try { res.write(`event: obs\ndata: ${JSON.stringify(obsState)}\n\n`); } catch (e) { /* ignore */ } }
     if (obsStopWatch && obsPreview.image) { try { res.write(`event: obs_preview\ndata: ${JSON.stringify(obsPreview)}\n\n`); } catch (e) { /* ignore */ } }
@@ -13698,6 +13728,7 @@ function _startListen(host) {
     } catch (e) { console.error('Lighting Chroma runtime init failed:', e.message); }
     readHubSettings().then(s => {
       if (s) _serverHubSettings = s;
+      refreshSignalColors();
       // Apply persisted lighting config (no-op/zero-cost while master is OFF).
       try { lighting.applyConfig((s || _serverHubSettings).lighting); } catch (e) { console.error('Lighting init failed:', e.message); }
       // OpenRGB was removed from the product. Tear down anything a previous

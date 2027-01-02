@@ -2768,10 +2768,44 @@ if (window.matchMedia) {
 // off.
 let _dynamicAccent = null;
 
+// The server says whether the cover decides (server/cover-lead.js) and what colour the
+// room's lights have (server/signal-colors.js), so all displays change together.
+let _coverLeads = true;
+let _signalAccent = null;
+let _fadeTimer = null;
+
+function accentNow() {
+  return (_coverLeads && hubSettings.dynamicAlbumTheme !== false && _dynamicAccent)
+    || (hubSettings.followSignalRgb === true && _signalAccent) || hubSettings.accent;
+}
+
 function applyAccentColor() {
+  clearInterval(_fadeTimer);
+  paintAccent(accentNow());
+}
+
+// Over two seconds, in a few steps, since every step restyles the page.
+function fadeAccent() {
+  const from = hexToRgb(document.documentElement.style.getPropertyValue('--accent').trim() || hubSettings.accent);
+  const goal = accentNow(), to = hexToRgb(goal);
+  clearInterval(_fadeTimer);
+  if (document.hidden || from.join() === to.join()) { paintAccent(goal); return; }
+  let n = 0;
+  _fadeTimer = setInterval(() => {
+    n++;
+    if (n >= 10) { applyAccentColor(); return; }
+    paintAccent('#' + to.map((v, i) => Math.round(from[i] + (v - from[i]) * n / 10).toString(16).padStart(2, '0')).join(''));
+  }, 200);
+}
+
+function setAccentSource({ cover, lights }) {
+  _coverLeads = cover !== false;
+  _signalAccent = typeof lights === 'string' && /^#[0-9a-f]{6}$/i.test(lights) ? lights : null;
+  fadeAccent();
+}
+
+function paintAccent(accent) {
   const root = document.documentElement;
-  const useDynamic = hubSettings.dynamicAlbumTheme !== false && _dynamicAccent;
-  const accent = useDynamic ? _dynamicAccent : hubSettings.accent;
   root.style.setProperty('--accent', accent);
   root.style.setProperty('--green', accent);
   root.style.setProperty('--accent-rgb', hexToRgb(accent).join(', '));
@@ -5281,6 +5315,7 @@ function updateDynamicAlbumTheme(enabled) {
 function updateFollowSignalRgb(enabled) {
   hubSettings = normalizeSettings({ ...hubSettings, followSignalRgb: !!enabled });
   saveHubSettings();
+  fadeAccent();
   syncDynamicAlbumControls();
   setSettingsStatus('settings_saved', 'ok');
 }

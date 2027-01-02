@@ -14,7 +14,7 @@ const MUSIC_APPS = /^(?:spotify|tidal|deezer|applemusic|itunes|amazon music|musi
 const text = (v) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, 160) : '');
 const isMusic = (m) => MUSIC_APPS.test(String(m.source || '')) || (m.site === 'youtubemusic' && m.siteSure === true);
 
-function publicState(media, ambient, own, open = false) {
+function publicState(media, ambient, own, open = false, look = {}) {
   const m = media && typeof media === 'object' && media.active ? media : null;
   const music = !!m && (open || isMusic(m));
   const lit = (phase) => phase !== 'entering' && phase !== 'on';
@@ -31,6 +31,8 @@ function publicState(media, ambient, own, open = false) {
     playing: !!m && m.playbackStatus === 'Playing',
     title: music && text(m.title) ? text(m.title) : m ? (m.playbackStatus === 'Playing' ? 'Playing' : 'Paused') : '',
     artist: music ? text(m.artist) : '',
+    glow: look.glow === true,                                          // a calm light without music
+    tint: /^#[0-9a-f]{6}$/i.test(look.tint || '') ? look.tint : '',    // instead of the cover's colours
   };
 }
 // The cover's bytes as base64, or '' when there is none to show.
@@ -42,7 +44,7 @@ function publicArt(media, open = false) {
 
 const COMMANDS = new Set(['playpause', 'next', 'previous', 'lights', 'screens', 'close', 'covered', 'locked', 'dark', 'woke']);
 
-// deps: { getMedia(), ambientView(), media(action), ambient(name, mode), startHelper(attempt), onCovered(bool), lockedDark(bool), woke(), retryMs? }
+// deps: { colors() → { cover: whether the cover decides, follow, accent: the user's, room: the lights as hex or null }, getMedia(), ambientView(), media(action), ambient(name, mode), startHelper(attempt), onCovered(bool), lockedDark(bool), woke(), retryMs? }
 // settings: lockPanel, offAfterMinutes (0 never), blackAfterSeconds: how long the
 // other monitors rest on the lock screen before they go black (default 60, 0 never).
 // `attempt` counts the starts since a panel last connected.
@@ -57,6 +59,8 @@ function createIdle(deps, settings = {}) {
   let tries = 0;
   let retry = null;
   let unlocked = false;
+  let covered = false;
+  let lastRoom = null;
 
   const send = (res, obj) => { try { res.write(`data: ${JSON.stringify(obj)}\n\n`); } catch { clients.delete(res); } };
   async function refresh() {
@@ -65,8 +69,17 @@ function createIdle(deps, settings = {}) {
     const open = unlocked;   // read after the wait: it may have locked meanwhile
     const art = publicArt(media, open);
     if (art !== lastArt) { lastArt = art; for (const c of clients) send(c, { art, open }); }   // before the words it belongs to
-    const json = JSON.stringify(publicState(media, deps.ambientView(), own, open));
+    const c = colors(), led = c.cover && art !== '';
+    const json = JSON.stringify(publicState(media, deps.ambientView(), own, open, { glow: c.follow && led, tint: led ? '' : c.accent }));
     if (json !== lastState) { lastState = json; for (const c of clients) send(c, JSON.parse(json)); }
+    paint();
+  }
+  const colors = () => (deps.colors ? deps.colors() : {});
+  // The lights' colours go out only while the panel shows them, so a hidden one sleeps on.
+  function paint() {
+    if (!covered) return;
+    const c = colors(), room = (!(c.cover && lastArt) && c.room) || null;
+    if (room !== lastRoom) { lastRoom = room; for (const c of clients) send(c, { room }); }
   }
   const wanted = () => own.resident || own.on || deps.ambientView().lightsOut !== 'off';
   function ensure() {
@@ -97,13 +110,14 @@ function createIdle(deps, settings = {}) {
     tries = 0;
     clearTimeout(retry);
     unlocked = false;
-    lastState = ''; lastArt = null;   // a new panel gets everything
+    lastState = ''; lastArt = null; lastRoom = null;   // a new panel gets everything
     refresh().catch(() => {});
     if (!poll) { poll = setInterval(() => { for (const c of clients) { try { c.write(':\n\n'); } catch { /* closing */ } } refresh().catch(() => {}); }, 2000); if (poll.unref) poll.unref(); }
     req.on('close', () => {
       clients.delete(res);
       if (clients.size) return;
       unlocked = false;
+      covered = false;
       clearInterval(poll); poll = null;
       deps.onCovered(false);
       deps.lockedDark(false);
@@ -116,9 +130,9 @@ function createIdle(deps, settings = {}) {
     if (!COMMANDS.has(cmd)) return { ok: false, error: 'unknown_command' };
     if (cmd === 'locked') {
       unlocked = body.on === false;
-      lastState = ''; lastArt = null;   // the panel wiped what it had
+      lastState = ''; lastArt = null; lastRoom = null;   // the panel wiped what it had
       refresh().catch(() => {});
-    } else if (cmd === 'covered') deps.onCovered(body.on === true);
+    } else if (cmd === 'covered') { covered = body.on === true; deps.onCovered(covered); paint(); }
     else if (cmd === 'woke') deps.woke();
     else if (cmd === 'dark') deps.lockedDark(body.on === true && clients.size > 0);
     else if (cmd === 'close') change('off');
@@ -127,7 +141,7 @@ function createIdle(deps, settings = {}) {
     else { await deps.media(cmd); refresh().catch(() => {}); }
     return { ok: true };
   }
-  return { attach, command, change, ensure, refresh };
+  return { attach, command, change, ensure, refresh, paint, covered: () => covered };
 }
 
 module.exports = { createIdle, publicState, publicArt };
