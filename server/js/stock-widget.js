@@ -360,17 +360,17 @@
       if (cached) chartHost.appendChild(areaChart(cached, q));
       else chartHost.appendChild(el('div', 'sw-chart-loading', t('stocks_loading', 'Loading chart…')));
     }
-    body.appendChild(chartHost);
-
-    // Range switcher (segmented control)
+    // Range switcher along the bottom edge of the chart, where its time axis would be
     const ranges = el('div', 'sw-ranges');
     RANGES.forEach(rk => {
-      const b = el('button', 'sw-range' + (view.range === rk ? ' is-active' : ''), rk.toUpperCase());
+      const b = el('button', 'sw-range' + (view.range === rk ? ' is-active' : ''));
+      b.appendChild(el('span', null, rk.toUpperCase()));
       b.type = 'button';
       b.addEventListener('click', () => { view.range = rk; paint(); loadChart(q.symbol, rk); });
       ranges.appendChild(b);
     });
-    body.appendChild(ranges);
+    chartHost.appendChild(ranges);
+    body.appendChild(chartHost);
 
     const stats = el('div', 'sw-stats');
     stats.append(
