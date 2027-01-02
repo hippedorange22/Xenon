@@ -8351,6 +8351,8 @@ function signalRgbEffectTitle(id) {
   return dir ? readSignalRgbEffectTitle(path.join(dir, s)) : null;
 }
 
+const BLACKOUT_PROBE = process.env.XENON_BLACKOUT_PROBE === '1' ? ['--probe'] : []; // invisible, writes nothing: for testing
+let _blackoutChild = null;
 const ambient = createAmbient({
   load: async () => JSON.parse(await fs.promises.readFile(AMBIENT_FILE, 'utf8')),
   save: (state) => writeFileAtomic(AMBIENT_FILE, JSON.stringify(state)),
@@ -8361,24 +8363,22 @@ const ambient = createAmbient({
   }),
   effectTitle: signalRgbEffectTitle,
   applyEffect: (name) => deckRegistryDeps.signalRgbEffect(name),
-  listBrightness: async () => {
-    const env = await runDdcRequest({ action: 'list' }, 25000);
-    return (env.monitors || []).filter(m => m && m.features && m.features.brightness && m.features.brightness.supported)
-      .map(m => ({ key: m.key, value: m.features.brightness.cur }));
-  },
-  setBrightness: async (key, value) => {
-    const env = await runDdcRequest({ action: 'set', key, feature: 'brightness', value }, 25000);
-    if (!env || env.ok === false) throw new Error((env && env.err) || 'ddc write failed');
-  },
   startHelper: async () => {
     if (!fs.existsSync(BLACKOUT_EXE)) return false;
-    const args = ['--port', String(PORT)];
-    if (process.env.XENON_BLACKOUT_PROBE === '1') args.push('--probe'); // invisible windows, for testing
-    const child = spawn(BLACKOUT_EXE, args, { stdio: 'ignore', windowsHide: true });
+    const child = spawn(BLACKOUT_EXE, ['--port', String(PORT), ...BLACKOUT_PROBE], {
+      stdio: 'ignore', windowsHide: true,
+      detached: true, // or Windows ends it with the server, before it can restore the brightness
+    });
     child.on('error', (e) => console.error('Blackout helper failed:', e.message));
     child.unref();
+    _blackoutChild = child;
     return true;
   },
+  stopHelper: async () => { if (_blackoutChild) _blackoutChild.kill(); _blackoutChild = null; },
+  restoreBrightness: (levels) => new Promise((resolve) => {
+    execFile(BLACKOUT_EXE, [...BLACKOUT_PROBE, '--restore', ...levels.map(b => `${b.key}=${b.value}`)],
+      { windowsHide: true, timeout: 20000 }, (err) => resolve(!err));
+  }),
   onChange: (state) => broadcastSSE('ambient_modes', state),
 });
 
@@ -10028,6 +10028,8 @@ const server = http.createServer(async (req, res) => {
       if (!key || !DDC_FEATURES.has(feature) || !Number.isFinite(value)) {
         json({ ok: false, error: 'bad_request' }); return;
       }
+      // The blackout helper is the only writer of brightness while it runs.
+      if (feature === 'brightness' && ambient.view().blackout !== 'off') { json({ ok: false, error: 'blackout' }); return; }
       const env = await runDdcRequest({ action: 'set', key, feature, value: Math.round(value) });
       json(env.ok ? { ok: true, feature: env.feature, value: env.value }
                   : { ok: false, error: env.err || 'set_failed' });
@@ -10040,6 +10042,8 @@ const server = http.createServer(async (req, res) => {
       const body = JSON.parse(await readBody(req));
       const key = String(body.key || '');
       if (!key) { json({ ok: false, error: 'bad_request' }); return; }
+      // The blackout helper is the only writer of brightness while it runs.
+      if (ambient.view().blackout !== 'off') { json({ ok: false, error: 'blackout' }); return; }
       const env = await runDdcRequest({ action: 'reset', key });
       json(env.ok ? { ok: true, features: env.features || null }
                   : { ok: false, error: env.err || 'reset_failed' });

@@ -6,6 +6,11 @@
 // What must survive a crash (the previous effect and brightness) is on disk
 // before anything visible changes. Every side effect is injected, so the tests
 // touch no real monitor, registry or light.
+//
+// Brightness has one writer at a time. While the helper runs it does all the reading
+// and writing, and it may only dim once the server has the old values on disk. The
+// server writes (through a second, one-shot run of the helper program, which waits
+// for the first to be gone) only after the helper is lost.
 
 const GOOD_NIGHT = 'Good Night!';
 const SAME_BOOT_MS = 2 * 60 * 1000;
@@ -27,18 +32,17 @@ function normalize(raw) {
 }
 
 function createAmbient(deps) {
-  const t = { enterMs: 6000, leaveMs: 1500, lostMs: 3000, ...(deps.timeouts || {}) };
+  const t = { enterMs: 6000, leaveMs: 4000, lostMs: 3000, ...(deps.timeouts || {}) };
   let data = { ...EMPTY };
   const phase = { blackout: 'off', lightsOut: 'off' };
   const idle = () => ({ state: 'idle', error: null });
   const parts = { monitors: idle(), brightness: idle(), lights: idle() };
   const helpers = new Set();
   const waiters = new Set();
-  let covered = [];
-  let away = false;            // PIN page or lock screen: the monitors must be readable
   let lostTimer = null;
-  let queue = Promise.resolve();        // mode changes, one at a time
-  let levelQueue = Promise.resolve();   // DDC is slow (seconds), so it never holds up a mode change
+  let fresh = false;           // a new blackout whose brightness has not been read yet
+  let queue = Promise.resolve();    // mode changes, one at a time
+  let saving = Promise.resolve();   // and writes of the state file
 
   const view = () => ({
     blackout: phase.blackout,
@@ -49,10 +53,20 @@ function createAmbient(deps) {
   const emit = () => { try { deps.onChange(view()); } catch { /* a listener must not break a transition */ } };
   const setPart = (name, state, error = null) => { parts[name] = { state, error }; emit(); };
   const setPhase = (name, value) => { phase[name] = value; emit(); };
-  const save = () => { data.bootTime = deps.bootTime(); return deps.save({ ...data }); };
+  // Writes the newest state. Resolves to whether it is on disk; never rejects.
+  const save = () => {
+    saving = saving.then(async () => {
+      data.bootTime = deps.bootTime();
+      try { await deps.save({ ...data }); return true; } catch { return false; }
+    });
+    return saving;
+  };
   const enqueue = (run) => { const p = queue.then(run); queue = p.catch(() => {}); return p; };
+  // "on" or "off", then the saved levels. Levels after "on" are the permission to dim,
+  // so they are sent only when they are on disk.
+  const command = () => [data.blackout ? 'on' : 'off', ...(fresh ? [] : data.savedBrightness || []).map((b) => `${b.key}=${b.value}`)].join(' ');
   const sendHelpers = () => {
-    for (const res of helpers) { try { res.write(`data: ${JSON.stringify({ blackout: data.blackout })}\n\n`); } catch { helpers.delete(res); } }
+    for (const res of helpers) { try { res.write(`data: ${command()}\n\n`); } catch { helpers.delete(res); } }
   };
   // Resolves with the helper's report, or null when it stays silent.
   const waitFor = (want, ms) => new Promise((resolve) => {
@@ -62,42 +76,41 @@ function createAmbient(deps) {
   });
 
   // ── Brightness ──
-  const wantDim = () => data.blackout && !away;
-  const levelJob = (run) => { levelQueue = levelQueue.then(run).catch((e) => setPart('brightness', 'failed', String((e && e.message) || e))); return levelQueue; };
-  const writeLevels = async (pick) => {
-    const failed = [];
-    for (const b of data.savedBrightness || []) {
-      try { await deps.setBrightness(b.key, pick(b)); } catch { failed.push(b); }
-    }
-    return failed;
+  // The helper read the monitors, at the start of a blackout or after a display change.
+  async function gotLevels(list) {
+    if (!data.blackout) return;
+    const read = normalize({ savedBrightness: list }).savedBrightness || [];   // drops zeros
+    // Later readings only add monitors: a known one may be showing our own 0.
+    const [win, lose] = fresh ? [read, data.savedBrightness || []] : [data.savedBrightness || [], read];
+    const all = [...win, ...lose.filter((b) => !win.some((w) => w.key === b.key))];
+    data.savedBrightness = all.length ? all : null;
+    if (!all.length) { fresh = false; setPart('brightness', 'skipped', 'not_supported'); return; }
+    if (!await save()) { setPart('brightness', 'failed', 'not_saved'); return; }   // never dim what could not be undone
+    fresh = false;
+    if (data.blackout) sendHelpers();
+  }
+  const forgetLevels = async (failed) => {
+    const left = (data.savedBrightness || []).filter((b) => failed.includes(b.key));
+    data.savedBrightness = left.length ? left : null;   // what could not be restored stays saved
+    await save();
+    setPart('brightness', left.length ? 'failed' : 'idle', left.length ? 'restore_failed' : null);
   };
-  const dim = () => levelJob(async () => {
-    if (!wantDim()) return;
+  // Only without a working helper.
+  async function restoreWithoutHelper() {
+    try { await deps.stopHelper(); } catch { /* already gone */ }
+    if (!data.savedBrightness) return;
     setPart('brightness', 'pending');
-    if (!data.savedBrightness) {
-      const only = new Set(covered);
-      const found = (await deps.listBrightness()).filter((b) => only.has(b.key) && b.value > 0);
-      if (!wantDim()) { setPart('brightness', 'idle'); return; }   // switched back while reading
-      if (!found.length) { setPart('brightness', 'skipped', 'not_supported'); return; }
-      data.savedBrightness = found.map((b) => ({ key: b.key, value: b.value }));
-      await save();
-    }
-    const failed = await writeLevels(() => 0);
-    setPart('brightness', failed.length ? 'failed' : 'ok', failed.length ? 'write_failed' : null);
-  });
-  const undim = (forget) => levelJob(async () => {
-    if (!data.savedBrightness || (forget ? data.blackout : wantDim())) return;
-    setPart('brightness', 'pending');
-    const failed = await writeLevels((b) => b.value);
-    // A value that could not be written back stays saved, for the next attempt.
-    if (forget) { data.savedBrightness = failed.length ? failed : null; await save(); }
-    setPart('brightness', failed.length ? 'failed' : 'idle', failed.length ? 'restore_failed' : null);
-  });
+    let ok = false;
+    try { ok = await deps.restoreBrightness(data.savedBrightness); } catch { /* stays saved */ }
+    await forgetLevels(ok ? [] : data.savedBrightness.map((b) => b.key));
+  }
 
   // ── Blackout ──
-  async function enterBlackout() {
+  async function enterBlackout(resumed = false) {
     setPhase('blackout', 'entering');
     setPart('monitors', 'pending');
+    setPart('brightness', 'pending');
+    fresh = !resumed;
     data.blackout = true;
     await save();
     const report = waitFor('on', t.enterMs);
@@ -111,15 +124,16 @@ function createAmbient(deps) {
     }
     setPart('monitors', 'ok');
     setPhase('blackout', 'on');
-    dim();
   }
   async function leaveBlackout(error = null) {
     setPhase('blackout', 'leaving');
     data.blackout = false;
+    fresh = false;
     await save();
-    undim(true);
-    if (helpers.size) { const gone = waitFor('off', t.leaveMs); sendHelpers(); await gone; }
-    covered = [];
+    let gone = null;
+    if (helpers.size) { const report = waitFor('off', t.leaveMs); sendHelpers(); gone = await report; }
+    if (gone) await forgetLevels(gone.failed); else await restoreWithoutHelper();
+    if (!data.savedBrightness) setPart('brightness', 'idle');
     setPart('monitors', error ? 'failed' : 'idle', error);
     setPhase('blackout', 'off');
   }
@@ -204,7 +218,6 @@ function createAmbient(deps) {
       clearInterval(beat);
       helpers.delete(res);
       if (helpers.size) return;
-      away = false;
       if (!data.blackout) return;
       clearTimeout(lostTimer);
       lostTimer = setTimeout(() => { if (!helpers.size) enqueue(() => (data.blackout ? leaveBlackout('helper_lost') : null)); }, t.lostMs);
@@ -213,17 +226,22 @@ function createAmbient(deps) {
   function helperReport(body) {
     const b = body && typeof body === 'object' ? body : {};
     if (b.event === 'exit') { exit(); return; }
-    if (b.event === 'away') {
-      if (away === (b.away === true)) return;
-      away = b.away === true;
-      if (away) undim(false); else if (phase.blackout === 'on') dim();
+    const names = (v) => (Array.isArray(v) ? v.filter((k) => typeof k === 'string').slice(0, 16) : []);
+    if (b.event === 'levels') {
+      const list = Array.isArray(b.levels) ? b.levels.slice(0, 16) : [];
+      gotLevels(list.filter(Array.isArray).map(([key, value]) => ({ key, value })));
+      return;
+    }
+    if (b.event === 'brightness') {
+      if (!data.blackout) return;
+      if (names(b.failed).length) setPart('brightness', 'failed', 'write_failed');
+      else setPart('brightness', b.dim === true ? 'ok' : 'idle');
       return;
     }
     if (b.event !== 'on' && b.event !== 'off') return;
-    covered = Array.isArray(b.covered) ? b.covered.filter((k) => typeof k === 'string').slice(0, 16) : [];
     // It exits after this, so the next blackout must start a new one.
     if (b.event === 'off') { for (const res of helpers) { try { res.end(); } catch { /* closed */ } } helpers.clear(); }
-    for (const w of [...waiters]) if (w.want === b.event) w.done({ covered });
+    for (const w of [...waiters]) if (w.want === b.event) w.done({ covered: names(b.covered), failed: names(b.failed) });
   }
 
   // After a server restart the dark state carries on. After a reboot it does not:
@@ -231,17 +249,17 @@ function createAmbient(deps) {
   function init() {
     return enqueue(async () => {
       try { data = normalize(await deps.load()); } catch { data = { ...EMPTY }; }
-      if (!data.blackout && !data.lightsOut) { undim(true); return; }
+      if (!data.blackout && !data.lightsOut) { if (data.savedBrightness) await restoreWithoutHelper(); return; }
       if (Math.abs(deps.bootTime() - data.bootTime) > SAME_BOOT_MS) {
         if (data.lightsOut) await leaveLightsOut(); else await leaveBlackout();
         return;
       }
       if (data.lightsOut) { parts.lights = { state: 'ok', error: data.savedEffect ? null : 'effect_unknown' }; setPhase('lightsOut', 'on'); }
-      if (data.blackout) await enterBlackout();
+      if (data.blackout) await enterBlackout(true);
     });
   }
 
-  return { init, change, exit, attachHelper, helperReport, view, settled: () => queue.then(() => levelQueue) };
+  return { init, change, exit, attachHelper, helperReport, view, settled: () => queue.then(() => saving) };
 }
 
 // `reg query` output for recentlyPlayed → effect ids, newest first. Anything but
