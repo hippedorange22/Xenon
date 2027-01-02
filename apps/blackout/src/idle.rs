@@ -7,7 +7,8 @@
 use crate::audio::Audio;
 use crate::gfx::{Cover, Gfx};
 use crate::scene::*;
-use crate::{follow, on_secure_desktop, send, strip_rect, SERVER_LOST};
+use crate::night::{self, Night};
+use crate::{follow, pin_page, on_secure_desktop, send, strip_rect, SERVER_LOST};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::sync::mpsc::{channel, Sender};
@@ -36,10 +37,10 @@ const FADE_MS: f32 = 260.0;
 const SWITCH_HOLD: f64 = 2000.0;
 const PLAY_HOLD: f64 = 2500.0;
 
-enum Ev { Down(u32, f32, f32), Move(u32, f32, f32), Up(u32, f32, f32, bool), Volume, Locked(bool), Desktop, Display, Screen(bool), Resume, Settings, Quit }
+enum Ev { Pointer(i32, i32), Pressed, Down(u32, f32, f32), Move(u32, f32, f32), Up(u32, f32, f32, bool), Volume, Locked(bool), Desktop, Display, Screen(bool), Resume, Settings, Quit }
 enum Feed { State(State), Art { cover: Option<Cover>, open: bool }, Sound(Audio), Connected, Lost }
 #[derive(Clone, Default, PartialEq, Debug)]
-pub struct State { pub open: bool, pub show: bool, pub closable: bool, pub resident: bool, pub off_after: f64, pub lights: bool, pub screens: bool, pub playing: bool, pub title: String, pub artist: String }
+pub struct State { pub open: bool, pub show: bool, pub closable: bool, pub resident: bool, pub off_after: f64, pub dark_after: f64, pub blackout: bool, pub lights: bool, pub screens: bool, pub playing: bool, pub title: String, pub artist: String }
 
 static INBOX: Mutex<VecDeque<Feed>> = Mutex::new(VecDeque::new());
 thread_local!(static EVENTS: RefCell<VecDeque<Ev>> = RefCell::new(VecDeque::new()));
@@ -50,7 +51,7 @@ fn parse(line: &str) -> Option<Feed> {
     if let Some(art) = v.get("art") { // Decoded here, on the thread that reads the stream, so drawing never waits for it.
         return Some(Feed::Art { cover: Cover::decode(&base64(art.as_str()?)?).ok(), open: v.get("open").and_then(|x| x.as_bool()) != Some(false) }); }
     let (b, t) = (|k: &str| v.get(k).and_then(|x| x.as_bool()), |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string());
-    Some(Feed::State(State { open: b("open") != Some(false), show: b("show")?, closable: b("closable") == Some(true), resident: b("resident") == Some(true), off_after: v.get("offAfter").and_then(|x| x.as_f64()).unwrap_or(0.0),
+    Some(Feed::State(State { open: b("open") != Some(false), show: b("show")?, closable: b("closable") == Some(true), resident: b("resident") == Some(true), off_after: v.get("offAfter").and_then(|x| x.as_f64()).unwrap_or(0.0), dark_after: v.get("darkAfter").and_then(|x| x.as_f64()).unwrap_or(0.0), blackout: b("blackout") == Some(true),
         lights: b("lights") != Some(false), screens: b("screens") != Some(false), playing: b("playing") == Some(true), title: t("title"), artist: t("artist") }))
 }
 fn base64(s: &str) -> Option<Vec<u8>> {
@@ -110,8 +111,8 @@ fn keeps_on(locked: bool, open: bool, off: bool) -> bool { locked && open && !of
 const LOOK_AGAIN: f64 = 5000.0;
 
 struct App {
-    start: Instant, scene: Scene, gfx: Option<Gfx>, win: Option<HWND>, controller: HWND, fade: Tr, leaving: bool, covered: bool,
-    feed: State, locked: bool, secure: bool, ui_access: bool, screen_on: bool, power: HANDLE, holding_power: bool, locked_at: f64, off: bool,
+    start: Instant, night: Night, scene: Scene, gfx: Option<Gfx>, win: Option<HWND>, controller: HWND, fade: Tr, leaving: bool, covered: bool,
+    feed: State, locked: bool, secure: bool, settled: bool, ui_access: bool, screen_on: bool, power: HANDLE, holding_power: bool, locked_at: f64, off: bool,
     cover: Cover, audio: Option<Audio>, out: Option<Sender<String>>, finger: Option<(u32, f32)>, dir: f32, switch_hold: f64, play_hold: f64,
     last: f64, minute: f64, fails: u32, retry: f64, demo: bool, drawn: u32, fronts: u32, quit: bool, frame: f64, must_draw: bool,
     // For XENON_IDLE_STATS: touches, actions, late frames, the longest gap, time shown.
@@ -135,6 +136,7 @@ impl App {
         self.scene.set_clock(now, &c, &d);
     }
     fn act(&mut self, now: f64, a: Act) {
+        if let Act::Screens(true) = a { self.night.wake(now); } // also when only the timer made them dark
         self.acts += 1;
         match a {
             Act::Volume(v) => { if let Some(x) = self.audio.as_ref().filter(|_| !self.demo) { x.set_volume(v); } return; }
@@ -153,6 +155,8 @@ impl App {
         }
         if now >= self.play_hold && self.feed.playing != self.scene.playing { self.scene.set_playing(now, self.feed.playing); }
     }
+    /// Somebody is at the big monitors or has signed in: that ends a blackout of them.
+    fn woke(&mut self) { self.tell(serde_json::json!({ "cmd": "woke" })); }
     /// Forgets the song: words, cover (also the one sliding out) and its colours.
     fn wipe(&mut self) {
         self.feed.title = generic(&self.feed).into();
@@ -177,6 +181,8 @@ impl App {
                 let title = if s.title.is_empty() { "Nothing playing".to_string() } else { s.title.clone() };
                 let t = Track { title, artist: s.artist.clone(), colors: self.scene.track.colors };
                 if t.title != self.scene.track.title { self.scene.set_track(now, t, self.dir); self.dir = 1.0; } else { self.scene.set_track(now, t, 0.0); }
+                // Blackout went on or off, here or anywhere else.
+                if self.locked && s.blackout != self.feed.blackout { if s.blackout { self.night.cover(night::FADE); } else { self.night.wake(now); } }
                 self.feed = s;
                 if !self.feed.show && !self.feed.resident && self.win.is_none() { self.quit = true; } // called off before it opened
                 self.listen(); // also follows a change of speakers
@@ -186,7 +192,7 @@ impl App {
                 if let Some(v) = a.volume() { if !self.scene.holding() { self.scene.set_volume(v); } }
                 self.audio = Some(a);
             }
-            Feed::Connected => self.tell(serde_json::json!({ "cmd": "locked", "on": self.locked })),
+            Feed::Connected => { self.night.repeat(); self.tell(serde_json::json!({ "cmd": "locked", "on": self.locked })); }
             Feed::Lost => {
                 self.feed = State { resident: self.feed.resident, lights: true, screens: true, ..Default::default() };
                 self.scene.set_track(now, Track { title: "Nothing playing".into(), ..self.scene.track.clone() }, 1.0);
@@ -267,7 +273,10 @@ impl App {
 
     fn event(&mut self, now: f64, e: Ev) {
         if self.demo && matches!(e, Ev::Locked(_) | Ev::Desktop | Ev::Screen(_)) { return; } // measured in any state of the PC
+        if matches!(e, Ev::Down(..) | Ev::Move(..) | Ev::Up(..)) { self.night.touch(now); }
         match e {
+            Ev::Pointer(x, y) => if self.night.pointer(now, (x, y)) { self.woke(); },
+            Ev::Pressed => if self.night.pressed(now) { self.woke(); },
             Ev::Down(id, x, y) => if self.finger.is_none() && !self.leaving {
                 self.finger = Some((id, x));
                 self.touches += 1;
@@ -285,16 +294,25 @@ impl App {
                 self.locked = on;
                 self.locked_at = now;
                 self.off = false;
-                if on { self.secure = on_secure_desktop(); self.wipe(); }
+                if on {
+                    self.secure = on_secure_desktop();
+                    self.settled = !self.secure;
+                    self.wipe();
+                    self.night.wake(now);
+                    if self.feed.blackout { self.night.cover(1.0); } // it was on before: no lock screen first
+                } else { self.night.wake(now); self.woke(); }
                 self.tell(serde_json::json!({ "cmd": "locked", "on": on }));
             }
-            Ev::Desktop => self.secure = on_secure_desktop(),
-            Ev::Display => match displays_changed(self.place(), self.win.is_some()) {
+            Ev::Desktop => {
+                self.secure = on_secure_desktop();
+                if pin_page(self.locked, self.secure, &mut self.settled) { self.night.wake(now); self.woke(); }
+            }
+            Ev::Display => { self.night.displays(); match displays_changed(self.place(), self.win.is_some()) {
                 Moved::Place(r) => if let Some(h) = self.win { unsafe { let _ = SetWindowPos(h, Some(HWND_TOPMOST), r.left, r.top, 1920, 480, SWP_NOACTIVATE); } self.scene.redraw(); },
                 Moved::Close => self.close(),
                 Moved::Look => self.retry = now,
                 Moved::Nothing => {}
-            },
+            } }
             Ev::Screen(on) => { self.screen_on = on; if on { self.minute = 0.0; self.scene.redraw(); } }
             Ev::Resume => { self.minute = 0.0; self.scene.redraw(); self.listen(); }
             Ev::Settings => { self.scene.calm = calm(); self.minute = 0.0; }
@@ -327,6 +345,11 @@ impl App {
             self.fade.go(now, if want { 1.0 } else { 0.0 }, if self.scene.calm { 1.0 } else { FADE_MS }, 0.0, Ease::Out3);
         }
         self.hold_power();
+        // Only the signed build can cover the lock screen, and only beside a panel that is there.
+        let allowed = self.ui_access && self.locked && !self.secure && !self.off && !self.leaving && self.win.is_some() && self.gfx.is_some();
+        let (rest, tell) = self.night.turn(now, allowed, self.feed.dark_after * 1000.0);
+        wait = wait.min(rest);
+        if let Some(on) = tell { self.tell(serde_json::json!({ "cmd": "dark", "on": on })); }
         if self.win.is_none() { return if want { (self.retry - now).clamp(50.0, wait) } else { wait }; }
         self.reconcile(now);
         for t in [self.switch_hold, self.play_hold] { if t > now { wait = wait.min(t - now); } }
@@ -404,7 +427,7 @@ fn has_ui_access() -> bool {
         ok && v != 0
     }
 }
-fn is_locked() -> bool {
+pub fn is_locked() -> bool {
     unsafe {
         let (mut p, mut n) = (PWSTR::null(), 0);
         if WTSQuerySessionInformationW(None, WTS_CURRENT_SESSION, WTSSessionInfoEx, &mut p, &mut n).is_err() { return false; }
@@ -425,6 +448,16 @@ unsafe extern "system" fn panel(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESUL
         WM_POINTERUP => { let (x, y) = at(); push(Ev::Up(id, x, y, false)); }
         WM_POINTERCAPTURECHANGED => push(Ev::Up(id, 0.0, 0.0, true)),
         WM_POINTERACTIVATE | WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
+        _ => return DefWindowProcW(h, m, w, l),
+    }
+    LRESULT(0)
+}
+unsafe extern "system" fn black(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    match m {
+        WM_POINTERUPDATE | WM_NCPOINTERUPDATE | WM_MOUSEMOVE => { let mut p = POINT::default(); if GetCursorPos(&mut p).is_ok() { push(Ev::Pointer(p.x, p.y)); } }
+        WM_POINTERDOWN | WM_POINTERWHEEL | WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MOUSEWHEEL => push(Ev::Pressed),
+        WM_POINTERACTIVATE | WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
+        WM_SETCURSOR => { SetCursor(None); return LRESULT(1); }
         _ => return DefWindowProcW(h, m, w, l),
     }
     LRESULT(0)
@@ -457,6 +490,7 @@ pub fn run(args: &[String]) -> Result<()> {
         let _ = EnableMouseInPointer(true);
         let inst: HINSTANCE = GetModuleHandleW(None)?.into();
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(panel), hInstance: inst, lpszClassName: w!("XenonIdle"), hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() });
+        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(black), hInstance: inst, lpszClassName: night::CLASS, hbrBackground: HBRUSH(GetStockObject(BLACK_BRUSH).0), ..Default::default() });
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(control), hInstance: inst, lpszClassName: w!("XenonIdleController"), ..Default::default() });
         let c = CreateWindowExW(WS_EX_TOOLWINDOW, w!("XenonIdleController"), w!(""), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst), None)?;
         let _ = WTSRegisterSessionNotification(c, NOTIFY_FOR_THIS_SESSION);
@@ -466,12 +500,13 @@ pub fn run(args: &[String]) -> Result<()> {
         let power = PowerCreateRequest(&REASON_CONTEXT { Version: 0, Flags: POWER_REQUEST_CONTEXT_SIMPLE_STRING, Reason: REASON_CONTEXT_0 { SimpleReasonString: PWSTR(why.as_mut_ptr()) } }).unwrap_or(INVALID_HANDLE_VALUE);
         let timer = CreateWaitableTimerExW(None, None, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS.0)?;
 
-        let mut app = App { start: Instant::now(), scene: Scene::new(calm()), gfx: None, win: None, controller: c, fade: Tr::new(0.0), leaving: false, covered: false,
-            feed: State::default(), locked: is_locked(), secure: on_secure_desktop(), ui_access: has_ui_access(), screen_on: true, power, holding_power: false, locked_at: 0.0, off: false,
+        let mut app = App { start: Instant::now(), night: Night::new(), scene: Scene::new(calm()), gfx: None, win: None, controller: c, fade: Tr::new(0.0), leaving: false, covered: false,
+            feed: State::default(), locked: is_locked(), secure: on_secure_desktop(), settled: false, ui_access: has_ui_access(), screen_on: true, power, holding_power: false, locked_at: 0.0, off: false,
             cover: Cover::from_colors(&REST), audio: None, out: None, finger: None, dir: 1.0, switch_hold: 0.0, play_hold: 0.0,
             last: 0.0, minute: 0.0, fails: 0, retry: 0.0, demo: demo.is_some(), drawn: 0, fronts: 0, quit: false, frame: 16.0, must_draw: false,
             touches: 0, acts: 0, late: 0, worst: 0.0, opened: 0.0, flowing: false, rate: 0.0, busy: demo.as_deref() == Some("busy"), steps: [0.0; 4], slow: vec![] };
         app.scene.track.colors = REST;
+        app.settled = app.locked && !app.secure;
         if app.demo { app.locked = false; app.secure = false; }
         let mut stop = f64::MAX;
         if let Some(kind) = &demo {

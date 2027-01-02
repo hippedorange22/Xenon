@@ -7,6 +7,9 @@
 //! server to have it on disk, lowers it once the fade is done, and restores it before
 //! it exits, also when the server is gone. Only VCP 0x10, never the 1920x480 display.
 //!
+//! "dim" instead of "on" lowers the brightness without any windows, also while locked: the
+//! lock-screen panel draws those itself. "on+dim" is both.
+//!
 //! `--restore NAME=VALUE ...`  only writes those values, once no other copy runs.
 //! `--port N`  the server's port. `--probe`  the real code path with fully
 //! transparent, click-through windows and no hotkey; brightness writes go to
@@ -16,6 +19,7 @@ mod audio;
 mod gfx;
 mod idle;
 mod images;
+mod night;
 mod scene;
 use std::cell::RefCell;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -40,7 +44,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 const FADE_IN: Duration = Duration::from_millis(600);
 const FADE_OUT: Duration = Duration::from_millis(400);
 const SERVER_LOST: Duration = Duration::from_secs(10);
-const WM_MODE: u32 = WM_APP + 1; // wparam: 1 black, 0 clear
+const WM_MODE: u32 = WM_APP + 1; // wparam: 1 black, 2 dim while locked, 3 both, 0 clear
 const WM_RAISE: u32 = WM_APP + 2;
 const WM_DESKTOP: u32 = WM_APP + 3;
 const BRIGHTNESS: u8 = 0x10; // the only VCP code this program ever writes
@@ -54,7 +58,7 @@ struct Fade { from: u8, to: u8, start: Instant, length: Duration }
 type Levels = Vec<(String, u32)>;
 enum Ddc { Read, Write { levels: Levels, dim: bool } }
 #[derive(Default)]
-struct State { levels: Levels, sent: Option<(Levels, bool)>, ddc: Option<Sender<Ddc>>, ddc_thread: Option<JoinHandle<Vec<String>>>, windows: Vec<(HWND, String)>, black: bool, alpha: u8, fade: Option<Fade>, locked: bool, secure: bool, post: Option<Sender<String>> }
+struct State { levels: Levels, sent: Option<(Levels, bool)>, ddc: Option<Sender<Ddc>>, ddc_thread: Option<JoinHandle<Vec<String>>>, windows: Vec<(HWND, String)>, black: bool, night: bool, alpha: u8, fade: Option<Fade>, locked: bool, secure: bool, settled: bool, ended: bool, post: Option<Sender<String>> }
 thread_local!(static ST: RefCell<State> = RefCell::new(State::default()));
 fn st<R>(f: impl FnOnce(&mut State) -> R) -> R { ST.with(|s| f(&mut s.borrow_mut())) }
 
@@ -89,9 +93,9 @@ pub fn follow(path: &str, alive: &mut Instant, mut data: impl FnMut(&str)) -> st
     Ok(())
 }
 /// "on \\.\DISPLAY1=60": the mode, then the brightness values that are safely on disk.
-fn parse_command(line: &str) -> Option<(bool, Levels)> {
+fn parse_command(line: &str) -> Option<(usize, Levels)> {
     let mut words = line.split_whitespace();
-    let on = match words.next()? { "on" => true, "off" => false, _ => return None };
+    let on = match words.next()? { "on" => 1, "dim" => 2, "on+dim" => 3, "off" => 0, _ => return None };
     Some((on, words.filter_map(parse_level).collect()))
 }
 fn parse_level(word: &str) -> Option<(String, u32)> {
@@ -123,7 +127,7 @@ fn start_threads() {
         loop {
             let _ = follow("/ambient/stream", &mut alive, |line| if let Some((on, levels)) = parse_command(line) {
                 let boxed = Box::into_raw(Box::new(levels));
-                unsafe { let _ = PostMessageW(Some(HWND(CONTROLLER.load(Relaxed) as *mut _)), WM_MODE, WPARAM(on as usize), LPARAM(boxed as isize)); }
+                unsafe { let _ = PostMessageW(Some(HWND(CONTROLLER.load(Relaxed) as *mut _)), WM_MODE, WPARAM(on), LPARAM(boxed as isize)); }
             });
             if alive.elapsed() > SERVER_LOST { notify(WM_MODE, 0); return; }
             std::thread::sleep(Duration::from_secs(1));
@@ -202,7 +206,7 @@ fn write_levels(levels: &Levels, dim: bool) -> Vec<String> {
 /// What to write now, if anything: dark only when the fade is over, the values are
 /// on disk and nobody has to read the monitors (PIN page, lock screen, UAC).
 fn next_write(s: &State) -> Option<(Levels, bool)> {
-    let dim = s.black && s.fade.is_none() && !s.locked && !s.secure && !s.levels.is_empty();
+    let dim = !s.ended && (s.night || s.black && !s.locked) && s.fade.is_none() && !s.secure && !s.levels.is_empty();
     let dimmed = matches!(&s.sent, Some((_, true)));
     let next = (s.levels.clone(), dim);
     ((dim || dimmed) && s.sent.as_ref() != Some(&next)).then_some(next)
@@ -300,6 +304,13 @@ fn finish(c: HWND) {
     st(|s| s.post = None); // closes the channel; main waits for the last report
     unsafe { let _ = DestroyWindow(c); }
 }
+/// Whether this desktop switch is the PIN page. Locking itself passes through the secure
+/// desktop for half a second first, which is not somebody signing in.
+pub fn pin_page(locked: bool, secure: bool, settled: &mut bool) -> bool {
+    if !locked { *settled = false; return false; }
+    if !secure { *settled = true; return false; }
+    *settled
+}
 /// The PIN page and UAC prompts run on a desktop this process cannot open.
 pub fn on_secure_desktop() -> bool {
     unsafe {
@@ -330,24 +341,40 @@ unsafe extern "system" fn controller_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM)
                 let levels = *Box::from_raw(l.0 as *mut Levels);
                 if !levels.is_empty() { st(|s| s.levels = levels); }
             }
-            set_black(h, w.0 == 1);
-            update_brightness();
+            let (on, night) = (w.0 & 1 == 1, w.0 & 2 == 2);
+            let begins = night && !st(|s| std::mem::replace(&mut s.night, night));
+            if !night { st(|s| s.night = false); }
+            update_brightness(); // before a helper that is no longer needed ends
+            if on || !night { set_black(h, on); update_brightness(); } else if begins { read_brightness(); }
         }
         // Signing out or restarting: nobody would be left to restore it.
-        WM_ENDSESSION => if w.0 != 0 { st(|s| s.black = false); let l = st(|s| s.levels.clone()); if !l.is_empty() { write((l, false)); } finish(h); },
+        WM_ENDSESSION => if w.0 != 0 { st(|s| { s.black = false; s.night = false; }); let l = st(|s| s.levels.clone()); if !l.is_empty() { write((l, false)); } finish(h); },
         WM_TIMER => step_fade(h),
         WM_RAISE => if st(|s| s.black) { raise() },
         WM_HOTKEY => post("{\"event\":\"exit\"}".into()),
-        WM_DESKTOP => { st(|s| s.secure = on_secure_desktop()); update_brightness(); }
+        WM_DESKTOP => {
+            let secure = on_secure_desktop();
+            let pin = st(|s| { s.secure = secure; let pin = pin_page(s.locked, secure, &mut s.settled); s.ended |= pin; pin });
+            update_brightness();
+            if pin { post("{\"event\":\"wake\"}".into()); }
+        }
         WM_WTSSESSION_CHANGE => {
-            match w.0 as u32 { WTS_SESSION_LOCK => st(|s| s.locked = true), WTS_SESSION_UNLOCK => st(|s| s.locked = false), _ => {} }
+            match w.0 as u32 {
+                WTS_SESSION_LOCK => st(|s| { s.locked = true; s.settled = !s.secure; }),
+                // Nobody signs in to black monitors, however they went black. The values are
+                // written back here already; the windows go when the server agrees.
+                WTS_SESSION_UNLOCK => {
+                    st(|s| { s.locked = false; s.ended = true; });
+                    post("{\"event\":\"wake\"}".into());
+                }
+                _ => {}
+            }
             update_brightness();
         }
-        WM_DISPLAYCHANGE => if st(|s| s.black) {
-            destroy_windows();
-            create_windows();
+        WM_DISPLAYCHANGE => if st(|s| s.black || s.night) {
+            if st(|s| s.black) { destroy_windows(); create_windows(); }
             read_brightness();
-            if st(|s| s.fade.is_none()) { report(&[]); }
+            if st(|s| s.black && s.fade.is_none()) { report(&[]); }
             if let Some(n) = st(|s| s.sent.clone().filter(|n| n.1)) { write(n); } // a monitor may have come back bright
         },
         WM_DESTROY => PostQuitMessage(0),
@@ -383,6 +410,8 @@ fn main() -> Result<()> {
         CONTROLLER.store(c.0 as isize, Relaxed);
         let _ = WTSRegisterSessionNotification(c, NOTIFY_FOR_THIS_SESSION);
         for e in [EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_DESKTOPSWITCH] { SetWinEventHook(e, e, None, Some(on_event), 0, 0, WINEVENT_OUTOFCONTEXT); }
+        // It can be started while the PC is locked already.
+        st(|s| { s.locked = idle::is_locked(); s.secure = on_secure_desktop(); s.settled = s.locked && !s.secure; });
         start_threads();
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).as_bool() { DispatchMessageW(&m); }
@@ -396,10 +425,45 @@ mod tests {
     fn lv(v: u32) -> Levels { vec![("D1".into(), v)] }
     #[test]
     fn commands() {
-        assert_eq!(parse_command(r" on \\.\DISPLAY1=60"), Some((true, vec![(r"\\.\DISPLAY1".into(), 60)])));
-        assert_eq!(parse_command(" off"), Some((false, vec![])));
-        assert_eq!(parse_command(" on D1=0 D2=x D3"), Some((true, vec![])));
+        assert_eq!(parse_command(r" on \\.\DISPLAY1=60"), Some((1, vec![(r"\\.\DISPLAY1".into(), 60)])));
+        assert_eq!(parse_command("dim D1=60"), Some((2, lv(60))));
+        assert_eq!(parse_command("on+dim"), Some((3, vec![])));
+        assert_eq!(parse_command(" off"), Some((0, vec![])));
+        assert_eq!(parse_command(" on D1=0 D2=x D3"), Some((1, vec![])));
         assert_eq!(parse_command(" what"), None);
+    }
+    #[test]
+    fn the_pin_page_is_not_the_lock_itself() {
+        let mut settled = false;
+        assert!(!pin_page(true, true, &mut settled)); // passing through while locking
+        assert!(!pin_page(true, false, &mut settled)); // the lock screen
+        assert!(pin_page(true, true, &mut settled)); // a key was pressed
+        assert!(!pin_page(false, true, &mut settled)); // a UAC prompt, unlocked
+        assert!(!settled);
+    }
+    #[test]
+    fn the_lock_screen_dims_only_when_asked_and_never_over_the_pin_page() {
+        let mut s = State { night: true, locked: true, ..Default::default() };
+        assert_eq!(next_write(&s), None); // nothing on disk yet
+        s.levels = lv(60);
+        assert_eq!(next_write(&s), Some((lv(60), true)));
+        s.sent = next_write(&s);
+        s.secure = true;
+        assert_eq!(next_write(&s), Some((lv(60), false)));
+        s.secure = false;
+        s.secure = true;
+        s.ended = true; // the PIN page: bright for good, also when the desktop is back
+        s.secure = false;
+        assert_eq!(next_write(&s), Some((lv(60), false)));
+        s.ended = false;
+        s.night = false; // called off
+        assert_eq!(next_write(&s), Some((lv(60), false)));
+        s.sent = next_write(&s);
+        // A blackout from before the lock: bright while locked, dark again after.
+        s.black = true;
+        assert_eq!(next_write(&s), None);
+        s.locked = false;
+        assert_eq!(next_write(&s), Some((lv(60), true)));
     }
     #[test]
     fn dims_only_when_dark_saved_and_unlocked() {

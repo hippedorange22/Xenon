@@ -19,6 +19,7 @@ function rig(o = {}) {
   const attach = () => {
     let known = [];
     let faded = false;
+    let mode = '';
     const say = (body) => setTimeout(() => { if (pc.helper === req) api.helperReport(body); }, 1);
     const write = (dim) => {
       if (!known.length || (dim && !faded)) return [];
@@ -32,9 +33,11 @@ function rig(o = {}) {
       writeHead() {}, end() { if (pc.helper === req) pc.helper = null; req.emit('close'); },
       write(s) {
         if (!s.startsWith('data:') || o.silent) return;
-        const [mode, ...rest] = s.slice(5).trim().split(' ');
+        const [word, ...rest] = s.slice(5).trim().split(' ');
+        mode = word;
         if (rest.length) known = rest.map((w) => [w.split('=')[0], Number(w.split('=')[1])]);
-        if (mode === 'on') { write(true); return; }
+        if (mode === 'dim' || mode === 'on+dim') { faded = true; write(true); return; }
+        if (mode === 'on') { write(!pc.locked); return; }   // it lights up while locked
         const failed = write(false);
         if (!o.hangs) say({ event: 'off', covered: [], failed });
       },
@@ -44,7 +47,7 @@ function rig(o = {}) {
     if (o.silent) return;
     pc.read = () => say({ event: 'levels', levels: Object.entries(pc.levels).filter(([, v]) => v > 0) });
     pc.read();
-    setTimeout(() => { faded = true; say({ event: 'on', covered: pc.covered }); write(true); }, o.fadeMs || 5);
+    setTimeout(() => { if (!mode.startsWith('on')) return; faded = true; say({ event: 'on', covered: pc.covered }); write(!pc.locked); }, o.fadeMs || 5);
   };
   const api = createAmbient({
     load: async () => JSON.parse(pc.disk),
@@ -72,7 +75,8 @@ function rig(o = {}) {
     onChange: (v) => pc.seen.push(`${v.blackout}/${v.lightsOut}`),
     timeouts: { enterMs: 60, leaveMs: 30, lostMs: 20, confirmMs: 5 },
   });
-  return { api, pc, saved: () => JSON.parse(pc.disk), settle: async () => { await tick(15); await api.settled(); } };
+  return { api, pc, saved: () => JSON.parse(pc.disk), settle: async () => { await tick(15); await api.settled(); },
+    rest: async () => { for (let i = 0; i < 4; i++) { await tick(25); await api.settled(); } } };
 }
 
 test('blackout covers the monitors, dims them and puts the brightness back', async () => {
@@ -258,4 +262,98 @@ test('reading the SignalRGB history', () => {
 test('deck keys light while a mode is entering or on', () => {
   const lit = (v) => evaluateKeyState({ source: 'lightsOut' }, { lightsOut: v });
   assert.deepEqual(['off', 'entering', 'on', 'leaving', undefined].map(lit), [false, true, true, false, false]);
+});
+
+test('locked: the panel dims and restores, and no mode changes', async () => {
+  const { api, pc, saved, rest } = rig();
+  await api.lockedDark(true); await rest();
+  assert.equal(pc.levels.D1, 0);
+  assert.deepEqual(saved().savedBrightness, [{ key: 'D1', value: 60 }]);   // on disk before it went dark
+  assert.ok(pc.log.indexOf('save levels') < pc.log.indexOf('helper D1=0'));
+  assert.deepEqual([api.view().blackout, api.view().lightsOut, saved().blackout], ['off', 'off', false]);
+  await api.lockedDark(false); await rest();
+  assert.equal(pc.levels.D1, 60);
+  assert.equal(pc.helper, null);
+  assert.equal(saved().savedBrightness, null);
+});
+
+test('locked: signing in ends the blackout of Lights out and leaves the lights and their memory', async () => {
+  const { api, pc, rest } = rig();
+  await api.change('lightsOut', 'on'); await rest();
+  pc.locked = true;
+  await api.lockedDark(true); await rest();
+  assert.equal(pc.levels.D1, 0);
+  await api.lockedDark(false); await rest();
+  assert.equal(pc.levels.D1, 60);                          // the lock screen can be read
+  assert.deepEqual([api.view().blackout, api.view().lightsOut], ['on', 'on']);
+  assert.equal(pc.recent[0], 'gn');
+  assert.equal(pc.starts, 1);
+  await api.wake(); await rest();                        // signed in
+  assert.deepEqual([api.view().blackout, api.view().lightsOut, api.view().savedEffect], ['off', 'on', 'Multizone']);
+  assert.deepEqual([pc.levels.D1, pc.recent[0], pc.helper], [60, 'gn', null]);
+  await api.change('lightsOut', 'off'); await rest();
+  assert.equal(pc.levels.D1, 60);
+  assert.equal(pc.recent[0], 'multi');
+});
+
+test('locked: turning the lights on from the panel keeps the monitors dark until they are used', async () => {
+  const { api, pc, saved, rest } = rig();
+  await api.change('lightsOut', 'on'); await rest();
+  pc.locked = true;
+  await api.lockedDark(true); await rest();
+  await api.change('lightsOut', 'off'); await rest(); await rest();
+  assert.deepEqual([api.view().blackout, api.view().lightsOut, pc.recent[0]], ['off', 'off', 'multi']);
+  assert.equal(pc.levels.D1, 0);
+  assert.deepEqual(saved().savedBrightness, [{ key: 'D1', value: 60 }]);
+  await api.lockedDark(false); await rest();
+  assert.equal(pc.levels.D1, 60);
+});
+
+test('locked: a lost helper or a full disk never leaves a monitor dark', async () => {
+  const a = rig();
+  await a.api.lockedDark(true); await a.rest();
+  const h = a.pc.helper; a.pc.helper = null; h.emit('close');
+  await tick(40); await a.rest();
+  assert.equal(a.pc.levels.D1, 60);
+  assert.ok(a.pc.log.includes('server D1=60'));
+  const b = rig({ diskFull: true });
+  await b.api.lockedDark(true); await b.rest();
+  assert.equal(b.pc.levels.D1, 60);
+  const c = rig({ noHelper: true });
+  await c.api.lockedDark(true); await c.rest();
+  assert.equal(c.pc.levels.D1, 60);
+});
+
+test('locked: a server that restarts while it is dark restores the brightness', async () => {
+  const a = rig();
+  await a.api.lockedDark(true); await a.rest();
+  const b = rig({ disk: a.pc.disk, levels: { D1: 0 } });
+  await b.api.init(); await b.rest();
+  assert.equal(b.pc.levels.D1, 60);
+});
+
+test('locked: every way to black monitors ends when somebody is there', async () => {
+  for (const [name, dark] of [['blackout', false], ['blackout', true], ['lightsOut', false], ['lightsOut', true], [null, true]]) {
+    const { api, pc, saved, rest } = rig();
+    pc.locked = true;
+    if (name) await api.change(name, 'on');
+    if (dark) await api.lockedDark(true);
+    await rest();
+    assert.equal(api.view().lockedDark, dark);
+    assert.equal(pc.levels.D1, dark ? 0 : 60);             // never dimmed under a lock screen that shows
+    api.helperReport({ event: 'wake' }); await api.wake(); await rest();
+    assert.deepEqual([api.view().blackout, api.view().lockedDark, pc.levels.D1, pc.helper], ['off', false, 60, null]);
+    assert.equal(api.view().lightsOut, name === 'lightsOut' ? 'on' : 'off');
+    assert.equal(saved().savedBrightness, null);
+    await api.change('blackout', 'on'); await rest();    // and the switch works again
+    assert.equal(api.view().blackout, 'on');
+  }
+});
+
+test('the lamp brings the effect back after the monitors came back alone', async () => {
+  const { api, pc, rest } = rig();
+  await api.change('lightsOut', 'on'); await rest();
+  await api.wake(); await rest();
+  await api.change('lightsOut', 'off'); await rest();
+  assert.deepEqual([pc.recent[0], api.view().lightsOut, api.view().savedEffect], ['multi', 'off', null]);
 });

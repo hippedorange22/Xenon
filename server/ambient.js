@@ -41,6 +41,8 @@ function createAmbient(deps) {
   const waiters = new Set();
   let lostTimer = null;
   let restored = { at: -Infinity, levels: [] };   // the last values written back
+  let lockDim = false;         // the lock-screen panel has covered the other monitors
+  let paused = false;          // while a helper is being replaced
   let fresh = false;           // a new blackout whose brightness has not been read yet
   let queue = Promise.resolve();    // mode changes, one at a time
   let saving = Promise.resolve();   // and writes of the state file
@@ -48,6 +50,7 @@ function createAmbient(deps) {
   const view = () => ({
     blackout: phase.blackout,
     lightsOut: phase.lightsOut,
+    lockedDark: lockDim,
     savedEffect: data.savedEffect,
     parts: { monitors: { ...parts.monitors }, brightness: { ...parts.brightness }, lights: { ...parts.lights } },
   });
@@ -65,7 +68,10 @@ function createAmbient(deps) {
   const enqueue = (run) => { const p = queue.then(run); queue = p.catch(() => {}); return p; };
   // "on" or "off", then the saved levels. Levels after "on" are the permission to dim,
   // so they are sent only when they are on disk.
-  const command = () => [data.blackout ? 'on' : 'off', ...(fresh ? [] : data.savedBrightness || []).map((b) => `${b.key}=${b.value}`)].join(' ');
+  // "dim" is brightness only, for the lock-screen panel: it draws its own windows.
+  const dimming = () => lockDim && !paused;
+  const word = () => (data.blackout ? (dimming() ? 'on+dim' : 'on') : dimming() ? 'dim' : 'off');
+  const command = () => [word(), ...(fresh ? [] : data.savedBrightness || []).map((b) => `${b.key}=${b.value}`)].join(' ');
   const sendHelpers = () => {
     for (const res of helpers) { try { res.write(`data: ${command()}\n\n`); } catch { helpers.delete(res); } }
   };
@@ -79,7 +85,7 @@ function createAmbient(deps) {
   // ── Brightness ──
   // The helper read the monitors, at the start of a blackout or after a display change.
   async function gotLevels(list) {
-    if (!data.blackout) return;
+    if (!data.blackout && !lockDim) return;
     const read = normalize({ savedBrightness: list }).savedBrightness || [];   // drops zeros
     // A monitor can report our 0 for a second or two after it was restored.
     if (fresh && Date.now() - restored.at < t.lagMs) {
@@ -95,7 +101,7 @@ function createAmbient(deps) {
     if (!all.length) { fresh = false; setPart('brightness', 'skipped', 'not_supported'); return; }
     if (!await save()) { setPart('brightness', 'failed', 'not_saved'); return; }   // never dim what could not be undone
     fresh = false;
-    if (data.blackout) sendHelpers();
+    if (data.blackout || lockDim) sendHelpers();
   }
   const forgetLevels = async (failed) => {
     const left = (data.savedBrightness || []).filter((b) => failed.includes(b.key));
@@ -119,7 +125,7 @@ function createAmbient(deps) {
     setPhase('blackout', 'entering');
     setPart('monitors', 'pending');
     setPart('brightness', 'pending');
-    fresh = !resumed;
+    if (resumed) fresh = false; else if (!lockDim) fresh = true;   // the panel's levels are good
     data.blackout = true;
     await save();
     const report = waitFor('on', t.enterMs);
@@ -137,15 +143,42 @@ function createAmbient(deps) {
   async function leaveBlackout(error = null) {
     setPhase('blackout', 'leaving');
     data.blackout = false;
+    await endHelper();
+    setPart('monitors', error ? 'failed' : 'idle', error);
+    setPhase('blackout', 'off');
+    if (lockDim) await startDim();
+  }
+  async function endHelper() {
+    paused = true;
     fresh = false;
     await save();
     let gone = null;
     if (helpers.size) { const report = waitFor('off', t.leaveMs); sendHelpers(); gone = await report; }
     if (gone) await forgetLevels(gone.failed); else await restoreWithoutHelper();
     if (!data.savedBrightness) setPart('brightness', 'idle');
-    setPart('monitors', error ? 'failed' : 'idle', error);
-    setPhase('blackout', 'off');
+    paused = false;
   }
+
+  // ── Locked ──
+  // The panel has faded the other monitors to black on the lock screen, or cleared them.
+  // Not a mode: Blackout and Lights out stay what they were.
+  async function startDim() {
+    if (!data.blackout) fresh = true;
+    setPart('brightness', 'pending');
+    sendHelpers();
+    if (helpers.size) return;
+    let started = false;
+    try { started = await deps.startHelper(); } catch { /* stays bright */ }
+    if (!started) { lockDim = false; setPart('brightness', 'idle'); }
+  }
+  const lockedDark = (on) => enqueue(async () => {
+    if (lockDim === on) return;
+    lockDim = on;
+    emit();
+    if (on) await startDim();
+    else if (data.blackout) sendHelpers();
+    else await endHelper();
+  });
 
   // ── Lights ──
   // The newest effect that is not Good Night. An unreadable entry means "unknown":
@@ -226,6 +259,14 @@ function createAmbient(deps) {
   }
   const exit = () => change(data.lightsOut ? 'lightsOut' : 'blackout', 'off');
 
+  // Somebody uses the monitors on the lock screen, or signed in. Only the monitors come
+  // back: the lights stay out until they are turned on, with the effect still saved.
+  const wake = () => enqueue(async () => {
+    lockDim = false;
+    if (data.blackout) await leaveBlackout();
+    else if (helpers.size) await endHelper();
+  });
+
   // ── Helper process ──
   function attachHelper(req, res) {
     res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive' });
@@ -239,14 +280,23 @@ function createAmbient(deps) {
       clearInterval(beat);
       helpers.delete(res);
       if (helpers.size) return;
-      if (!data.blackout) return;
+      if (paused || (!data.blackout && !lockDim)) return;
       clearTimeout(lostTimer);
-      lostTimer = setTimeout(() => { if (!helpers.size) enqueue(() => (data.blackout ? leaveBlackout('helper_lost') : null)); }, t.lostMs);
+      lostTimer = setTimeout(() => {
+        if (helpers.size) return;
+        enqueue(() => {
+          if (helpers.size) return null;
+          const was = lockDim;
+          lockDim = false;   // not tried again until the panel asks again
+          return data.blackout ? leaveBlackout('helper_lost') : was ? endHelper() : null;
+        });
+      }, t.lostMs);
     });
   }
   function helperReport(body) {
     const b = body && typeof body === 'object' ? body : {};
     if (b.event === 'exit') { exit(); return; }
+    if (b.event === 'wake') { wake(); return; }
     const names = (v) => (Array.isArray(v) ? v.filter((k) => typeof k === 'string').slice(0, 16) : []);
     if (b.event === 'levels') {
       const list = Array.isArray(b.levels) ? b.levels.slice(0, 16) : [];
@@ -254,7 +304,7 @@ function createAmbient(deps) {
       return;
     }
     if (b.event === 'brightness') {
-      if (!data.blackout) return;
+      if (!data.blackout && !lockDim) return;
       if (names(b.failed).length) setPart('brightness', 'failed', 'write_failed');
       else setPart('brightness', b.dim === true ? 'ok' : 'idle');
       return;
@@ -280,7 +330,7 @@ function createAmbient(deps) {
     });
   }
 
-  return { init, change, exit, attachHelper, helperReport, view, settled: () => queue.then(() => saving) };
+  return { init, change, exit, wake, lockedDark, attachHelper, helperReport, view, settled: () => queue.then(() => saving) };
 }
 
 // `reg query` output for recentlyPlayed → effect ids, newest first. Anything but

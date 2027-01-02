@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events';
 import { createRequire } from 'node:module';
 const { createIdle, publicState, publicArt } = createRequire(import.meta.url)('../idle.js');
 
-const AMBIENT = { blackout: 'off', lightsOut: 'off', savedEffect: 'SECRET effect', parts: {} };
+const AMBIENT = { lockedDark: false, blackout: 'off', lightsOut: 'off', savedEffect: 'SECRET effect', parts: {} };
 const OWN = { on: false, resident: false, offAfter: 0 };
 const ART = 'data:image/png;base64,QUJD';
 const SPOTIFY = { active: true, source: 'Spotify.exe', playbackStatus: 'Playing', title: 'Song', artist: 'Band', album: 'SECRET album', thumbnail: ART,
@@ -12,7 +12,7 @@ const SPOTIFY = { active: true, source: 'Spotify.exe', playbackStatus: 'Playing'
 const VIDEO = { ...SPOTIFY, source: 'Chrome', title: 'SECRET video', artist: 'SECRET channel' };
 
 test('the feed is exactly the allow-list, whatever the payload holds', () => {
-  assert.deepEqual(Object.keys(publicState(SPOTIFY, AMBIENT, OWN)).sort(), ['artist', 'closable', 'lights', 'offAfter', 'open', 'playing', 'resident', 'screens', 'show', 'title']);
+  assert.deepEqual(Object.keys(publicState(SPOTIFY, AMBIENT, OWN)).sort(), ['artist', 'blackout', 'closable', 'darkAfter', 'lights', 'offAfter', 'open', 'playing', 'resident', 'screens', 'show', 'title']);
   for (const m of [SPOTIFY, VIDEO, { ...VIDEO, source: '' }, { ...VIDEO, active: false }, null]) {
     assert.ok(!JSON.stringify([publicState(m, AMBIENT, OWN), publicArt(m)]).includes('SECRET'));
   }
@@ -34,7 +34,7 @@ function rig(settings, retryMs) {
   const box = { media: SPOTIFY, ambient: { ...AMBIENT } };
   const idle = createIdle({
     getMedia: async () => box.media, ambientView: () => box.ambient, media: async (a) => log.push(a),
-    ambient: async (n, m) => log.push(`${n} ${m}`), startHelper: async (n) => log.push(n > 1 ? `start ${n}` : 'start'), retryMs, onCovered: (c) => log.push(`covered ${c}`),
+    woke: () => log.push('woke'), ambient: async (n, m) => log.push(`${n} ${m}`), startHelper: async (n) => log.push(n > 1 ? `start ${n}` : 'start'), retryMs, onCovered: (c) => log.push(`covered ${c}`), lockedDark: (d) => { if (d || box.dark) log.push(`dark ${d}`); box.dark = d; },
   }, settings);
   const attach = () => {
     const req = new EventEmitter(), got = [];
@@ -113,6 +113,32 @@ test('a panel that never connects is tried again, and a resident one comes back'
     assert.equal(log[n + 1] || log[n], 'start');
     attach();
   } finally { Date.now = real; }
+});
+
+test('the Screens switch tells the truth about a timed blackout too', async () => {
+  const s = (o) => { const v = publicState(null, { ...AMBIENT, ...o }, OWN); return [v.screens, v.blackout, v.lights]; };
+  assert.deepEqual(s({}), [true, false, true]);
+  assert.deepEqual(s({ blackout: 'on' }), [false, true, true]);
+  assert.deepEqual(s({ lockedDark: true }), [false, false, true]);
+  assert.deepEqual(s({ lightsOut: 'on' }), [true, false, false]);        // after signing in
+  const { idle, log } = rig();
+  await idle.command({ cmd: 'woke' });
+  assert.deepEqual(log, ['woke']);
+});
+
+test('the other monitors go dark only for a connected panel, and light up when it is lost', async () => {
+  const { idle, log, attach, tick } = rig({ lockPanel: true });
+  await idle.command({ cmd: 'dark', on: true });
+  assert.deepEqual(log, []);
+  const a = attach(); await tick();
+  assert.equal(a.got.filter((g) => 'darkAfter' in g).pop().darkAfter, 60);
+  await idle.command({ cmd: 'dark', on: true });
+  a.req.emit('close');
+  assert.deepEqual(log.filter((l) => l.startsWith('dark')), ['dark true', 'dark false']);
+  for (const [v, want] of [[0, 0], [90, 90], ['x', 0], [-5, 0]]) {
+    const b = rig({ blackAfterSeconds: v }).attach(); await tick();
+    assert.equal(b.got.filter((g) => 'darkAfter' in g).pop().darkAfter, want);
+  }
 });
 
 test('the panel gets the cover first, then only what changed', async () => {

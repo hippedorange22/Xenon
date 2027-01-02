@@ -24,8 +24,10 @@ function publicState(media, ambient, own, open = false) {
     open,
     resident: own.resident,
     offAfter: own.offAfter,
+    darkAfter: own.darkAfter,
     lights: lit(ambient.lightsOut),
-    screens: lit(ambient.blackout),
+    screens: lit(ambient.blackout) && !ambient.lockedDark,
+    blackout: !lit(ambient.blackout),
     playing: !!m && m.playbackStatus === 'Playing',
     title: music && text(m.title) ? text(m.title) : m ? (m.playbackStatus === 'Playing' ? 'Playing' : 'Paused') : '',
     artist: music ? text(m.artist) : '',
@@ -38,12 +40,15 @@ function publicArt(media, open = false) {
   return hit && hit[1].length < 4e6 ? hit[1] : '';
 }
 
-const COMMANDS = new Set(['playpause', 'next', 'previous', 'lights', 'screens', 'close', 'covered', 'locked']);
+const COMMANDS = new Set(['playpause', 'next', 'previous', 'lights', 'screens', 'close', 'covered', 'locked', 'dark', 'woke']);
 
-// deps: { getMedia(), ambientView(), media(action), ambient(name, mode), startHelper(attempt), onCovered(bool), retryMs? }
+// deps: { getMedia(), ambientView(), media(action), ambient(name, mode), startHelper(attempt), onCovered(bool), lockedDark(bool), woke(), retryMs? }
+// settings: lockPanel, offAfterMinutes (0 never), blackAfterSeconds: how long the
+// other monitors rest on the lock screen before they go black (default 60, 0 never).
 // `attempt` counts the starts since a panel last connected.
 function createIdle(deps, settings = {}) {
-  const own = { on: false, resident: settings.lockPanel === true, offAfter: Math.min(1440, Math.max(0, Math.round(Number(settings.offAfterMinutes) || 0))) };
+  const own = { on: false, resident: settings.lockPanel === true, offAfter: Math.min(1440, Math.max(0, Math.round(Number(settings.offAfterMinutes) || 0))),
+    darkAfter: Math.min(86400, Math.max(0, Math.round(Number(settings.blackAfterSeconds ?? 60) || 0))) };
   const clients = new Set();
   let lastState = '';
   let lastArt = null;
@@ -101,6 +106,7 @@ function createIdle(deps, settings = {}) {
       unlocked = false;
       clearInterval(poll); poll = null;
       deps.onCovered(false);
+      deps.lockedDark(false);
       if (!own.resident) own.on = false;
       if (wanted()) again();
     });
@@ -113,6 +119,8 @@ function createIdle(deps, settings = {}) {
       lastState = ''; lastArt = null;   // the panel wiped what it had
       refresh().catch(() => {});
     } else if (cmd === 'covered') deps.onCovered(body.on === true);
+    else if (cmd === 'woke') deps.woke();
+    else if (cmd === 'dark') deps.lockedDark(body.on === true && clients.size > 0);
     else if (cmd === 'close') change('off');
     else if (cmd === 'lights') await deps.ambient('lightsOut', body.on === true ? 'off' : 'on');
     else if (cmd === 'screens') await deps.ambient('blackout', body.on === true ? 'off' : 'on');

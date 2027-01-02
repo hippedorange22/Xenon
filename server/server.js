@@ -8406,6 +8406,8 @@ const idle = createIdle({
     child.unref();
   },
   onCovered: (covered) => broadcastSSE('idle_covered', { covered }),
+  woke: () => { ambient.wake().catch((e) => console.error('Ending the blackout:', e.message)); },
+  lockedDark: (on) => { ambient.lockedDark(on).catch((e) => console.error('Locked blackout:', e.message)); },
 }, { lockPanel: hasLockScreen(), ...(() => { try { return JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'idle.json'), 'utf8')); } catch { return {}; } })() });
 
 async function scanSignalRgbEffects() {

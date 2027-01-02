@@ -123,6 +123,7 @@ A small Rust program, built with `cargo build --release` there and copied to `se
 - The panel gets only the fields listed in `publicState` (`server/idle.js`). Titles and covers of anything but music are left out unless the panel has reported an unlocked session.
 - `--idle-images <dir>` draws sample pictures. `--idle-demo <playing|dark|still|rolling|busy> <seconds>` runs it off screen, and `XENON_IDLE_STATS=<file>` writes frame counts and every late frame.
 - Showing it above the lock screen needs a signed build in Program Files: `lock-screen/prepare.ps1` builds and signs it, `install.ps1` installs or updates it (`-Check` only lists the changes), `uninstall.ps1` removes it. Once installed, the panel also shows while the PC is locked; `{"lockPanel": false}` in `server/data/idle.json` turns that off, and `offAfterMinutes` limits how long it stays on.
+- Only the signed build can cover the lock screen, so while the PC is locked the panel draws the black windows (`src/night.rs`) and the ordinary helper only handles the brightness. They come with Blackout, or after `blackAfterSeconds` (default 60, 0 never) without mouse or keyboard. The mouse on a black monitor, the PIN page and signing in end any blackout of the monitors; the lights stay as they are.
 
 ### Xenon Helper (`helper/`)
 
