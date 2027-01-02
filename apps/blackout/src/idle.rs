@@ -92,6 +92,23 @@ fn wanted(feed: &State, locked: bool, secure: bool, ui_access: bool, off: bool) 
     feed.show
 }
 
+/// What a change of displays means for the panel. `strip` is where the 1920x480 one is now.
+#[derive(PartialEq, Debug)]
+enum Moved { Place(RECT), Close, Look, Nothing }
+fn displays_changed(strip: Option<RECT>, open: bool) -> Moved {
+    match (strip, open) {
+        (Some(r), true) => Moved::Place(r),
+        (None, true) => Moved::Close,
+        (Some(_), false) => Moved::Look,
+        (None, false) => Moved::Nothing,
+    }
+}
+/// The displays are kept on only while the panel is really there. If its display is gone,
+/// Windows may turn the others off as usual.
+fn keeps_on(locked: bool, open: bool, off: bool) -> bool { locked && open && !off }
+/// How long to wait before looking again for a missing display. Windows also says when it returns.
+const LOOK_AGAIN: f64 = 5000.0;
+
 struct App {
     start: Instant, scene: Scene, gfx: Option<Gfx>, win: Option<HWND>, controller: HWND, fade: Tr, leaving: bool, covered: bool,
     feed: State, locked: bool, secure: bool, ui_access: bool, screen_on: bool, power: HANDLE, holding_power: bool, locked_at: f64, off: bool,
@@ -187,7 +204,7 @@ impl App {
     // ── Window and graphics ──
     /// Everything slow happens first, unseen. The entrance starts once it is ready.
     fn open(&mut self, now: f64) {
-        let Some(r) = self.place() else { return };
+        let Some(r) = self.place() else { self.retry = now + LOOK_AGAIN; return };
         unsafe {
             let inst: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
             let Ok(h) = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP, w!("XenonIdle"), w!("Xenon idle mode"), WS_POPUP,
@@ -242,7 +259,7 @@ impl App {
         if !self.feed.resident { self.quit = true; }
     }
     fn hold_power(&mut self) {
-        let on = self.locked && self.win.is_some() && !self.off;
+        let on = keeps_on(self.locked, self.win.is_some(), self.off);
         if on == self.holding_power || self.power.is_invalid() { return; }
         self.holding_power = on;
         unsafe { let _ = if on { PowerSetRequest(self.power, PowerRequestDisplayRequired) } else { PowerClearRequest(self.power, PowerRequestDisplayRequired) }; }
@@ -272,11 +289,11 @@ impl App {
                 self.tell(serde_json::json!({ "cmd": "locked", "on": on }));
             }
             Ev::Desktop => self.secure = on_secure_desktop(),
-            Ev::Display => if let Some(h) = self.win {
-                match self.place() {
-                    Some(r) => unsafe { let _ = SetWindowPos(h, Some(HWND_TOPMOST), r.left, r.top, 1920, 480, SWP_NOACTIVATE); self.scene.redraw(); },
-                    None => self.close(),
-                }
+            Ev::Display => match displays_changed(self.place(), self.win.is_some()) {
+                Moved::Place(r) => if let Some(h) = self.win { unsafe { let _ = SetWindowPos(h, Some(HWND_TOPMOST), r.left, r.top, 1920, 480, SWP_NOACTIVATE); } self.scene.redraw(); },
+                Moved::Close => self.close(),
+                Moved::Look => self.retry = now,
+                Moved::Nothing => {}
             },
             Ev::Screen(on) => { self.screen_on = on; if on { self.minute = 0.0; self.scene.redraw(); } }
             Ev::Resume => { self.minute = 0.0; self.scene.redraw(); self.listen(); }
@@ -548,6 +565,25 @@ mod tests {
         // Not marked at all counts as unfiltered.
         let Some(Feed::State(out)) = parse(r#"{"show":true,"title":"x"}"#) else { panic!() };
         assert!(out.open);
+    }
+    #[test]
+    fn its_display_goes_and_comes_back_while_locked() {
+        let strip = RECT { left: 398, top: 1440, right: 2318, bottom: 1920 };
+        let moved = RECT { left: 0, top: 1440, right: 1920, bottom: 1920 };
+        let mut open = true;
+        assert!(keeps_on(true, open, false));
+        // Another display goes and Windows rearranges the rest: it follows.
+        assert_eq!(displays_changed(Some(moved), open), Moved::Place(moved));
+        // Its own display goes: it closes and stops keeping the others on.
+        assert_eq!(displays_changed(None, open), Moved::Close);
+        open = false;
+        assert!(!keeps_on(true, open, false));
+        assert_eq!(displays_changed(None, open), Moved::Nothing);
+        // It is back: looked for at once, not at the next slow look.
+        assert_eq!(displays_changed(Some(strip), open), Moved::Look);
+        open = true;
+        assert!(keeps_on(true, open, false));
+        assert!(!keeps_on(false, open, false) && !keeps_on(true, open, true));
     }
     #[test]
     fn when_it_shows() {
