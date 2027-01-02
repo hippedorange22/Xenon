@@ -56,7 +56,11 @@ function rig(o = {}) {
     bootTime: () => pc.boot,
     recentEffectIds: async () => { if (o.noRegistry) throw new Error('gone'); return pc.recent; },
     effectTitle: (id) => TITLES[id] || null,
-    applyEffect: async (name) => { pc.log.push('effect ' + name); return { ok: true }; },
+    applyEffect: async (name) => { pc.log.push('effect ' + name);
+      const id = Object.keys(TITLES).find((k) => TITLES[k] === name);
+      if (!o.ignored) pc.recent = [id, ...pc.recent.filter((r) => r !== id)];
+      return { ok: true };
+    },
     startHelper: async () => { if (o.noHelper) return false; pc.starts++; setTimeout(attach, 1); return true; },
     stopHelper: async () => { const h = pc.helper; pc.helper = null; if (h) h.emit('close'); },
     restoreBrightness: async (levels) => {
@@ -66,7 +70,7 @@ function rig(o = {}) {
       return true;
     },
     onChange: (v) => pc.seen.push(`${v.blackout}/${v.lightsOut}`),
-    timeouts: { enterMs: 60, leaveMs: 30, lostMs: 20 },
+    timeouts: { enterMs: 60, leaveMs: 30, lostMs: 20, confirmMs: 5 },
   });
   return { api, pc, saved: () => JSON.parse(pc.disk), settle: async () => { await tick(15); await api.settled(); } };
 }
@@ -144,6 +148,27 @@ test('an unreadable history goes dark anyway and never guesses', async () => {
     await api.change('lightsOut', 'off');
     assert.deepEqual(pc.log.filter((l) => l.startsWith('effect')), ['effect ' + GOOD_NIGHT]);
   }
+});
+
+test('a switch SignalRGB never received is reported, whatever the launcher says', async () => {
+  const { api, pc } = rig({ ignored: true });
+  await api.change('lightsOut', 'on');
+  assert.deepEqual(api.view().parts.lights, { state: 'failed', error: 'not_confirmed' });
+  assert.equal(api.view().blackout, 'on');
+  assert.equal(pc.log.filter((l) => l.startsWith('effect')).length, 2);   // tried once more
+  pc.recent = ['gn', 'multi'];   // now dark, but the way back is ignored
+  await api.change('lightsOut', 'off');
+  assert.equal(api.view().parts.lights.error, 'not_confirmed');
+  assert.equal(api.view().savedEffect, 'Multizone');
+});
+
+test('off and straight on again trusts the restored value, not a lagging monitor', async () => {
+  const { api, pc, saved, settle } = rig();
+  await api.change('blackout', 'on'); await settle();
+  await api.change('blackout', 'off');
+  pc.levels.D1 = 7;   // still on its way back to 60
+  await api.change('blackout', 'on'); await settle();
+  assert.deepEqual(saved().savedBrightness, [{ key: 'D1', value: 60 }]);
 });
 
 test('a double tap counts once and keeps the saved values', async () => {

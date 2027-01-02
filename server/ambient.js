@@ -32,7 +32,7 @@ function normalize(raw) {
 }
 
 function createAmbient(deps) {
-  const t = { enterMs: 6000, leaveMs: 4000, lostMs: 3000, ...(deps.timeouts || {}) };
+  const t = { enterMs: 6000, leaveMs: 4000, lostMs: 3000, confirmMs: 4000, lagMs: 10000, ...(deps.timeouts || {}) };
   let data = { ...EMPTY };
   const phase = { blackout: 'off', lightsOut: 'off' };
   const idle = () => ({ state: 'idle', error: null });
@@ -40,6 +40,7 @@ function createAmbient(deps) {
   const helpers = new Set();
   const waiters = new Set();
   let lostTimer = null;
+  let restored = { at: -Infinity, levels: [] };   // the last values written back
   let fresh = false;           // a new blackout whose brightness has not been read yet
   let queue = Promise.resolve();    // mode changes, one at a time
   let saving = Promise.resolve();   // and writes of the state file
@@ -80,6 +81,13 @@ function createAmbient(deps) {
   async function gotLevels(list) {
     if (!data.blackout) return;
     const read = normalize({ savedBrightness: list }).savedBrightness || [];   // drops zeros
+    // A monitor can report our 0 for a second or two after it was restored.
+    if (fresh && Date.now() - restored.at < t.lagMs) {
+      for (const b of restored.levels) {
+        const i = read.findIndex((r) => r.key === b.key);
+        if (i < 0) read.push(b); else read[i] = b;
+      }
+    }
     // Later readings only add monitors: a known one may be showing our own 0.
     const [win, lose] = fresh ? [read, data.savedBrightness || []] : [data.savedBrightness || [], read];
     const all = [...win, ...lose.filter((b) => !win.some((w) => w.key === b.key))];
@@ -91,6 +99,7 @@ function createAmbient(deps) {
   }
   const forgetLevels = async (failed) => {
     const left = (data.savedBrightness || []).filter((b) => failed.includes(b.key));
+    restored = { at: Date.now(), levels: (data.savedBrightness || []).filter((b) => !failed.includes(b.key)) };
     data.savedBrightness = left.length ? left : null;   // what could not be restored stays saved
     await save();
     setPart('brightness', left.length ? 'failed' : 'idle', left.length ? 'restore_failed' : null);
@@ -153,9 +162,21 @@ function createAmbient(deps) {
     return null;
   }
   async function applyEffect(name) {
+    const first = await tryEffect(name);
+    return first === 'not_confirmed' ? tryEffect(name) : first;   // once more, then it has failed
+  }
+  async function tryEffect(name) {
     try {
       const r = await deps.applyEffect(name);
-      return r && r.ok === false ? String(r.error || 'failed') : null;
+      if (r && r.ok === false) return String(r.error || 'failed');
+      // The launcher reports success even when SignalRGB never got the request, so
+      // look at SignalRGB's own history. An unreadable one can't tell either way.
+      for (const end = Date.now() + t.confirmMs; ;) {
+        const ids = await deps.recentEffectIds().catch(() => []);
+        if (!ids.length || await deps.effectTitle(ids[0]) === name) return null;
+        if (Date.now() >= end) return 'not_confirmed';
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
     } catch (e) { return String((e && e.message) || e); }
   }
   async function enterLightsOut() {
