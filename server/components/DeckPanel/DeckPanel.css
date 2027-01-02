@@ -74,8 +74,9 @@
 .deck-root[data-keysize="lg"] { --deck-gap: 13px; }
 /* With a hand-picked grid nothing is counted from the gap, so the keys can have it. */
 .deck-root[data-fit="fixed"] { --deck-gap: 9px; }
-.deck-root[data-fit="fixed"] .deck-device { padding: 10px; }
-.deck-root[data-fit="fixed"] .deck-bar { padding: 0 6px; }
+/* The control row matches the music tile's bottom row (.ytm-tabs): 46px high, 18px off the edge. */
+.deck-root[data-fit="fixed"] .deck-device { padding: 10px 10px 18px; }
+.deck-root[data-fit="fixed"] .deck-bar { padding: 0 8px; gap: 10px; height: clamp(40px, 12cqh, 46px); }
 
 /* ── The device chassis: a matte body holding faceplate + key well + screen ── */
 .deck-device {

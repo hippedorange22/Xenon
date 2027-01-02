@@ -732,7 +732,7 @@
 
 /* Transport: the buttons share the whole width. */
 .media-pane-play .media-actions { grid-area: actions; gap: 8px; margin-top: var(--gap); }
-.media-pane-play .control-btn { flex: 1 1 0; min-width: 0; width: auto; height: var(--btn-h); border-radius: 18px; touch-action: manipulation; }
+.media-pane-play .control-btn { flex: 1 1 0; min-width: 0; width: auto; height: var(--btn-h); border-radius: 12px; touch-action: manipulation; }
 .media-pane-play .control-btn.primary { flex-grow: 1.5; width: auto; height: var(--btn-h); }
 .media-pane-play .control-btn svg { width: 26px; height: 26px; }
 .media-pane-play .control-btn.primary svg { width: 32px; height: 32px; }
@@ -761,6 +761,9 @@
 /* Room for a permanent volume row. */
 @container mediatile (min-height: 360px) {
   .media-pane-play:not([hidden]) { --btn-h: 68px; }
+  /* Nothing playing: the buttons are the bottom row, level with the deck's (.deck-bar). */
+  .media-pane-play:not([hidden]):has(.media-seek[hidden]):has(.media-volume[hidden]):has(.ph-eq) { --btn-h: 46px; }
+  .media-pane-play:has(.media-seek[hidden]):has(.media-volume[hidden]):has(.ph-eq) .media-actions { margin: var(--gap) 6px 2px; }
   .media-pane-play:has(.media-volume:not([hidden])) { --extra: 60px; }
   .media-pane-play:has(.msp:not([hidden])) { --extra: 100px; }
   .media-pane-play .media-volume:not([hidden]) { grid-area: vol; display: flex; }

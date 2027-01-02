@@ -67,7 +67,7 @@ function renderNotesInto(root) {
   const hasNotes = notesState.notes.length > 0;
   root.textContent = '';
 
-  // Head: title + save status.
+  // Head: title. The save status goes in the footer, so the head can be dropped in a tab.
   const head = document.createElement('div');
   head.className = 'notes-head';
   const title = document.createElement('div');
@@ -88,7 +88,6 @@ function renderNotesInto(root) {
   status.appendChild(dot);
   status.appendChild(statusText);
   head.appendChild(title);
-  head.appendChild(status);
   root.appendChild(head);
 
   // Tab strip: one chip per note (pinned first) + an add button.
@@ -166,6 +165,7 @@ function renderNotesInto(root) {
   count.setAttribute('data-notesf', 'count');
   count.textContent = note ? notesCountLabel(note.body) : '';
   foot.appendChild(count);
+  foot.appendChild(status);
   const actions = document.createElement('div');
   actions.className = 'notes-foot-actions';
   const pinBtn = document.createElement('button');

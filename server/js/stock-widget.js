@@ -80,20 +80,21 @@
     } catch { return ''; }
   }
 
-  // ── sparkline (tiny inline SVG, coloured by direction) ──
+  // ── sparkline (inline SVG stretched by CSS, coloured by direction) ──
   function sparkline(values, dir) {
-    const w = 68, h = 24, pad = 2;
+    const w = 100, h = 40, pad = 3;
     const vals = (values || []).filter(v => Number.isFinite(v));
-    const box = svg('svg', { class: 'sw-spark sw-' + dir, viewBox: `0 0 ${w} ${h}`, width: w, height: h, preserveAspectRatio: 'none' });
+    const box = svg('svg', { class: 'sw-spark sw-' + dir, viewBox: `0 0 ${w} ${h}`, preserveAspectRatio: 'none', 'aria-hidden': 'true' });
     if (vals.length < 2) return box;
     const min = Math.min(...vals), max = Math.max(...vals);
     const flat = max === min;
     const span = (max - min) || 1;
-    const stepX = (w - pad * 2) / (vals.length - 1);
+    const stepX = w / (vals.length - 1);
     const frac = (v) => flat ? 0.5 : (v - min) / span;   // a flat series sits centered, not on the floor
-    const pts = vals.map((v, i) => [pad + i * stepX, pad + (h - pad * 2) * (1 - frac(v))]);
-    const d = pts.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' ');
-    box.appendChild(svg('path', { d, class: 'sw-spark-line', fill: 'none' }));
+    const line = vals.map((v, i) => (i * stepX).toFixed(1) + ' ' + (pad + (h - pad * 2) * (1 - frac(v))).toFixed(1)).join(' L');
+    box.append(
+      svg('path', { d: `M0 ${h} L${line} L${w} ${h} Z`, class: 'sw-spark-area' }),
+      svg('path', { d: 'M' + line, class: 'sw-spark-line', fill: 'none' }));
     return box;
   }
 
@@ -121,16 +122,11 @@
     const dir = dirOf(q.changePct);
     const r = el('button', 'sw-row sw-' + dir);
     r.type = 'button';
-    const main = el('div', 'sw-row-main');
-    main.append(el('div', 'sw-row-name', q.name || q.symbol), el('div', 'sw-row-sym', q.symbol));
-    r.appendChild(main);
-    if (tileCfg.sparklines !== false && Array.isArray(q.spark) && q.spark.length > 1) {
-      r.appendChild(sparkline(q.spark, dir));
-    }
-    const right = el('div', 'sw-row-right');
-    right.appendChild(el('div', 'sw-row-price', fmtPrice(q.price, q.currency)));
-    right.appendChild(changePill(q.changePct));
-    r.appendChild(right);
+    const cells = el('div', 'sw-row-in');
+    cells.append(el('div', 'sw-row-name', q.name || q.symbol), el('div', 'sw-row-sym', q.symbol),
+      el('div', 'sw-row-price', fmtPrice(q.price, q.currency)), changePill(q.changePct));
+    if (tileCfg.sparklines !== false && Array.isArray(q.spark) && q.spark.length > 1) cells.appendChild(sparkline(q.spark, dir));
+    r.appendChild(cells);
     // No remove button here: it only showed on hover, so on a touchscreen it was an
     // invisible spot that deleted the row. The detail view has a visible one.
     r.addEventListener('click', () => { view = { mode: 'detail', symbol: q.symbol, range: view.range || '1d' }; paint(); loadChart(q.symbol, view.range); });
@@ -171,6 +167,16 @@
     paint();
     const input = open && mount.querySelector('.sw-add-input');
     if (input) input.focus();
+  }
+  // In a tab group the tab already names the widget, so the list has no header of its
+  // own and the search button sits at the end of the tab bar.
+  function toolSlot(mount) {
+    const group = mount.closest('.tabgroup');
+    return group && group.querySelector('.tabgroup-tools');
+  }
+  // The bar is shared, so only the tab on show may fill it.
+  function fillSlot(slot, mount, ...nodes) {
+    if (slot && mount.closest('.dashboard-widget').dataset.dashboardHidden !== 'true') slot.replaceChildren(...nodes);
   }
   function searchBtn(mount) {
     const b = el('button', 'sw-search-btn' + (searchOpen ? ' is-active' : ''));
@@ -326,6 +332,8 @@
     const q = (quotes || []).find(x => x.symbol === view.symbol) || { symbol: view.symbol, name: view.symbol };
     const dir = dirOf(q.changePct);
     const wrap = el('div', 'sw-detail sw-' + dir);
+    const slot = toolSlot(mount);
+    fillSlot(slot, mount);
 
     const head = el('div', 'sw-detail-head');
     const back = el('button', 'sw-back'); back.type = 'button'; back.setAttribute('aria-label', t('back', 'Back'));
@@ -337,23 +345,22 @@
     rm.setAttribute('aria-label', t('stocks_remove', 'Remove'));
     rm.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>';
     rm.addEventListener('click', () => removeSymbol(q.symbol));
-    head.append(back, titleBox, rm);
+    const quote = el('div', 'sw-detail-quote');
+    quote.append(el('div', 'sw-detail-big', fmtPrice(q.price, q.currency)), changePill(q.changePct));
+    head.append(back, titleBox, quote, rm);
     wrap.appendChild(head);
 
-    // Everything below the fixed head lives in a scrolling body, so a shortened
-    // tile scrolls its price/chart/stats instead of clipping them (the detail
-    // had no scroll region — on a short tile the content was simply cut off).
+    // The chart takes whatever height is left; on a very short tile the body scrolls.
     const body = el('div', 'sw-detail-body');
 
-    const priceRow = el('div', 'sw-detail-price');
-    priceRow.appendChild(el('span', 'sw-detail-big', fmtPrice(q.price, q.currency)));
-    const chgWrap = el('span', 'sw-detail-chgwrap');
-    chgWrap.append(
-      el('span', 'sw-detail-chgabs sw-' + dir, (Number(q.change) >= 0 ? '+' : '') + (Number(q.change) || 0).toFixed(2)),
-      changePill(q.changePct, 'sw-pill--lg')
-    );
-    priceRow.appendChild(chgWrap);
-    body.appendChild(priceRow);
+    // Chart (from cache, else a loading placeholder)
+    const chartHost = el('div', 'sw-chart-host');
+    const cached = chartCache.get(q.symbol + '|' + view.range);
+    if (tileCfg.chart !== false) {
+      if (cached) chartHost.appendChild(areaChart(cached, q));
+      else chartHost.appendChild(el('div', 'sw-chart-loading', t('stocks_loading', 'Loading chart…')));
+    }
+    body.appendChild(chartHost);
 
     // Range switcher (segmented control)
     const ranges = el('div', 'sw-ranges');
@@ -365,21 +372,10 @@
     });
     body.appendChild(ranges);
 
-    // Chart (from cache, else a loading placeholder)
-    const chartHost = el('div', 'sw-chart-host');
-    const cached = chartCache.get(q.symbol + '|' + view.range);
-    if (tileCfg.chart !== false) {
-      if (cached) chartHost.appendChild(areaChart(cached, q));
-      else chartHost.appendChild(el('div', 'sw-chart-loading', t('stocks_loading', 'Loading chart…')));
-    }
-    body.appendChild(chartHost);
-
-    // Stats
     const stats = el('div', 'sw-stats');
-    stats.appendChild(statBox(t('stocks_day_range', 'Day range'), rangeText(q.dayLow, q.dayHigh, q.currency)));
-    stats.appendChild(statBox(t('stocks_52w', '52-week'), rangeText(q.low52, q.high52, q.currency)));
-    if (q.exchange) stats.appendChild(statBox(t('stocks_exchange', 'Exchange'), q.exchange));
-    if (q.marketState) stats.appendChild(statBox(t('stocks_market', 'Market'), marketLabel(q.marketState)));
+    stats.append(
+      rangeMeter(t('stocks_day_range', 'Day range'), q.dayLow, q.dayHigh, q.price),
+      rangeMeter(t('stocks_52w', '52-week'), q.low52, q.high52, q.price));
     body.appendChild(stats);
 
     wrap.appendChild(body);
@@ -388,7 +384,8 @@
 
   function detailSub(q) {
     const bits = [q.symbol];
-    if (q.currency) bits.push(curSymbol(q.currency));
+    if (q.exchange) bits.push(q.exchange);
+    if (q.marketState) bits.push(marketLabel(q.marketState));
     return bits.join(' · ');
   }
   function marketLabel(s) {
@@ -397,13 +394,21 @@
     if (v === 'CLOSED' || v === 'POST' || v === 'POSTPOST' || v === 'PREPRE' || v === 'PRE') return t('stocks_market_closed', 'Closed');
     return s;
   }
-  function rangeText(lo, hi, cur) {
-    if (!Number.isFinite(Number(lo)) || !Number.isFinite(Number(hi))) return '—';
-    return fmtPrice(lo, '') + ' – ' + fmtPrice(hi, cur);
-  }
-  function statBox(label, value) {
+  // Low and high with a dot where the price is now.
+  function rangeMeter(label, lo, hi, price) {
     const b = el('div', 'sw-stat');
-    b.append(el('div', 'sw-stat-label', label), el('div', 'sw-stat-value', value));
+    b.appendChild(el('div', 'sw-stat-label', label));
+    const has = v => v != null && Number.isFinite(Number(v));
+    const ends = el('div', 'sw-stat-ends');
+    ends.append(el('span', null, has(lo) ? fmtPrice(lo, '') : '—'), el('span', null, has(hi) ? fmtPrice(hi, '') : '—'));
+    if (has(lo) && has(hi) && has(price) && Number(hi) > Number(lo)) {
+      const bar = el('div', 'sw-stat-bar');
+      const dot = el('i');
+      dot.style.left = Math.max(0, Math.min(100, (price - lo) / (hi - lo) * 100)).toFixed(1) + '%';
+      bar.appendChild(dot);
+      b.appendChild(bar);
+    }
+    b.appendChild(ends);
     return b;
   }
 
@@ -476,6 +481,7 @@
   // ── list view ──
   function listView(mount) {
     const wrap = el('div', 'sw-wrap');
+    const slot = toolSlot(mount);
     const head = el('div', 'sw-head');
     const titleWrap = el('div', 'sw-head-title');
     titleWrap.append(el('span', 'sw-title', t('layout_widget_stocks', 'Borsa')));
@@ -490,9 +496,10 @@
     }
     // With nothing listed the box is the only thing to do here, so it stays open.
     const empty = quotes !== null && !rows.length;
-    if (!empty) right.appendChild(searchBtn(mount));
+    if (slot) fillSlot(slot, mount, ...(empty ? [] : [searchBtn(mount)]));
+    else if (!empty) right.appendChild(searchBtn(mount));
     head.appendChild(right);
-    wrap.appendChild(head);
+    if (!slot) wrap.appendChild(head);
 
     if (searchOpen || empty) wrap.appendChild(addBox());
 

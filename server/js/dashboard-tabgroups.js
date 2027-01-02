@@ -140,6 +140,9 @@ function renderGroupTile(gridItem, group) {
     tab.appendChild(rm);
     bar.appendChild(tab);
   });
+  // Filled by the active widget (see .tabgroup-tools), emptied by every rebuild.
+  const tools = document.createElement('div'); tools.className = 'tabgroup-tools';
+  bar.appendChild(tools);
   // The Deck-in-tab chassis mount (DeckPanel.css / themes-retro.css) keys off
   // this class — a plain class toggled here instead of a :has() selector, so
   // tab switches and layout applies never pay :has() invalidation walks.

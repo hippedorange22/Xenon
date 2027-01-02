@@ -265,6 +265,17 @@
 .notes-foot-btn.active svg { fill: rgba(var(--accent-rgb),0.95); }
 .notes-del-btn:hover { border-color: rgba(var(--red-rgb, 220,80,80),0.5); color: var(--red); }
 
+.notes-foot .notes-status { margin-right: auto; }
+/* In a tab group the tab is the title. */
+.tabgroup-body > .notes-panel { padding: 0; }
+.tabgroup-body > .notes-panel > .notes-root { padding: 8px; gap: 8px; }
+.tabgroup-body .notes-head { display: none; }
+.tabgroup-body .notes-tabs { scrollbar-width: none; padding: 0; }
+.tabgroup-body .notes-tabs::-webkit-scrollbar { height: 0; }
+.tabgroup-body .notes-tab { height: 36px; border-radius: 10px; font-size: 13px; }
+.tabgroup-body .notes-tab-add { width: 36px; height: 36px; border-radius: 10px; }
+.tabgroup-body .notes-foot-btn { width: 40px; height: 32px; }
+
 /* Notes rendered as the Agenda "Appunti" tab (default placement).
    Use :not([hidden]) so the ID-specificity display rule doesn't override
    the [hidden] attribute used by switchCalendarTaskView to toggle panes. */

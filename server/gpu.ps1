@@ -4,6 +4,13 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding $false
 [Console]::OutputEncoding = $utf8NoBom
 $OutputEncoding = $utf8NoBom
 
+# nvidia-smi fields are whole numbers on older drivers and decimals ("45.41") since 621.47.
+function Read-GpuNumber($text) {
+  $n = 0.0
+  if ([double]::TryParse($text, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$n)) { return $n }
+  return $null
+}
+
 $gpuName = $null
 $gpuTemp = $null
 $vramUsed = $null
@@ -24,15 +31,16 @@ try {
       # the last field (rejoined in case a model name ever contains a comma).
       $parts = $line -split '\s*,\s*'
       if ($parts.Count -ge 5) {
+        $load, $heat, $memUsed, $memTotal = $parts[0..3] | ForEach-Object { , (Read-GpuNumber $_) }
         $out = @{
-          gpu     = $(if ($parts[0] -match '^\d+$') { [int]$parts[0] } else { $null })
-          gpuTemp = $(if ($parts[1] -match '^\d+$') { [int]$parts[1] } else { $null })
+          gpu     = $(if ($null -ne $load) { [int]$load } else { $null })
+          gpuTemp = $(if ($null -ne $heat) { [int]$heat } else { $null })
           gpuName = ($parts[4..($parts.Count - 1)] -join ', ').Trim()
         }
         # nvidia-smi reports memory in MiB (nounits); convert to bytes so the client
         # formats VRAM with the same helper it uses for RAM/disk.
-        if ($parts[2] -match '^\d+$') { $out.vramUsed  = [int64]$parts[2] * 1048576 }
-        if ($parts[3] -match '^\d+$') { $out.vramTotal = [int64]$parts[3] * 1048576 }
+        if ($null -ne $memUsed)  { $out.vramUsed  = [int64]($memUsed * 1048576) }
+        if ($null -ne $memTotal) { $out.vramTotal = [int64]($memTotal * 1048576) }
         $out | ConvertTo-Json -Compress
         # `return` (not `exit`) ends the script for both the one-shot `-File` run and
         # the persistent worker's call-operator invocation, without killing the host.
