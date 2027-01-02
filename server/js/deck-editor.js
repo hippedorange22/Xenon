@@ -1524,6 +1524,7 @@
       signalRgbEffect: _ai('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>'),
       blackout: _ai('<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4M3 4l18 12"/>'),
       lightsOut: _ai('<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z"/>'),
+      idleMode: _ai('<rect x="2" y="7" width="20" height="10" rx="2"/><path d="M7 10v2l1.500 1M13 11h5M13 13.500h3"/>'),
       signalRgbLayout: _ai('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>'),
       webhook: _ai('<path d="M9 17H7A5 5 0 0 1 7 7h1M16 7h1a5 5 0 0 1 0 10h-2M8 12h8"/>'),
       media: _ai('<path d="M8 5v14l11-7z"/>'),
@@ -1630,7 +1631,7 @@
       if (a.group === 'spotify' && spotifyConnected === false) return false;
       if (a.group === 'chroma' && chromaEnabled === false) return false;
       if (a.group === 'wavelink' && wavelinkEnabled === false) return false;
-      if (a.group === 'lighting' && lightingConfigured === false && a.type !== 'blackout' && a.type !== 'lightsOut') return false;
+      if (a.group === 'lighting' && lightingConfigured === false && !['blackout', 'lightsOut', 'idleMode'].includes(a.type)) return false;
       // Widget-SDK contributions: each action type is offered only once the
       // (lazy) package scan found matching entries. No locked-hint row — an
       // empty "Widget" category would be noise for everyone else.

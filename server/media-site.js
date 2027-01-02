@@ -55,7 +55,8 @@ function createMediaSite(deps) {
   }
 
   // Adds `site` ('youtubemusic' or '') and `siteChecked` (settled for this very song,
-  // so its name may be looked up) to a media payload.
+  // so its name may be looked up) to a media payload. `siteSure`: seen on the page that
+  // plays this title, not carried over from the one before.
   function annotate(data) {
     if (!data) return data;
     const sessions = Array.isArray(data.sessions) ? data.sessions : [];
@@ -64,7 +65,7 @@ function createMediaSite(deps) {
 
     const source = String(data.source || '');
     const browser = BROWSERS.find(b => b.source.test(source));
-    let ytm = OWN_APP.test(source), checked = true;
+    let ytm = OWN_APP.test(source), checked = true, sure = true;
     if (!ytm && browser && data.active && data.title) {
       let s = known.get(source);
       if (!s) known.set(source, s = { ytm: false, title: null, at: 0, busy: false });
@@ -75,11 +76,11 @@ function createMediaSite(deps) {
       if (deps.confirmed && deps.confirmed(data.title)) Object.assign(s, { ytm: true, sure: true, checked: true });
       const due = !s.tries || (playing && now() - s.at >= RECHECK_MS[Math.min(s.tries, RECHECK_MS.length) - 1]);
       if (!s.sure && !s.busy && due) look(source, s, browser);
-      ytm = s.ytm; checked = s.checked;
+      ytm = s.ytm; checked = s.checked; sure = s.sure;
     }
     const isYtm = (src) => OWN_APP.test(src) || !!(known.get(src) && known.get(src).ytm);
     return {
-      ...data, site: ytm ? 'youtubemusic' : '', siteChecked: checked,
+      ...data, site: ytm ? 'youtubemusic' : '', siteChecked: checked, siteSure: sure,
       ...(sessions.length ? { sessions: sessions.map(s => (isYtm(s.source) ? { ...s, site: 'youtubemusic' } : s)) } : {}),
     };
   }

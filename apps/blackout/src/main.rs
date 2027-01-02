@@ -12,8 +12,10 @@
 //! transparent, click-through windows and no hotkey; brightness writes go to
 //! xenon-blackout-probe.log in the temp folder instead of the monitor.
 #![windows_subsystem = "windows"]
+mod audio;
 mod gfx;
 mod idle;
+mod images;
 mod scene;
 use std::cell::RefCell;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -62,30 +64,27 @@ fn notify(msg: u32, w: usize) {
 }
 
 // ── Server ──
-fn connect(read: Duration) -> std::io::Result<TcpStream> {
+pub fn connect(read: Duration) -> std::io::Result<TcpStream> {
     let s = TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], PORT.load(Relaxed))), Duration::from_secs(2))?;
     s.set_read_timeout(Some(read))?;
     Ok(s)
 }
-fn send(body: &str) -> std::io::Result<()> {
+pub fn send(path: &str, body: &str) -> std::io::Result<()> {
     let mut s = connect(Duration::from_secs(3))?;
-    write!(s, "POST /ambient/helper HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", PORT.load(Relaxed), body.len())?;
+    write!(s, "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", PORT.load(Relaxed), body.len())?;
     s.read_to_end(&mut Vec::new())?;
     Ok(())
 }
-/// Follows the state until the connection drops or goes quiet.
-fn follow(alive: &mut Instant) -> std::io::Result<()> {
+/// Follows one of the server's streams until the connection drops or goes quiet.
+pub fn follow(path: &str, alive: &mut Instant, mut data: impl FnMut(&str)) -> std::io::Result<()> {
     let mut s = connect(Duration::from_secs(7))?; // the server beats every 3 s
-    write!(s, "GET /ambient/stream HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n\r\n", PORT.load(Relaxed))?;
+    write!(s, "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n\r\n", PORT.load(Relaxed))?;
     let mut lines = BufReader::new(s).lines();
     if !lines.next().unwrap_or_else(|| Ok(String::new()))?.contains(" 200") { return Ok(()); }
     for line in lines {
         let line = line?;
         *alive = Instant::now();
-        if let Some((on, levels)) = line.strip_prefix("data:").and_then(parse_command) {
-            let boxed = Box::into_raw(Box::new(levels));
-            unsafe { let _ = PostMessageW(Some(HWND(CONTROLLER.load(Relaxed) as *mut _)), WM_MODE, WPARAM(on as usize), LPARAM(boxed as isize)); }
-        }
+        if let Some(d) = line.strip_prefix("data:") { data(d); }
     }
     Ok(())
 }
@@ -118,11 +117,14 @@ fn start_threads() {
         failed
     });
     st(|s| { s.post = Some(tx); s.ddc = Some(ddc_tx); s.ddc_thread = Some(ddc); });
-    std::thread::spawn(move || for body in rx { if send(&body).is_err() { std::thread::sleep(Duration::from_millis(300)); let _ = send(&body); } });
+    std::thread::spawn(move || for body in rx { if send("/ambient/helper", &body).is_err() { std::thread::sleep(Duration::from_millis(300)); let _ = send("/ambient/helper", &body); } });
     std::thread::spawn(|| {
         let mut alive = Instant::now();
         loop {
-            let _ = follow(&mut alive);
+            let _ = follow("/ambient/stream", &mut alive, |line| if let Some((on, levels)) = parse_command(line) {
+                let boxed = Box::into_raw(Box::new(levels));
+                unsafe { let _ = PostMessageW(Some(HWND(CONTROLLER.load(Relaxed) as *mut _)), WM_MODE, WPARAM(on as usize), LPARAM(boxed as isize)); }
+            });
             if alive.elapsed() > SERVER_LOST { notify(WM_MODE, 0); return; }
             std::thread::sleep(Duration::from_secs(1));
         }
@@ -141,6 +143,11 @@ unsafe extern "system" fn monitor(m: HMONITOR, _: HDC, _: *mut RECT, l: LPARAM) 
     true.into()
 }
 /// Every monitor but the 1920x480 one, and whether that one is there.
+pub fn strip_rect() -> Option<RECT> {
+    let mut all: Vec<Found> = vec![];
+    unsafe { let _ = EnumDisplayMonitors(None, None, Some(monitor), LPARAM(&mut all as *mut _ as isize)); }
+    all.iter().map(|m| m.1).find(|r| r.right - r.left == 1920 && r.bottom - r.top == 480)
+}
 fn others() -> (Vec<Found>, bool) {
     let mut all: Vec<Found> = vec![];
     unsafe { let _ = EnumDisplayMonitors(None, None, Some(monitor), LPARAM(&mut all as *mut _ as isize)); }
@@ -294,7 +301,7 @@ fn finish(c: HWND) {
     unsafe { let _ = DestroyWindow(c); }
 }
 /// The PIN page and UAC prompts run on a desktop this process cannot open.
-fn on_secure_desktop() -> bool {
+pub fn on_secure_desktop() -> bool {
     unsafe {
         let Ok(d) = OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_READOBJECTS) else { return true };
         let (mut b, mut n) = ([0u16; 64], 0u32);
@@ -351,9 +358,10 @@ unsafe extern "system" fn controller_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM)
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
-    if let Some(i) = args.iter().position(|a| a == "--idle-images") { return idle::images(args.get(i + 1).map_or(".", |s| s)); }
+    if let Some(i) = args.iter().position(|a| a == "--idle-images") { return images::images(args.get(i + 1).map_or(".", |s| s)); }
     PROBE.store(args.iter().any(|a| a == "--probe"), Relaxed);
     if let Some(p) = args.iter().position(|a| a == "--port").and_then(|i| args.get(i + 1)).and_then(|p| p.parse().ok()) { PORT.store(p, Relaxed); }
+    if args.iter().any(|a| a == "--idle" || a == "--idle-demo") { return idle::run(&args); }
     unsafe {
         let restore = args.iter().position(|a| a == "--restore").map(|i| args[i + 1..].iter().filter_map(|a| parse_level(a)).collect::<Levels>());
         // One copy at a time, whichever server started it: that is what keeps two

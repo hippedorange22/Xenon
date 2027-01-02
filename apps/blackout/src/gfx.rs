@@ -23,6 +23,7 @@ pub const ART: usize = 264; // the cover, at twice its size on screen
 const FONT: PCWSTR = w!("Segoe UI Variable Display");
 const LAMP: Vector2 = Vector2 { X: 1804.0, Y: 338.0 };
 type Rgb = (u32, f32);
+type Words = std::cell::RefCell<std::collections::HashMap<(String, u32, i32, u32), (IDWriteTextLayout, DWRITE_TEXT_METRICS)>>;
 
 /// Cover pixels, normal and as shown when paused (greyer and darker).
 pub struct Cover { full: Vec<u8>, dull: Vec<u8> }
@@ -46,6 +47,30 @@ impl Cover {
             px.push(255);
         } }
         Cover::from_bgra(px)
+    }
+    /// The three colours the glow is made of: the strongest hues of the picture, lifted
+    /// to a similar brightness. A grey picture gives soft greys.
+    pub fn colors(&self) -> [[f32; 3]; 3] {
+        let mut bins = [([0f32; 3], 0f32); 12];
+        let (mut grey, mut n) = (0.0, 0.0);
+        for p in self.full.chunks_exact(4).step_by(37) {
+            let c = [p[2] as f32 / 255.0, p[1] as f32 / 255.0, p[0] as f32 / 255.0];
+            let (hi, lo) = (c[0].max(c[1]).max(c[2]), c[0].min(c[1]).min(c[2]));
+            let d = hi - lo;
+            grey += hi; n += 1.0;
+            if d < 0.08 || hi < 0.12 { continue; }
+            let h = if hi == c[0] { ((c[1] - c[2]) / d).rem_euclid(6.0) } else if hi == c[1] { (c[2] - c[0]) / d + 2.0 } else { (c[0] - c[1]) / d + 4.0 };
+            let w = d * hi;
+            let b = &mut bins[(h * 2.0) as usize % 12];
+            for i in 0..3 { b.0[i] += c[i] * w; }
+            b.1 += w;
+        }
+        bins.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let lift = |c: [f32; 3]| { let m = c[0].max(c[1]).max(c[2]).max(0.01); let k = m.clamp(0.55, 0.92) / m; c.map(|v| v * k) };
+        if bins[0].1 < n * 0.004 { let g = (grey / n).clamp(0.35, 0.7); return [[g, g, g * 1.05], [g * 0.7, g * 0.75, g * 0.85], [g, g * 0.97, g * 0.9]]; }
+        let first = lift(bins[0].0.map(|v| v / bins[0].1));
+        let pick = |i: usize, shade: f32| if bins[i].1 > bins[0].1 * 0.08 { lift(bins[i].0.map(|v| v / bins[i].1)) } else { first.map(|v| v * shade) };
+        [first, pick(1, 0.6), pick(2, 0.85)]
     }
     /// From an image file's bytes: centre-cropped and scaled.
     pub fn decode(bytes: &[u8]) -> Result<Self> {
@@ -71,12 +96,13 @@ impl Cover {
     }
 }
 
-struct Shown { _comp: IDCompositionDevice, _target: IDCompositionTarget, glow: IDXGISwapChain1, front: IDXGISwapChain1 }
+struct Shown { comp: IDCompositionDesktopDevice, root: IDCompositionVisual3, _target: IDCompositionTarget, glow: IDXGISwapChain1, front: IDXGISwapChain1 }
 pub struct Gfx {
     d3d: ID3D11Device, ctx: ID3D11DeviceContext, d2: ID2D1DeviceContext, factory: ID2D1Factory1, dw: IDWriteFactory,
     vs: ID3D11VertexShader, ps: ID3D11PixelShader, cb: ID3D11Buffer, glow: ID3D11RenderTargetView, glow_tex: ID3D11Texture2D, front: ID2D1Bitmap1,
     brush: ID2D1SolidColorBrush, mask: ID2D1GradientStopCollection, round: ID2D1StrokeStyle, prev: ID2D1PathGeometry, next: ID2D1PathGeometry, bulb: ID2D1PathGeometry, screen: ID2D1PathGeometry,
     covers: [Option<[ID2D1Bitmap1; 2]>; 2], shown: Option<Shown>,
+    words: Words, // laying text out is the costly part of a frame, so it is kept
 }
 
 fn px(format: DXGI_FORMAT, alpha: D2D1_ALPHA_MODE) -> D2D1_PIXEL_FORMAT { D2D1_PIXEL_FORMAT { format, alphaMode: alpha } }
@@ -155,7 +181,7 @@ impl Gfx {
                 s.EndFigure(D2D1_FIGURE_END_CLOSED);
             })?;
             Ok(Gfx { vs: vs.ok_or(E_FAIL)?, ps: ps.ok_or(E_FAIL)?, cb: cb.ok_or(E_FAIL)?, glow: glow.ok_or(E_FAIL)?, glow_tex, front, brush, mask, round, prev, next, bulb, screen,
-                dw: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?, d3d, ctx, d2, factory, covers: [None, None], shown: None })
+                dw: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?, d3d, ctx, d2, factory, covers: [None, None], shown: None, words: Default::default() })
         }
     }
     /// Shows the picture in a window. Without this it only draws to memory.
@@ -167,7 +193,7 @@ impl Gfx {
                 BufferCount: 2, Scaling: DXGI_SCALING_STRETCH, SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, AlphaMode: alpha, ..Default::default() };
             let glow = f.CreateSwapChainForComposition(&self.d3d, &desc(W / 2, H / 2, DXGI_ALPHA_MODE_IGNORE), None)?;
             let front = f.CreateSwapChainForComposition(&self.d3d, &desc(W, H, DXGI_ALPHA_MODE_PREMULTIPLIED), None)?;
-            let comp: IDCompositionDevice = DCompositionCreateDevice(&dxgi)?;
+            let comp: IDCompositionDesktopDevice = DCompositionCreateDevice2(&dxgi)?;
             let target = comp.CreateTargetForHwnd(hwnd, true)?;
             let (root, a, b) = (comp.CreateVisual()?, comp.CreateVisual()?, comp.CreateVisual()?);
             a.SetContent(&glow)?;
@@ -178,9 +204,14 @@ impl Gfx {
             root.AddVisual(&b, true, &a)?;
             target.SetRoot(&root)?;
             comp.Commit()?;
-            self.shown = Some(Shown { _comp: comp, _target: target, glow, front });
+            self.shown = Some(Shown { comp, root: root.cast()?, _target: target, glow, front });
         }
         Ok(())
+    }
+    /// Fades the whole panel, 0 to 1.
+    pub fn set_opacity(&self, v: f32) -> Result<()> {
+        let Some(w) = &self.shown else { return Ok(()) };
+        unsafe { w.root.SetOpacity2(v.clamp(0.0, 1.0))?; w.comp.Commit() }
     }
     /// Makes `c` the current cover and keeps the one before for the slide.
     pub fn set_cover(&mut self, c: &Cover) -> Result<()> {
@@ -258,6 +289,8 @@ impl Gfx {
 
     // ── Text ──
     unsafe fn layout(&self, text: &str, size: f32, weight: i32, width: f32) -> Result<(IDWriteTextLayout, DWRITE_TEXT_METRICS)> {
+        let key = (text.to_string(), size as u32, weight, width as u32);
+        if let Some(hit) = self.words.borrow().get(&key) { return Ok(hit.clone()); }
         let f = self.dw.CreateTextFormat(FONT, None, DWRITE_FONT_WEIGHT(weight), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!("en-GB"))?;
         f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
         let t: Vec<u16> = text.encode_utf16().collect();
@@ -265,6 +298,9 @@ impl Gfx {
         l.SetTrimming(&DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, ..Default::default() }, &self.dw.CreateEllipsisTrimmingSign(&f)?)?;
         let mut m = DWRITE_TEXT_METRICS::default();
         l.GetMetrics(&mut m)?;
+        let mut words = self.words.borrow_mut();
+        if words.len() > 60 { words.clear(); }
+        words.insert(key, (l.clone(), m));
         Ok((l, m))
     }
     /// One line in a CSS line box: `y` is its top, `line` its height. `side` is 0 left, 0.5 centred, 1 right.

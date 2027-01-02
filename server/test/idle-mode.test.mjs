@@ -1,0 +1,85 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { createRequire } from 'node:module';
+const { createIdle, publicState, publicArt } = createRequire(import.meta.url)('../idle.js');
+
+const AMBIENT = { blackout: 'off', lightsOut: 'off', savedEffect: 'SECRET effect', parts: {} };
+const OWN = { on: false, resident: false, offAfter: 0 };
+const ART = 'data:image/png;base64,QUJD';
+const SPOTIFY = { active: true, source: 'Spotify.exe', playbackStatus: 'Playing', title: 'Song', artist: 'Band', album: 'SECRET album', thumbnail: ART,
+  app: 'SECRET app', position: 12, url: 'https://SECRET', sessions: [{ title: 'SECRET session' }], notification: 'SECRET', calendar: ['SECRET'] };
+const VIDEO = { ...SPOTIFY, source: 'Chrome', title: 'SECRET video', artist: 'SECRET channel' };
+
+test('the feed is exactly the allow-list, whatever the payload holds', () => {
+  assert.deepEqual(Object.keys(publicState(SPOTIFY, AMBIENT, OWN)).sort(), ['artist', 'closable', 'lights', 'offAfter', 'playing', 'resident', 'screens', 'show', 'title']);
+  for (const m of [SPOTIFY, VIDEO, { ...VIDEO, source: '' }, { ...VIDEO, active: false }, null]) {
+    assert.ok(!JSON.stringify([publicState(m, AMBIENT, OWN), publicArt(m)]).includes('SECRET'));
+  }
+  assert.deepEqual([publicState(SPOTIFY, AMBIENT, OWN).title, publicArt(SPOTIFY)], ['Song', 'QUJD']);
+});
+
+test('a browser shows its title only while YouTube Music is certain', () => {
+  const shown = (o) => [publicState({ ...VIDEO, ...o }, AMBIENT, OWN).title, publicArt({ ...VIDEO, ...o })];
+  assert.deepEqual(shown({}), ['Playing', '']);
+  assert.deepEqual(shown({ site: 'youtubemusic' }), ['Playing', '']);                    // the answer for the page before
+  assert.deepEqual(shown({ site: 'youtubemusic', siteSure: false }), ['Playing', '']);
+  assert.deepEqual(shown({ site: '', siteSure: true }), ['Playing', '']);
+  assert.deepEqual(shown({ site: 'youtubemusic', siteSure: true, title: 'Song' }), ['Song', 'QUJD']);
+  assert.equal(publicState({ ...VIDEO, source: 'NotSpotify.exe' }, AMBIENT, OWN).title, 'Playing');
+});
+
+function rig(settings) {
+  const log = [];
+  const box = { media: SPOTIFY, ambient: { ...AMBIENT } };
+  const idle = createIdle({
+    getMedia: async () => box.media, ambientView: () => box.ambient, media: async (a) => log.push(a),
+    ambient: async (n, m) => log.push(`${n} ${m}`), startHelper: async () => log.push('start'), onCovered: (c) => log.push(`covered ${c}`),
+  }, settings);
+  const attach = () => {
+    const req = new EventEmitter(), got = [];
+    idle.attach(req, { writeHead() {}, write: (s) => { if (s.startsWith('data:')) got.push(JSON.parse(s.slice(5))); } });
+    return { req, got };
+  };
+  return { idle, log, box, attach, tick: () => new Promise((r) => setTimeout(r, 5)) };
+}
+
+test('only the listed commands do anything', async () => {
+  const { idle, log } = rig();
+  for (const body of [{ cmd: 'playpause' }, { cmd: 'lights', on: false }, { cmd: 'lights', on: true }, { cmd: 'screens', on: false }]) assert.equal((await idle.command(body)).ok, true);
+  assert.deepEqual(log, ['playpause', 'lightsOut on', 'lightsOut off', 'blackout on']);
+  for (const body of [null, {}, { cmd: 'lock' }, { cmd: 'constructor' }, { cmd: ['next'] }]) assert.equal((await idle.command(body)).ok, false);
+  assert.equal(log.length, 4);
+});
+
+test('the panel starts for Idle mode and for Lights out, and only then', async () => {
+  const { idle, log, box } = rig();
+  idle.ensure(); assert.deepEqual(log, []);
+  box.ambient.blackout = 'on'; idle.ensure(); assert.deepEqual(log, []);
+  box.ambient.lightsOut = 'entering'; idle.ensure(); idle.ensure();
+  assert.deepEqual(log, ['start']);
+  const other = rig(); other.idle.change('toggle');
+  assert.deepEqual(other.log, ['start']);
+  const lock = rig({ lockPanel: true }); lock.idle.ensure();
+  assert.deepEqual(lock.log, ['start']);
+});
+
+test('the panel gets the cover first, then only what changed', async () => {
+  const { idle, box, attach, tick } = rig();
+  const a = attach(); await tick();
+  assert.deepEqual(a.got.map((g) => Object.keys(g)[0]), ['art', 'show']);
+  await idle.refresh(); assert.equal(a.got.length, 2);
+  box.media = { ...SPOTIFY, playbackStatus: 'Paused' };
+  await idle.refresh();
+  assert.equal(a.got.length, 3);
+  assert.equal(a.got[2].playing, false);
+});
+
+test('a closed panel uncovers the dashboard', async () => {
+  const { idle, log, attach, tick } = rig();
+  idle.change('on'); const a = attach(); await tick();
+  await idle.command({ cmd: 'covered', on: true });
+  a.req.emit('close');
+  assert.equal(log.pop(), 'covered false');
+  assert.equal(idle.change('toggle').on, true);
+});

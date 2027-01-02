@@ -107,6 +107,8 @@ impl Scene {
         let v = v.clamp(0.0, 1.0);
         if (v - self.volume).abs() > 0.0005 { self.volume = v; self.dirty = true; }
     }
+    /// Makes the next frame draw everything.
+    pub fn redraw(&mut self) { self.dirty = true; }
     pub fn holding(&self) -> bool { self.drag.is_some() }
     pub fn set_screens(&mut self, now: f64, on: bool) {
         self.screens = on;
@@ -124,6 +126,13 @@ impl Scene {
             self.sweep = Some((self.l, to, 0.0, ((if on { 1000.0 } else { 1300.0 }) * (to - self.l).abs()).max(300.0)));
         }
         self.dirty = true;
+    }
+    /// As it looks before anything was switched off.
+    pub fn start_lit(&mut self, now: f64) {
+        self.set_lights(now, true);
+        self.sweep = None;
+        self.l = 1.0;
+        for t in self.knob.iter_mut().chain(&mut self.label).chain(&mut self.tint).chain([&mut self.night]) { t.set(0.0); }
     }
     fn switch(&mut self, now: f64, i: usize, on: bool) {
         let to = if on { 0.0 } else { 1.0 };

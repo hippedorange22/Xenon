@@ -503,6 +503,9 @@ if (['full', 'agenda'].includes(activePanel)) { if (typeof loadTimers === 'funct
         }
       } catch {}
     });
+    es.addEventListener('idle_covered', e => {
+      try { if (window.AmbientModes) window.AmbientModes.cover(JSON.parse(e.data).covered); } catch {}
+    });
     es.addEventListener('ambient_modes', e => {
       try { if (window.AmbientModes) window.AmbientModes.update(JSON.parse(e.data)); } catch {}
     });

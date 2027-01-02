@@ -471,6 +471,8 @@ function createRegistry(deps) {
           if (typeof d.ambientMode !== 'function') return { ok: false, error: 'unavailable' };
           return d.ambientMode(action.type, action.mode);
         }
+        case 'idleMode':
+          return typeof d.idleMode === 'function' ? d.idleMode(action.mode) : { ok: false, error: 'unavailable' };
         case 'signalRgbLayout': {
           if (typeof d.signalRgbLayout !== 'function') return { ok: false, error: 'unavailable' };
           const layout = action.layout;

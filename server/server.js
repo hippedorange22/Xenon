@@ -791,6 +791,7 @@ async function installWidgetPayload(payload, origin) {
 // temp+rename copies that can race each other.
 const { writeFileAtomic } = require('./atomic-write');
 const { createAmbient, parseRecentEffects } = require('./ambient');
+const { createIdle } = require('./idle');
 
 const BACKGROUND_MAX_BYTES = 200 * 1024 * 1024;
 const BACKGROUND_TRANSCODE_TIMEOUT_MS = 10 * 60 * 1000;
@@ -3815,6 +3816,7 @@ const deckRegistryDeps = {
     });
   },
   ambientMode: (name, mode) => ambient.change(name, mode),
+  idleMode: (mode) => idle.change(mode),
   signalRgbLayout: async (layoutName) => {
     const localAppData = process.env.LOCALAPPDATA;
     if (!localAppData) throw new Error('env_unavailable');
@@ -8308,7 +8310,7 @@ const CSRF_MUTATION_PATHS = new Set([
   // with one note — so it must be Sec-Fetch-Site-guarded like the other controls.
   '/notes',
   '/media/source', '/media/playpause', '/media/next', '/media/previous',
-  '/ambient/helper',
+  '/ambient/helper', '/idle/command',
 ]);
 
 function readSignalRgbEffectTitle(filePath) {
@@ -8379,8 +8381,23 @@ const ambient = createAmbient({
     execFile(BLACKOUT_EXE, [...BLACKOUT_PROBE, '--restore', ...levels.map(b => `${b.key}=${b.value}`)],
       { windowsHide: true, timeout: 20000 }, (err) => resolve(!err));
   }),
-  onChange: (state) => broadcastSSE('ambient_modes', state),
+  onChange: (state) => { broadcastSSE('ambient_modes', state); idle.ensure(); },
 });
+
+// Idle mode's panel: the same helper program, run a second time with --idle.
+const idle = createIdle({
+  getMedia: () => getMediaInfo(),
+  ambientView: () => ambient.view(),
+  media: (action) => mediaAction(action),
+  ambient: (name, mode) => ambient.change(name, mode),
+  startHelper: async () => {
+    if (!fs.existsSync(BLACKOUT_EXE)) return;
+    const child = spawn(BLACKOUT_EXE, ['--idle', '--port', String(PORT)], { stdio: 'ignore', windowsHide: true, detached: true });
+    child.on('error', (e) => console.error('Idle mode failed to start:', e.message));
+    child.unref();
+  },
+  onCovered: (covered) => broadcastSSE('idle_covered', { covered }),
+}, (() => { try { return JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'idle.json'), 'utf8')); } catch { return {}; } })());
 
 async function scanSignalRgbEffects() {
   const localAppData = process.env.LOCALAPPDATA;
@@ -13177,6 +13194,13 @@ const server = http.createServer(async (req, res) => {
     // The blackout helper's own stream. Not /sse: that one starts the collectors.
     ambient.attachHelper(req, res);
 
+  } else if (reqPath === '/idle/stream' && req.method === 'GET') {
+    idle.attach(req, res);
+
+  } else if (reqPath === '/idle/command' && req.method === 'POST') {
+    try { json(await idle.command(JSON.parse(await readBody(req) || '{}'))); }
+    catch (e) { err500(e.message); }
+
   } else if (reqPath === '/ambient/helper' && req.method === 'POST') {
     try { ambient.helperReport(JSON.parse(await readBody(req) || '{}')); json({ ok: true }); }
     catch (e) { err500(e.message); }
@@ -13621,6 +13645,7 @@ function _startListen(host) {
       console.log('Mic muted:   ', isMuted);
     }).catch(e => console.error('Audio init failed:', e.message));
     _initSttDevice(); // Enumerate DirectShow audio devices in background
+    idle.ensure();
     ambient.init().catch(e => console.error('Ambient modes init failed:', e.message)); // Resume or undo a blackout left by a crash
     _initTimers().catch(() => {}); // Load persisted timers + start 1-second check loop
     // PresentMon (real in-game FPS) is NOT started here: it holds an admin ETW
@@ -13828,6 +13853,7 @@ try { gameDetect.onGamingChange(() => broadcastStatusNow()); } catch {}
 // the native helper's instant track-change push (_onMediaChangedPush).
 let _lastMediaJson = '';
 async function broadcastMediaNow() {
+  idle.refresh().catch(() => {});
   if (sseClients.size === 0) return;
   const payload = mediaForBroadcast(await getMediaInfo());
   const j = JSON.stringify(payload);

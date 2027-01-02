@@ -137,6 +137,7 @@ const ACTION_CATALOG = [
   // Blackout covers the other monitors; lightsOut does that and applies Good Night.
   { type: 'blackout',  group: 'lighting', labelKey: 'deck_act_blackout',  params: [{ name: 'mode', kind: 'select', options: ['toggle', 'on', 'off'] }] },
   { type: 'lightsOut', group: 'lighting', labelKey: 'deck_act_lightsOut', params: [{ name: 'mode', kind: 'select', options: ['toggle', 'on', 'off'] }] },
+  { type: 'idleMode', group: 'lighting', labelKey: 'deck_act_idleMode', params: [{ name: 'mode', kind: 'select', options: ['toggle', 'on', 'off'] }] },
   { type: 'signalRgbLayout', group: 'lighting', labelKey: 'deck_act_signalRgbLayout', params: [{ name: 'layout', kind: 'signalRgbLayout' }] },
 ];
 
