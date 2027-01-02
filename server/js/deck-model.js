@@ -682,7 +682,7 @@ function applyStyleToPage(config, nav, style) {
 // Live state sources a key can bind to. Booleans (mic/speaker/obsRecording/
 // obsStreaming) read a flag from the snapshot; parameterised ones compare a
 // stored value (obsScene→scene, obsInputMuted→input) against the snapshot.
-const DECK_STATE_SOURCES = ['micMuted', 'speakerMuted', 'obsRecording', 'obsStreaming', 'obsScene', 'obsInputMuted', 'remoteConnected', 'remoteActive', 'sbGlobal', 'sdkState', 'discordMuted', 'discordDeafened', 'mediaPlaying', 'spotifyPlaying', 'haEntity', 'timerRunning'];
+const DECK_STATE_SOURCES = ['micMuted', 'speakerMuted', 'obsRecording', 'obsStreaming', 'obsScene', 'obsInputMuted', 'remoteConnected', 'remoteActive', 'sbGlobal', 'sdkState', 'discordMuted', 'discordDeafened', 'mediaPlaying', 'spotifyPlaying', 'haEntity', 'timerRunning', 'blackout', 'lightsOut'];
 
 // HA state strings that read as "on" for an entity binding without an explicit
 // value to match — covers switches/lights, covers, media, presence, locks,
@@ -793,6 +793,9 @@ function evaluateKeyState(state, snapshot) {
     case 'sdkState':  return matchNamedState(state, snapshot.sdkStates);
     case 'discordMuted':    return !!snapshot.discordMuted;
     case 'discordDeafened': return !!snapshot.discordDeafened;
+    // Lit from the moment the mode is entered, dark as soon as it is left.
+    case 'blackout':
+    case 'lightsOut':     return snapshot[state.source] === 'entering' || snapshot[state.source] === 'on';
     case 'mediaPlaying':    return !!snapshot.mediaPlaying;
     // "Spotify is playing": the media stream is playing AND its source is Spotify.
     case 'spotifyPlaying':  return !!snapshot.mediaPlaying && /spotify/i.test(String(snapshot.mediaSource || ''));

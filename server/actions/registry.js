@@ -466,6 +466,11 @@ function createRegistry(deps) {
           const r = await d.signalRgbEffect(effect);
           return r && r.ok === false ? { ok: false, error: r.error || 'failed' } : { ok: true };
         }
+        case 'blackout':
+        case 'lightsOut': {
+          if (typeof d.ambientMode !== 'function') return { ok: false, error: 'unavailable' };
+          return d.ambientMode(action.type, action.mode);
+        }
         case 'signalRgbLayout': {
           if (typeof d.signalRgbLayout !== 'function') return { ok: false, error: 'unavailable' };
           const layout = action.layout;

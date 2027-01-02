@@ -503,6 +503,9 @@ if (['full', 'agenda'].includes(activePanel)) { if (typeof loadTimers === 'funct
         }
       } catch {}
     });
+    es.addEventListener('ambient_modes', e => {
+      try { if (window.AmbientModes) window.AmbientModes.update(JSON.parse(e.data)); } catch {}
+    });
     es.addEventListener('timer_done', e => {
       try {
         const data = JSON.parse(e.data);

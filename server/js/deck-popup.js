@@ -59,6 +59,7 @@
       if (!D() || !window.DeckModel || !window.DeckModel.timersByLabel) return;
       D().refreshStates({ timers: window.DeckModel.timersByLabel(d.timers) });
     });
+    on('ambient_modes', (d) => { if (D() && d) D().refreshStates({ blackout: d.blackout, lightsOut: d.lightsOut }); });
     on('deck', (d) => { if (D() && typeof D().onServerDeckRev === 'function') D().onServerDeckRev(d.rev); });
     es.onerror = () => {
       if (es.readyState === EventSource.CLOSED) setTimeout(connect, 3000);

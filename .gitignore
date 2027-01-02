@@ -19,6 +19,7 @@ yarn-error.log*
 # Tauri native app — Rust build output and generated schemas/capabilities.
 # (Cargo.lock and src-tauri/icons/ ARE committed once generated.)
 apps/native/src-tauri/target/
+apps/blackout/target/
 apps/native/src-tauri/gen/
 
 # OS

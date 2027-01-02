@@ -321,6 +321,7 @@ Xenon/
 │   ├── presentmon/         ← PresentMon (downloaded by INSTALL.bat)
 │   ├── whisper/            ← Whisper.cpp engine + model (downloaded on demand)
 │   ├── helper/             ← xenon-helper.exe build output (optional, gitignored)
+│   │                          xenon-blackout.exe goes here too: cargo build --release in apps/blackout
 │   └── data/               ← ALL runtime user data (auto-created, gitignored)
 │
 ├── server/data/            ← Centralized runtime data (do not edit by hand)

@@ -1211,6 +1211,8 @@
       // Discord voice toggles mirror the live mute/deafen flags.
       if (find((s) => s.type === 'discordMute')) return { source: 'discordMuted' };
       if (find((s) => s.type === 'discordDeafen')) return { source: 'discordDeafened' };
+      if (find((s) => s.type === 'lightsOut')) return { source: 'lightsOut' };
+      if (find((s) => s.type === 'blackout')) return { source: 'blackout' };
       // Spotify / generic media play keys light while playback is live.
       if (find((s) => s.type === 'spotifyPlay')) return { source: 'spotifyPlaying' };
       if (find((s) => s.type === 'media' && s.params && (s.params.cmd === 'playpause' || s.params.cmd === 'play'))) return { source: 'mediaPlaying' };
@@ -1520,6 +1522,8 @@
       pasteText: _ai('<path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/>'),
       lockWorkstation: _ai('<path d="M18 8h-1V6a5 5 0 0 0-10 0v2H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V10a2 2 0 0 0-2-2zm-6 9a2 2 0 1 1 0-4 2 2 0 0 1 0 4zm3.1-9H8.9V6a3.1 3.1 0 0 1 6.2 0z"/>'),
       signalRgbEffect: _ai('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>'),
+      blackout: _ai('<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4M3 4l18 12"/>'),
+      lightsOut: _ai('<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z"/>'),
       signalRgbLayout: _ai('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>'),
       webhook: _ai('<path d="M9 17H7A5 5 0 0 1 7 7h1M16 7h1a5 5 0 0 1 0 10h-2M8 12h8"/>'),
       media: _ai('<path d="M8 5v14l11-7z"/>'),
@@ -1626,7 +1630,7 @@
       if (a.group === 'spotify' && spotifyConnected === false) return false;
       if (a.group === 'chroma' && chromaEnabled === false) return false;
       if (a.group === 'wavelink' && wavelinkEnabled === false) return false;
-      if (a.group === 'lighting' && lightingConfigured === false) return false;
+      if (a.group === 'lighting' && lightingConfigured === false && a.type !== 'blackout' && a.type !== 'lightsOut') return false;
       // Widget-SDK contributions: each action type is offered only once the
       // (lazy) package scan found matching entries. No locked-hint row — an
       // empty "Widget" category would be noise for everyone else.

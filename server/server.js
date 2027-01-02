@@ -357,6 +357,8 @@ const MEDIA_SCRIPT = path.join(__dirname, 'media.ps1');
 // with the release). When present it replaces the persistent PowerShell hosts
 // module by module; when absent everything runs on the PS scripts as before.
 const HELPER_EXE = path.join(__dirname, 'helper', 'xenon-helper.exe');
+// Black windows for the other monitors (built from apps/blackout).
+const BLACKOUT_EXE = path.join(__dirname, 'helper', 'xenon-blackout.exe');
 const CPU_TEMP_SCRIPT = path.join(__dirname, 'cpu-temp.ps1');
 const GPU_SCRIPT = path.join(__dirname, 'gpu.ps1');
 const NETWORK_SCRIPT = path.join(__dirname, 'network.ps1');
@@ -487,6 +489,7 @@ async function performAiUndo(entry) {
 const DECK_FILE = path.join(DATA_DIR, 'deck.json');
 const STREAM_CONFIG_FILE = path.join(DATA_DIR, 'stream-config.json');
 const STREAM_TOKENS_FILE = path.join(DATA_DIR, 'stream-tokens.json');
+const AMBIENT_FILE = path.join(DATA_DIR, 'ambient.json');
 // Deck configs hold image-icon data URLs (up to ~1.5 MB each), so the store can
 // run to several MB across many keys; cap generously to bound disk use.
 const DECK_MAX_BYTES = 8 * 1024 * 1024;
@@ -787,6 +790,7 @@ async function installWidgetPayload(payload, origin) {
 // with the exact same discipline — one serialized queue per path, no ad-hoc
 // temp+rename copies that can race each other.
 const { writeFileAtomic } = require('./atomic-write');
+const { createAmbient, parseRecentEffects } = require('./ambient');
 
 const BACKGROUND_MAX_BYTES = 200 * 1024 * 1024;
 const BACKGROUND_TRANSCODE_TIMEOUT_MS = 10 * 60 * 1000;
@@ -3810,6 +3814,7 @@ const deckRegistryDeps = {
       });
     });
   },
+  ambientMode: (name, mode) => ambient.change(name, mode),
   signalRgbLayout: async (layoutName) => {
     const localAppData = process.env.LOCALAPPDATA;
     if (!localAppData) throw new Error('env_unavailable');
@@ -8303,7 +8308,79 @@ const CSRF_MUTATION_PATHS = new Set([
   // with one note — so it must be Sec-Fetch-Site-guarded like the other controls.
   '/notes',
   '/media/source', '/media/playpause', '/media/next', '/media/previous',
+  '/ambient/helper',
 ]);
+
+function readSignalRgbEffectTitle(filePath) {
+  try {
+    const fd = fs.openSync(filePath, 'r');
+    try {
+      const buffer = Buffer.alloc(8192);
+      const bytesRead = fs.readSync(fd, buffer, 0, 8192, 0);
+      const m = buffer.toString('utf8', 0, bytesRead).match(/<title>\s*([^<]+)\s*<\/title>/i);
+      return m ? m[1].trim() : null;
+    } finally { fs.closeSync(fd); }
+  } catch {
+    return null;
+  }
+}
+
+// The newest installed SignalRGB's folder of built-in effects, or null.
+function signalRgbBuiltInDir() {
+  const vortxDir = path.join(process.env.LOCALAPPDATA || '', 'VortxEngine');
+  try {
+    const appDirs = fs.readdirSync(vortxDir).filter(f => f.startsWith('app-') && fs.statSync(path.join(vortxDir, f)).isDirectory());
+    appDirs.sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+    return appDirs.length ? path.join(vortxDir, appDirs[0], 'Signal-x64', 'effects') : null;
+  } catch { return null; }
+}
+
+// SignalRGB names an effect by id in its own records: a cache folder for a
+// downloaded one, a file name for a built-in one. Its launcher wants the title.
+function signalRgbEffectTitle(id) {
+  const s = String(id || '');
+  if (/^[\w-]{8,64}$/.test(s)) {
+    for (const base of [process.env.LOCALAPPDATA, process.env.APPDATA]) {
+      const title = base && readSignalRgbEffectTitle(path.join(base, 'WhirlwindFX', 'SignalRgb', 'cache', 'effects', s, 'effect.html'));
+      if (title) return title;
+    }
+    return null;
+  }
+  if (!/^[\w '&!().-]{1,100}\.html$/i.test(s)) return null;
+  const dir = signalRgbBuiltInDir();
+  return dir ? readSignalRgbEffectTitle(path.join(dir, s)) : null;
+}
+
+const ambient = createAmbient({
+  load: async () => JSON.parse(await fs.promises.readFile(AMBIENT_FILE, 'utf8')),
+  save: (state) => writeFileAtomic(AMBIENT_FILE, JSON.stringify(state)),
+  bootTime: () => Date.now() - os.uptime() * 1000,
+  recentEffectIds: () => new Promise((resolve) => {
+    execFile('reg.exe', ['query', 'HKCU\\Software\\WhirlwindFX\\SignalRgb\\recentlyPlayed', '/s', '/v', 'items'],
+      { windowsHide: true, timeout: 5000 }, (err, stdout) => resolve(err ? [] : parseRecentEffects(stdout)));
+  }),
+  effectTitle: signalRgbEffectTitle,
+  applyEffect: (name) => deckRegistryDeps.signalRgbEffect(name),
+  listBrightness: async () => {
+    const env = await runDdcRequest({ action: 'list' }, 25000);
+    return (env.monitors || []).filter(m => m && m.features && m.features.brightness && m.features.brightness.supported)
+      .map(m => ({ key: m.key, value: m.features.brightness.cur }));
+  },
+  setBrightness: async (key, value) => {
+    const env = await runDdcRequest({ action: 'set', key, feature: 'brightness', value }, 25000);
+    if (!env || env.ok === false) throw new Error((env && env.err) || 'ddc write failed');
+  },
+  startHelper: async () => {
+    if (!fs.existsSync(BLACKOUT_EXE)) return false;
+    const args = ['--port', String(PORT)];
+    if (process.env.XENON_BLACKOUT_PROBE === '1') args.push('--probe'); // invisible windows, for testing
+    const child = spawn(BLACKOUT_EXE, args, { stdio: 'ignore', windowsHide: true });
+    child.on('error', (e) => console.error('Blackout helper failed:', e.message));
+    child.unref();
+    return true;
+  },
+  onChange: (state) => broadcastSSE('ambient_modes', state),
+});
 
 async function scanSignalRgbEffects() {
   const localAppData = process.env.LOCALAPPDATA;
@@ -8311,20 +8388,6 @@ async function scanSignalRgbEffects() {
 
   const list = [];
   const processedNames = new Set();
-
-  const extractTitle = (filePath) => {
-    try {
-      const fd = fs.openSync(filePath, 'r');
-      const buffer = Buffer.alloc(8192);
-      const bytesRead = fs.readSync(fd, buffer, 0, 8192, 0);
-      fs.closeSync(fd);
-      const content = buffer.toString('utf8', 0, bytesRead);
-      const m = content.match(/<title>\s*([^<]+)\s*<\/title>/i);
-      return m ? m[1].trim() : null;
-    } catch {
-      return null;
-    }
-  };
 
   const scanDir = (dir, type) => {
     if (!fs.existsSync(dir)) return;
@@ -8348,7 +8411,7 @@ async function scanSignalRgbEffects() {
     findHtml(dir);
 
     for (const file of files) {
-      const effectName = extractTitle(file);
+      const effectName = readSignalRgbEffectTitle(file);
       if (effectName && !processedNames.has(effectName)) {
         processedNames.add(effectName);
         list.push({
@@ -8359,21 +8422,8 @@ async function scanSignalRgbEffects() {
     }
   };
 
-  const vortxDir = path.join(localAppData, 'VortxEngine');
-  if (fs.existsSync(vortxDir)) {
-    let files;
-    try {
-      files = fs.readdirSync(vortxDir);
-    } catch {}
-    if (files) {
-      const appDirs = files.filter(f => f.startsWith('app-') && fs.statSync(path.join(vortxDir, f)).isDirectory());
-      appDirs.sort((a, b) => b.localeCompare(a));
-      if (appDirs.length > 0) {
-        const builtInDir = path.join(vortxDir, appDirs[0], 'Signal-x64', 'effects');
-        scanDir(builtInDir, 'Built-in');
-      }
-    }
-  }
+  const builtInDir = signalRgbBuiltInDir();
+  if (builtInDir) scanDir(builtInDir, 'Built-in');
 
   const home = os.homedir();
   const docsDir = path.join(home, 'Documents', 'WhirlwindFX', 'Effects');
@@ -13116,6 +13166,17 @@ const server = http.createServer(async (req, res) => {
     try { await readBody(req); const ok = await remoteControl.unblockAccess(); json({ ok }); }
     catch (e) { err500(e.message); }
 
+  } else if (reqPath === '/ambient/state' && req.method === 'GET') {
+    json(ambient.view());
+
+  } else if (reqPath === '/ambient/stream' && req.method === 'GET') {
+    // The blackout helper's own stream. Not /sse: that one starts the collectors.
+    ambient.attachHelper(req, res);
+
+  } else if (reqPath === '/ambient/helper' && req.method === 'POST') {
+    try { ambient.helperReport(JSON.parse(await readBody(req) || '{}')); json({ ok: true }); }
+    catch (e) { err500(e.message); }
+
   } else if (reqPath === '/audio/levels' && req.method === 'GET') {
     if (!audioLevels.subscribe(req, res)) { res.writeHead(503); res.end(); }
   } else if (reqPath === '/sse' && req.method === 'GET') {
@@ -13191,6 +13252,7 @@ const server = http.createServer(async (req, res) => {
     // a reloaded dashboard (or a fresh Virtual Deck popup) would show blank
     // countdown faces and unlit timerRunning keys for the rest of a running timer.
     try { res.write(`event: timer_update\ndata: ${JSON.stringify({ timers: _timers })}\n\n`); } catch (e) { /* ignore */ }
+    try { res.write(`event: ambient_modes\ndata: ${JSON.stringify(ambient.view())}\n\n`); } catch (e) { /* ignore */ }
     // And the relayed SDK deck states, so a fresh Virtual Deck popup paints its
     // sdkState keys without waiting for the next widget state change.
     try { if (Object.keys(_sdkDeckStates.states).length) res.write(`event: sdk_states\ndata: ${JSON.stringify(_sdkDeckStates)}\n\n`); } catch (e) { /* ignore */ }
@@ -13555,6 +13617,7 @@ function _startListen(host) {
       console.log('Mic muted:   ', isMuted);
     }).catch(e => console.error('Audio init failed:', e.message));
     _initSttDevice(); // Enumerate DirectShow audio devices in background
+    ambient.init().catch(e => console.error('Ambient modes init failed:', e.message)); // Resume or undo a blackout left by a crash
     _initTimers().catch(() => {}); // Load persisted timers + start 1-second check loop
     // PresentMon (real in-game FPS) is NOT started here: it holds an admin ETW
     // tracing session, so it stays paused until the first dashboard connects and

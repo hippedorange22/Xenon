@@ -139,7 +139,7 @@ if (Test-Path -LiteralPath $serverPath) {
       else { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue; Ok "stopped server (PID $($_.ProcessId))" }
     }
 }
-foreach ($p in @('xenon-native', 'Xenon', 'xenon-helper', 'PresentMon')) {
+foreach ($p in @('xenon-native', 'Xenon', 'xenon-helper', 'xenon-blackout', 'PresentMon')) {
   Get-Process -Name $p -ErrorAction SilentlyContinue | ForEach-Object {
     if ($DryRun) { Info "$tag would stop process: $p (PID $($_.Id))" }
     else { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue; Ok "stopped process: $p" }
