@@ -2,6 +2,7 @@
 
 const i18n = {
   it: {
+    settings_follow_signal: "Segui i colori di SignalRGB", settings_follow_signal_hint: "senza musica, dashboard e Modalità riposo usano i colori dell'effetto attivo",
     // v4.4.0 i18n completeness fill (deck task actions, topbar minimal, gallery/preset/share-card/ambient).
     deck_act_taskAdd: 'Aggiungi attività',
     deck_act_taskToggle: 'Completa/riapri attività',
@@ -1774,6 +1775,7 @@ const i18n = {
     'remote.widget_disabled': 'Controllo remoto non attivo — abilitalo in Impostazioni',
   },
   en: {
+    settings_follow_signal: "Follow SignalRGB colors", settings_follow_signal_hint: "with no music playing, the dashboard and Idle mode use the current effect's colors",
     // Data used, on the network card (other languages fall back to these)
     net_usage_day: 'Today',
     net_usage_week: 'Week',
@@ -3583,6 +3585,7 @@ const i18n = {
 
 Object.assign(i18n, {
   ko: {
+    settings_follow_signal: "SignalRGB 색상 따르기", settings_follow_signal_hint: "음악이 없을 때 대시보드와 대기 모드가 현재 효과의 색을 사용합니다",
     // v4.4.0 i18n completeness fill (deck task actions, topbar minimal, gallery/preset/share-card/ambient).
     deck_act_taskAdd: '할 일 추가',
     deck_act_taskToggle: '할 일 완료/해제',
@@ -5340,6 +5343,7 @@ Object.assign(i18n, {
     'remote.widget_disabled': '원격 제어가 비활성화 상태입니다 — 설정에서 활성화하세요',
   },
   ja: {
+    settings_follow_signal: "SignalRGB の色に合わせる", settings_follow_signal_hint: "音楽が流れていないとき、ダッシュボードとアイドルモードが現在のエフェクトの色を使います",
     // v4.4.0 i18n completeness fill (deck task actions, topbar minimal, gallery/preset/share-card/ambient).
     deck_act_taskAdd: 'タスクを追加',
     deck_act_taskToggle: 'タスクの完了/解除',
@@ -7097,6 +7101,7 @@ Object.assign(i18n, {
     'remote.widget_disabled': 'リモートコントロールは無効です — 設定で有効にしてください',
   },
   zh: {
+    settings_follow_signal: "跟随 SignalRGB 颜色", settings_follow_signal_hint: "没有播放音乐时，仪表板和待机模式使用当前灯效的颜色",
     // v4.4.0 i18n completeness fill (deck task actions, topbar minimal, gallery/preset/share-card/ambient).
     deck_act_taskAdd: '添加任务',
     deck_act_taskToggle: '切换任务完成',
@@ -8854,6 +8859,7 @@ Object.assign(i18n, {
     'remote.widget_disabled': '远程控制未激活 — 请在设置中启用',
   },
   es: {
+    settings_follow_signal: "Seguir los colores de SignalRGB", settings_follow_signal_hint: "sin música, el panel y el modo reposo usan los colores del efecto actual",
     // v4.5.1 update flow (one-tap native update, apply failure reasons).
     // v4.4.0 i18n completeness fill (deck task actions, topbar minimal, gallery/preset/share-card/ambient).
     deck_act_taskAdd: 'Añadir tarea',
@@ -9705,6 +9711,7 @@ Object.assign(i18n, {
     unifi_kind_ring: 'Timbre',
   },
   fr: {
+    settings_follow_signal: "Suivre les couleurs de SignalRGB", settings_follow_signal_hint: "sans musique, le tableau de bord et le mode veille utilisent les couleurs de l'effet actif",
     // v4.5.1 update flow (one-tap native update, apply failure reasons).
     // v4.4.0 i18n completeness fill (deck task actions, topbar minimal, gallery/preset/share-card/ambient).
     deck_act_taskAdd: 'Ajouter une tâche',
@@ -10556,6 +10563,7 @@ Object.assign(i18n, {
     unifi_kind_ring: 'Sonnette',
   },
   de: {
+    settings_follow_signal: "SignalRGB-Farben folgen", settings_follow_signal_hint: "ohne Musik nutzen Dashboard und Ruhemodus die Farben des aktuellen Effekts",
     // v4.5.1 update flow (one-tap native update, apply failure reasons).
     // v4.4.0 i18n completeness fill (deck task actions, topbar minimal, gallery/preset/share-card/ambient).
     deck_act_taskAdd: 'Aufgabe hinzufügen',
@@ -11407,6 +11415,7 @@ Object.assign(i18n, {
     unifi_kind_ring: 'Türklingel',
   },
   pt: {
+    settings_follow_signal: "Seguir as cores do SignalRGB", settings_follow_signal_hint: "sem música, o painel e o modo de repouso usam as cores do efeito atual",
     // v4.5.1 update flow (one-tap native update, apply failure reasons).
     // v4.4.0 i18n completeness fill (deck task actions, topbar minimal, gallery/preset/share-card/ambient).
     deck_act_taskAdd: 'Adicionar tarefa',
@@ -12258,6 +12267,7 @@ Object.assign(i18n, {
     unifi_kind_ring: 'Campainha',
   },
   ru: {
+    settings_follow_signal: "Следовать цветам SignalRGB", settings_follow_signal_hint: "без музыки панель и режим ожидания используют цвета текущего эффекта",
     // v4.5.1 update flow (one-tap native update, apply failure reasons).
     // v4.4.0 i18n completeness fill (deck task actions, topbar minimal, gallery/preset/share-card/ambient).
     deck_act_taskAdd: 'Добавить задачу',
@@ -13109,6 +13119,7 @@ Object.assign(i18n, {
     unifi_kind_ring: 'Звонок',
   },
   nl: {
+    settings_follow_signal: "SignalRGB-kleuren volgen", settings_follow_signal_hint: "zonder muziek gebruiken het dashboard en de rustmodus de kleuren van het huidige effect",
     // v4.4.0 i18n completeness fill (deck task actions, topbar minimal, gallery/preset/share-card/ambient).
     deck_act_taskAdd: 'Taak toevoegen',
     deck_act_taskToggle: 'Taak afvinken',

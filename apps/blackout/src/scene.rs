@@ -182,7 +182,6 @@ impl Scene {
     pub fn down(&mut self, now: f64, x: f32, y: f32) -> Option<Act> {
         if self.drag.is_some() { return None; } // one finger at a time
         let hit = self.hit(x, y);
-        if !self.calm { self.ripple = [x / 1920.0, y / 480.0, 0.0]; }
         if !self.lights && hit != Some(Hit::Lights) {
             self.peek_until = now + PEEK_MS;
             let (a, b) = (self.ms(500.0), self.ms(600.0));
@@ -190,6 +189,8 @@ impl Scene {
             self.lift.go(now, 0.0, b, 0.0, Ease::Bez(0.2, 0.9, 0.3, 1.0));
         }
         let hit = hit?;
+        // Only for buttons: Windows marks every touch itself.
+        if !self.calm && hit != Hit::Volume { self.ripple = [x / 1920.0, y / 480.0, 0.0]; }
         self.press[hit as usize].go(now, 1.0, 90.0, 0.0, EASE);
         let k = match hit { Hit::Lights => !self.lights, Hit::Screens => !self.screens, _ => false } as i32 as f32;
         self.drag = Some(Drag { hit, y0: y, k, moved: false });
@@ -365,5 +366,13 @@ mod tests {
         let mut s = Scene::new(true);
         s.set_lights(0.0, false); assert!(s.dark());
         s.down(0.0, 400.0, 200.0); assert!(s.ripple[2] > 1.0);
+    }
+    #[test]
+    fn only_buttons_ripple() {
+        let mut s = Scene::new(false);
+        assert!(s.down(0.0, 400.0, 20.0).is_none() && s.ripple[2] > 1.0); // empty space
+        s.down(0.0, VOLUME.x + 5.0, VOLUME.y + VOLUME.h / 2.0); assert!(s.ripple[2] > 1.0);
+        s.drag = None;
+        s.down(0.0, SCREENS.x + SCREENS.w / 2.0, SCREENS.y + SCREENS.h / 2.0); assert!(s.ripple[2] == 0.0);
     }
 }

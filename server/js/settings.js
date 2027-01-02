@@ -216,6 +216,7 @@ const DEFAULT_HUB_SETTINGS = Object.freeze({
   nativeZoom: 1, // native app: WebView2 interface scale, 0.5–3 (Settings slider; native-bridge.js)
   accent: '#1ed760',
   dynamicAlbumTheme: true, // tint the accent from the now-playing album art
+  followSignalRgb: false, // with no music: colours of the SignalRGB effect, on the dashboard and in Idle mode
   background: '#070808',
   text: '#f0f3f1',
   panelAlpha: 0.94,
@@ -1117,6 +1118,7 @@ function normalizeSettings(source) {
     nativeZoom: clampNumber(value.nativeZoom, 0.6, 1.6, DEFAULT_HUB_SETTINGS.nativeZoom),
     accent: normalizeHex(value.accent, DEFAULT_HUB_SETTINGS.accent),
     dynamicAlbumTheme: value.dynamicAlbumTheme !== false,
+    followSignalRgb: value.followSignalRgb === true,
     background: normalizeHex(value.background, DEFAULT_HUB_SETTINGS.background),
     text: normalizeHex(value.text, DEFAULT_HUB_SETTINGS.text),
     panelAlpha: clampNumber(value.panelAlpha, SETTINGS_MIN_PANEL_ALPHA, 1, DEFAULT_HUB_SETTINGS.panelAlpha),
@@ -5276,7 +5278,16 @@ function updateDynamicAlbumTheme(enabled) {
   setSettingsStatus('settings_saved', 'ok');
 }
 
+function updateFollowSignalRgb(enabled) {
+  hubSettings = normalizeSettings({ ...hubSettings, followSignalRgb: !!enabled });
+  saveHubSettings();
+  syncDynamicAlbumControls();
+  setSettingsStatus('settings_saved', 'ok');
+}
+
 function syncDynamicAlbumControls() {
+  const signal = $('settings-follow-signal');
+  if (signal) signal.checked = hubSettings.followSignalRgb === true;
   const el = $('settings-dynamic-album');
   if (el) el.checked = hubSettings.dynamicAlbumTheme !== false;
 }

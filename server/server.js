@@ -5570,6 +5570,7 @@ const DEFAULT_HUB_SETTINGS = Object.freeze({
   retroScanlines: true, // retro-only CRT scanline overlay sub-toggle
   accent: '#1ed760',
   dynamicAlbumTheme: true, // tint the accent from the now-playing album art
+  followSignalRgb: false, // see js/settings.js
   background: '#070808',
   text: '#f0f3f1',
   panelAlpha: 0.94,
@@ -6453,6 +6454,7 @@ function normalizeHubSettings(value) {
     // normalizeSettings): without it the known-key rebuild strips a saved `false`,
     // so the feature re-enabled itself on every restart. Default ON via !== false.
     dynamicAlbumTheme: source.dynamicAlbumTheme !== false,
+    followSignalRgb: source.followSignalRgb === true,
     background: normalizeHex(source.background, DEFAULT_HUB_SETTINGS.background),
     text: normalizeHex(source.text, DEFAULT_HUB_SETTINGS.text),
     panelAlpha: clampNumber(source.panelAlpha, SETTINGS_MIN_PANEL_ALPHA, 1, DEFAULT_HUB_SETTINGS.panelAlpha),

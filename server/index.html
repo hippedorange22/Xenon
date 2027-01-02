@@ -1098,6 +1098,19 @@
         </div>
       </div>
 
+      <div class="settings-group settings-fx-group" data-settings-cat="appearance">
+        <div class="settings-group-head">
+          <span data-i18n="settings_follow_signal">Segui i colori di SignalRGB</span>
+          <span class="settings-hint" data-i18n="settings_follow_signal_hint">senza musica, dashboard e Modalità riposo usano i colori dell'effetto attivo</span>
+        </div>
+        <div class="settings-grid">
+          <label class="settings-toggle-row full">
+            <input class="settings-check" id="settings-follow-signal" type="checkbox" onchange="updateFollowSignalRgb(this.checked)">
+            <span data-i18n="settings_fx_enable">Attiva</span>
+          </label>
+        </div>
+      </div>
+
       <div class="settings-group settings-surface-group" data-settings-cat="appearance">
         <div class="settings-group-head" data-i18n="settings_surface">Superficie</div>
         <div class="settings-grid">
