@@ -4856,7 +4856,7 @@ dependencies = [
 
 [[package]]
 name = "xenon-native"
-version = "4.10.1"
+version = "4.11.0"
 dependencies = [
  "serde",
  "serde_json",
