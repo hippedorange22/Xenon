@@ -40,6 +40,16 @@ pub enum Hit { Prev = 0, Play, Next, Volume, Screens, Lights }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Act { Prev, Play, Next, Volume(f32), Screens(bool), Lights(bool) }
 
+/// How loud each part of the sound is, low to high, 0 to 1.
+pub const BANDS: usize = 32;
+pub type Bands = [f32; BANDS];
+/// Colours of the room lighting, left to right.
+pub const ZONES: usize = 8;
+pub type Zones = [[f32; 3]; ZONES];
+/// One place of the clock: from one character to another.
+#[derive(Clone, Copy)]
+struct Slot { from: char, to: char, done: f32, delay: f32 }
+
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Track { pub title: String, pub artist: String, pub colors: [[f32; 3]; 3] }
 pub struct Swap { pub dir: f32, pub start: f64, pub old: Track }
@@ -54,7 +64,6 @@ pub const VOLUME: Rect = Rect { x: 960.0, y: 350.0, w: 620.0, h: 92.0 };
 pub const SCREENS: Rect = Rect { x: 1600.0, y: 38.0, w: 138.0, h: 404.0 };
 pub const LIGHTS: Rect = Rect { x: 1755.0, y: 38.0, w: 138.0, h: 404.0 };
 const KNOB: Ease = Ease::Bez(0.3, 1.45, 0.45, 1.0);
-const ROLL_MS: f32 = 620.0;
 const PEEK_MS: f64 = 5000.0;
 
 pub struct Scene {
@@ -63,33 +72,61 @@ pub struct Scene {
     pub track: Track, pub swap: Option<Swap>,
     // read by the background shader
     pub l: f32, pub level: f32, pub music: f32, pub colors: [[f32; 3]; 3], pub ripple: [f32; 3], pub t: f32,
+    pub bass: f32, pub mid: f32, pub high: f32, pub rgb: f32, pub zones: Zones, room: Option<Zones>, pub glow: f32, glows: bool, instead: Option<[[f32; 3]; 3]>,
+    pub grown: f32, pub sheen: f32, slots: Vec<Slot>,
     sweep: Option<(f32, f32, f32, f32)>, // from, to, progress, ms
     pub press: [Tr; 6], pub nudge: [Tr; 3], pub held: Tr, pub paused: Tr, pub art: Tr,
     pub knob: [Tr; 2], pub label: [Tr; 2], pub tint: [Tr; 2], pub night: Tr, pub peek: Tr, pub lift: Tr,
     peek_until: f64, nudge_back: Option<(usize, f64)>, drag: Option<Drag>,
-    pub clock: String, pub clock_old: String, rolled: f64, pub date: String, pub arrived: f64, dirty: bool,
+    pub clock: String, pub date: String, pub arrived: f64, dirty: bool,
 }
 impl Scene {
     pub fn new(calm: bool) -> Self {
         let z = Tr::new(0.0);
         Scene { calm, playing: false, lights: true, screens: true, volume: 0.0, track: Track::default(), swap: None,
-            l: 1.0, level: 0.0, music: 0.0, colors: [[0.1, 0.5, 0.3], [0.1, 0.3, 0.5], [0.4, 0.6, 0.4]], ripple: [0.9, 0.3, 9.0], t: 0.0, sweep: None,
+            l: 1.0, level: 0.0, music: 0.0, colors: [[0.1, 0.5, 0.3], [0.1, 0.3, 0.5], [0.4, 0.6, 0.4]], ripple: [0.9, 0.3, 9.0], t: 0.0,
+            bass: 0.0, mid: 0.0, high: 0.0, rgb: 0.0, zones: [[0.0; 3]; ZONES], room: None, glow: 0.0, glows: false, instead: None, grown: 1.0, sheen: 1.0, slots: vec![], sweep: None,
             press: [z; 6], nudge: [z; 3], held: z, paused: Tr::new(1.0), art: Tr::new(1.0), knob: [z; 2], label: [z; 2], tint: [z; 2], night: z, peek: z, lift: Tr::new(18.0),
-            peek_until: 0.0, nudge_back: None, drag: None, clock: String::new(), clock_old: String::new(), rolled: -1e9, date: String::new(), arrived: -1e9, dirty: true }
+            peek_until: 0.0, nudge_back: None, drag: None, clock: String::new(), date: String::new(), arrived: -1e9, dirty: true }
     }
     fn ms(&self, v: f32) -> f32 { if self.calm { 1.0 } else { v } }
     pub fn dark(&self) -> bool { self.l <= 0.001 }
     pub fn sweeping(&self) -> bool { self.l > 0.001 && self.l < 0.999 }
 
     // ── Changes from outside ──
-    pub fn set_clock(&mut self, now: f64, clock: &str, date: &str) {
+    pub fn set_clock(&mut self, clock: &str, date: &str) {
         if clock != self.clock {
-            self.clock_old = std::mem::replace(&mut self.clock, clock.into());
-            self.rolled = if self.clock_old.len() == clock.len() && !self.calm { now } else { -1e9 };
+            let n = clock.len();
+            if self.slots.len() != n {
+                if !self.slots.is_empty() { self.grow(0.35); } // one place more or less: everything moves
+                self.slots = clock.chars().map(|c| Slot { from: c, to: c, done: 1.0, delay: 0.0 }).collect();
+            } else {
+                for (i, (s, c)) in self.slots.iter_mut().zip(clock.chars()).enumerate() {
+                    if s.to != c { *s = Slot { from: s.to, to: c, done: if self.calm { 1.0 } else { 0.0 }, delay: (n - 1 - i) as f32 * 0.09 }; }
+                }
+                if !self.calm { self.sheen = 0.0; }
+            }
+            self.clock = clock.into();
             self.dirty = true;
         }
         if date != self.date { self.date = date.into(); self.dirty = true; }
     }
+    fn grow(&mut self, from: f32) { if !self.calm { self.grown = from; } }
+    /// A calm light without music, and a colour to use instead of the cover's.
+    pub fn set_look(&mut self, glows: bool, tint: Option<[f32; 3]>) {
+        let tint = tint.map(|c| [c.map(|v| v * 0.7 + 0.25), c.map(|v| v * 0.45), c]);
+        if self.calm && (glows, tint) != (self.glows, self.instead) { self.dirty = true; }
+        (self.glows, self.instead) = (glows, tint);
+    }
+    /// Colours of the room lighting to show instead of the cover's, or none.
+    pub fn set_room(&mut self, room: Option<Zones>) {
+        if let (Some(z), true) = (room, self.rgb == 0.0 || self.calm) { self.zones = z; }
+        if self.calm && room != self.room { self.dirty = true; }
+        self.room = room;
+    }
+    fn goals(&self) -> [[f32; 3]; 3] { self.instead.unwrap_or(self.track.colors) }
+    /// The colours are still on their way to other ones.
+    fn blending(&self) -> bool { self.colors.iter().flatten().zip(self.goals().iter().flatten()).any(|(a, b)| (a - b).abs() > 0.004) }
     pub fn set_playing(&mut self, now: f64, on: bool) {
         self.playing = on;
         let to = if on { 0.0 } else { 1.0 };
@@ -154,20 +191,14 @@ impl Scene {
         self.arrived = now;
         self.l = 0.02;
         self.music = 0.0;
+        self.grown = 0.0;
+        self.sheen = 0.0;
         self.sweep = Some((0.02, 1.0, 0.0, 1000.0));
     }
     /// Offset (in parts of the item's height) and opacity of item `i` while arriving.
     pub fn entrance(&self, now: f64, i: usize, rise: f32) -> (f32, f32) {
         let e = Ease::Bez(0.2, 1.1, 0.3, 1.0).at(((now - self.arrived) as f32 - 160.0 - i as f32 * 70.0) / 760.0);
         (rise * (1.0 - e), e.min(1.0))
-    }
-    /// Old and new digit at `i`: offset in parts of the height, scale, opacity.
-    pub fn digit(&self, now: f64, i: usize) -> ([f32; 3], Option<[f32; 3]>) {
-        let n = self.clock.len();
-        if (now - self.rolled) as f32 > ROLL_MS + 70.0 * n as f32 || self.clock.as_bytes()[i] == self.clock_old.as_bytes()[i] { return ([0.0, 1.0, 1.0], None); }
-        let t = (now - self.rolled) as f32 - (n - 1 - i) as f32 * 70.0;
-        let (a, b) = (Ease::Bez(0.3, 1.25, 0.4, 1.0).at(t / ROLL_MS), EASE_IN.at(t / (ROLL_MS * 0.7)));
-        ([0.42 * (1.0 - a), 0.94 + 0.06 * a, a.min(1.0)], Some([-0.38 * b, 1.0 - 0.06 * b, 1.0 - b]))
     }
 
     // ── Touch ──
@@ -239,8 +270,8 @@ impl Scene {
     }
 
     // ── Time ──
-    /// Moves everything on by `dt` seconds. `peak` is how loud it is, 0 to 1.
-    pub fn step(&mut self, now: f64, dt: f32, peak: f32) {
+    /// Moves everything on by `dt` seconds.
+    pub fn step(&mut self, now: f64, dt: f32, heard: &Bands) {
         if let Some((a, b, x, ms)) = self.sweep {
             let x = (x + dt * 1000.0 / ms).min(1.0);
             self.l = a + (b - a) * (if b > a { Ease::Out3 } else { Ease::InOut3 }).at(x);
@@ -251,9 +282,20 @@ impl Scene {
         let f = 1.0 - (-dt * 3.2).exp();
         self.music += ((self.playing as i32 as f32) - self.music) * f * 0.8;
         if !self.playing && self.music < 0.004 { self.music = 0.0; }
-        self.t += dt * (0.25 + 0.75 * self.music);
-        self.level += (if self.playing { peak } else { 0.0 } - self.level) * f;
-        for (c, goal) in self.colors.iter_mut().flatten().zip(self.track.colors.iter().flatten()) { *c += (goal - *c) * f * 0.7; }
+        let slow = if self.calm { 1.0 } else { 1.0 - (-dt * 1.7).exp() }; // two seconds to other colours
+        for (v, on) in [(&mut self.rgb, self.room.is_some()), (&mut self.glow, self.glows || self.room.is_some())] {
+            *v += (on as i32 as f32 - *v) * slow;
+            if !on && *v < 0.003 { *v = 0.0; }
+        }
+        if let Some(room) = self.room { for (c, goal) in self.zones.iter_mut().flatten().zip(room.iter().flatten()) { *c += (goal - *c) * (f * 2.0).min(1.0); } }
+        if self.grown < 1.0 { self.grown = (self.grown + dt / 1.1).min(1.0); }
+        if self.sheen < 1.0 { self.sheen = (self.sheen + dt / 1.25).min(1.0); }
+        for s in &mut self.slots { if s.done < 1.0 { s.delay -= dt; if s.delay <= 0.0 { s.done = (s.done + dt / 0.75).min(1.0); } } }
+        self.hear(dt, if self.playing { heard } else { &[0.0; BANDS] });
+        self.t += dt * (0.45 + 0.5 * self.music + 0.7 * self.mid);
+        self.level += (if self.playing { heard.iter().sum::<f32>() / BANDS as f32 * 1.6 } else { 0.0 } - self.level) * f;
+        let goals = self.goals();
+        for (c, goal) in self.colors.iter_mut().flatten().zip(goals.iter().flatten()) { *c += (goal - *c) * slow; }
         if let Some((i, at)) = self.nudge_back { if now >= at { self.nudge[i].go(now, 0.0, 450.0, 0.0, Ease::Bez(0.25, 1.8, 0.4, 1.0)); self.nudge_back = None; } }
         if self.peek.to > 0.0 && now >= self.peek_until {
             let (a, b) = (self.ms(500.0), self.ms(600.0));
@@ -265,17 +307,44 @@ impl Scene {
         self.night.go(now, n, ms, 0.0, EASE);
         if self.swap.as_ref().is_some_and(|s| now - s.start > 700.0) { self.swap = None; self.dirty = true; }
     }
+    /// Quick to rise and slow to fall, so that every hit is seen.
+    fn hear(&mut self, dt: f32, heard: &Bands) {
+        let part = |a: usize, b: usize, k: f32| { let (a, b) = (a * BANDS / 24, b * BANDS / 24); (heard[a..b].iter().sum::<f32>() / (b - a) as f32 * k).min(1.0) };
+        for (v, goal, up, down) in [(&mut self.bass, part(0, 4, 1.25), 26.0, 4.2), (&mut self.mid, part(6, 15, 1.7), 14.0, 3.2), (&mut self.high, part(17, 24, 2.1), 30.0, 6.0)] {
+            *v += (goal - *v) * (1.0 - (-dt * if goal > *v { up } else { down }).exp());
+        }
+        if self.music == 0.0 { (self.bass, self.mid, self.high) = (0.0, 0.0, 0.0); }
+    }
+    /// The colour of the volume bar.
+    pub fn accent(&self) -> [f32; 3] { std::array::from_fn(|i| (self.colors[2][i] * (1.0 - self.rgb) + self.zones[3][i] * self.rgb) * 0.82) }
+    /// Each place of the clock for the shader (from, to, how far, x), and the digits' scale.
+    pub fn digits(&self) -> ([[f32; 4]; 5], f32) {
+        let size = if self.slots.len() > 4 { 300.0 } else { 350.0 };
+        let (wide, colon) = (0.645 * size, 0.27 * size);
+        let index = |c: char| crate::digits::CHARS.find(c).map_or(-1.0, |i| i as f32);
+        let mut out = [[-1.0, -1.0, 1.0, -9999.0]; 5];
+        let mut x = 58.0 - (208.0 * size / 256.0 - wide) / 2.0;
+        for (o, s) in out.iter_mut().zip(&self.slots) {
+            let c = s.to == ':';
+            *o = [index(s.from), index(s.to), s.done * s.done * (3.0 - 2.0 * s.done), if c { x - (wide - colon) / 2.0 } else { x }];
+            x += if c { colon } else { wide };
+        }
+        (out, size / 256.0)
+    }
+    /// The clock itself, which is drawn with the light and not with the controls.
+    fn forming(&self) -> bool { self.grown < 1.0 || self.sheen < 1.0 || self.slots.iter().any(|s| s.done < 1.0) }
     fn animating(&self, now: f64) -> bool {
-        self.swap.is_some() || self.nudge_back.is_some() || now - self.rolled < 1000.0 || now - self.arrived < 1600.0
+        self.swap.is_some() || self.nudge_back.is_some() || now - self.arrived < 1600.0
             || self.press.iter().chain(&self.nudge).chain(&self.knob).chain(&self.label).chain(&self.tint)
                 .chain([&self.held, &self.paused, &self.art, &self.night, &self.peek, &self.lift]).any(|t| t.moving(now))
     }
-    /// Whether the clock and controls need drawing again.
+    /// Whether the words and controls need drawing again.
     pub fn take_dirty(&mut self, now: f64) -> bool { std::mem::take(&mut self.dirty) || self.animating(now) }
     /// Milliseconds to the next frame; None when nothing moves, so nothing is drawn.
     pub fn next_frame(&self, now: f64) -> Option<f64> {
-        if self.sweep.is_some() || self.ripple[2] < 1.0 || self.dirty || self.animating(now) { return Some(0.0); }
-        if self.music > 0.0 && !self.calm { return Some(if self.dark() { 1000.0 / 15.0 } else { 1000.0 / 30.0 }); }
+        if self.sweep.is_some() || self.ripple[2] < 1.0 || self.dirty || self.forming() || self.animating(now) { return Some(0.0); }
+        if self.music > 0.0 && !self.calm { return Some(if self.dark() { 1000.0 / 30.0 } else { 0.0 }); }
+        if (self.rgb > 0.0 || self.glow > 0.0 || self.blending()) && !self.calm { return Some(1000.0 / 30.0); }
         (self.peek.to > 0.0).then(|| (self.peek_until - now).max(1.0))
     }
 }
@@ -283,21 +352,21 @@ impl Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn run(s: &mut Scene, now: &mut f64, ms: f64) { let end = *now + ms; while *now < end { *now += 16.0; s.step(*now, 0.016, 0.5); s.take_dirty(*now); } }
+    fn run(s: &mut Scene, now: &mut f64, ms: f64) { let end = *now + ms; while *now < end { *now += 16.0; s.step(*now, 0.016, &[0.5; BANDS]); s.take_dirty(*now); } }
     fn tap(s: &mut Scene, now: &mut f64, x: f32, y: f32) -> Option<Act> { s.down(*now, x, y); *now += 50.0; s.up(*now, x, y, false) }
 
     #[test]
     fn nothing_moves_means_no_frames() {
         let (mut s, mut now) = (Scene::new(false), 0.0);
-        s.set_clock(now, "9:41", "Friday");
-        run(&mut s, &mut now, 2000.0);
+        s.set_clock("9:41", "Friday");
+        run(&mut s, &mut now, 5000.0);
         assert_eq!(s.next_frame(now), None);
         s.set_playing(now, true); run(&mut s, &mut now, 3000.0);
-        assert_eq!(s.next_frame(now).unwrap().round(), 33.0);
+        assert_eq!(s.next_frame(now), Some(0.0));
         s.set_lights(now, false);
         assert_eq!(s.next_frame(now), Some(0.0));
         run(&mut s, &mut now, 3000.0);
-        assert_eq!(s.next_frame(now).unwrap().round(), 67.0);
+        assert_eq!(s.next_frame(now).unwrap().round(), 33.0);
         s.set_playing(now, false); run(&mut s, &mut now, 6000.0);
         assert_eq!(s.next_frame(now), None);
     }
@@ -309,7 +378,7 @@ mod tests {
         run(&mut s, &mut now, 150.0); assert!(s.dark());
         s.set_lights(now, true); run(&mut s, &mut now, 200.0);
         let half = s.l; assert!(half > 0.1 && half < 0.9);
-        s.set_lights(now, false); s.step(now, 0.001, 0.0);
+        s.set_lights(now, false); s.step(now, 0.001, &[0.0; BANDS]);
         assert!((s.l - half).abs() < 0.02);
         s.set_screens(now, false); s.set_lights(now, true);
         assert!(s.screens); // light back on also ends the blackout
@@ -354,12 +423,48 @@ mod tests {
         assert!(s.take_dirty(5000.0)); // drawn again straight away
     }
     #[test]
-    fn only_changed_digits_roll() {
+    fn only_changed_digits_melt() {
+        let (mut s, mut now) = (Scene::new(false), 0.0);
+        s.set_clock("9:59", ""); assert!(!s.forming());
+        s.set_clock("9:58", "");
+        let done = |s: &Scene| s.slots.iter().map(|d| d.done).collect::<Vec<_>>();
+        assert_eq!(done(&s), [1.0, 1.0, 1.0, 0.0]);
+        run(&mut s, &mut now, 5000.0); assert!(!s.forming() && s.next_frame(now).is_none());
+        s.set_clock("10:00", ""); assert!(s.grown < 1.0 && s.slots.len() == 5 && s.digits().1 < 1.2);
+        let mut calm = Scene::new(true);
+        calm.set_clock("9:59", ""); calm.set_clock("9:58", ""); calm.set_clock("10:00", ""); assert!(!calm.forming());
+    }
+    #[test]
+    fn a_hit_rises_fast_and_falls_slowly() {
         let mut s = Scene::new(false);
-        s.set_clock(0.0, "9:59", ""); s.set_clock(1000.0, "9:58", "");
-        assert!(s.digit(1100.0, 0).1.is_none() && s.digit(1100.0, 3).1.is_some());
-        s.set_clock(5000.0, "10:00", "");
-        assert!(s.digit(5100.0, 4).1.is_none());
+        s.set_playing(0.0, true); s.music = 1.0;
+        let low = std::array::from_fn(|i| if i < BANDS / 6 { 1.0 } else { 0.0 });
+        for _ in 0..6 { s.step(0.0, 0.0167, &low); }
+        assert!(s.bass > 0.9 && s.mid < 0.01 && s.high < 0.01); // each pool has its own part of the sound
+        for _ in 0..6 { s.step(0.0, 0.0167, &[0.0; BANDS]); }
+        assert!(s.bass > 0.6);
+    }
+    #[test]
+    fn room_colours_come_and_go_and_fade_to_stillness() {
+        let (mut s, mut now) = (Scene::new(false), 0.0);
+        s.set_room(Some([[0.9, 0.1, 0.4]; ZONES]));
+        run(&mut s, &mut now, 3000.0);
+        assert!(s.rgb > 0.9 && s.next_frame(now).unwrap().round() == 33.0);
+        s.set_room(None); // a dark effect
+        run(&mut s, &mut now, 5000.0); assert!(s.rgb == 0.0 && s.next_frame(now).is_none());
+    }
+    #[test]
+    fn a_paused_song_glows_or_rests_and_then_gives_its_colours_up() {
+        let (mut s, mut now) = (Scene::new(false), 0.0);
+        run(&mut s, &mut now, 5000.0);
+        assert!(s.next_frame(now).is_none()); // the setting is off: still
+        s.set_look(true, None);
+        run(&mut s, &mut now, 2000.0);
+        assert!(s.glow > 0.9 && s.rgb == 0.0 && s.next_frame(now).unwrap() > 0.0);
+        s.set_look(false, Some([0.0, 0.0, 1.0])); // three minutes later
+        assert!(s.next_frame(now).is_some());
+        run(&mut s, &mut now, 2000.0); assert!(s.colors[2][2] > 0.95 && s.colors[2][0] < 0.05);
+        run(&mut s, &mut now, 4000.0); assert!(s.next_frame(now).is_none());
     }
     #[test]
     fn reduced_motion_jumps() {

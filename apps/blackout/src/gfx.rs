@@ -1,6 +1,7 @@
-//! Draws a Scene. Two swap chains under DirectComposition: the glow at half size,
-//! redrawn up to 30 times a second, and the clock and controls above it, redrawn
-//! only when they change. Dropping `Gfx` frees the graphics device.
+//! Draws a Scene. Two swap chains under DirectComposition: the light, the lines and the
+//! clock (see glow.hlsl), redrawn while something moves, and the words and controls above,
+//! redrawn only when they change. Dropping `Gfx` frees the graphics device.
+use crate::digits;
 use crate::scene::*;
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -125,9 +126,12 @@ impl Cover {
 }
 
 struct Shown { comp: IDCompositionDesktopDevice, root: IDCompositionVisual3, _target: IDCompositionTarget, glow: IDXGISwapChain1, front: IDXGISwapChain1 }
+/// A texture that is drawn to and then read.
+struct Layer { to: ID3D11RenderTargetView, from: ID3D11ShaderResourceView }
 pub struct Gfx {
     d3d: ID3D11Device, ctx: ID3D11DeviceContext, d2: ID2D1DeviceContext, factory: ID2D1Factory1, dw: IDWriteFactory, face: Face,
-    vs: ID3D11VertexShader, ps: ID3D11PixelShader, cb: ID3D11Buffer, glow: ID3D11RenderTargetView, glow_tex: ID3D11Texture2D, front: ID2D1Bitmap1,
+    vs: ID3D11VertexShader, ps: [ID3D11PixelShader; 2], cb: ID3D11Buffer, linear: ID3D11SamplerState, soft: Layer, hue: Layer, digits: Option<ID3D11ShaderResourceView>,
+    out: ID3D11RenderTargetView, out_tex: ID3D11Texture2D, front: ID2D1Bitmap1,
     brush: ID2D1SolidColorBrush, mask: ID2D1GradientStopCollection, round: ID2D1StrokeStyle, prev: ID2D1PathGeometry, next: ID2D1PathGeometry, bulb: ID2D1PathGeometry, screen: ID2D1PathGeometry,
     covers: [Option<[ID2D1Bitmap1; 2]>; 2], shown: Option<Shown>,
     words: Words, // laying text out is the costly part of a frame, so it is kept
@@ -170,6 +174,20 @@ unsafe fn figure(s: &ID2D1GeometrySink, pts: &[(f32, f32)], closed: bool) {
     s.EndFigure(if closed { D2D1_FIGURE_END_CLOSED } else { D2D1_FIGURE_END_OPEN });
 }
 
+unsafe fn layer(d: &ID3D11Device, w: u32, h: u32, format: DXGI_FORMAT) -> Result<(ID3D11Texture2D, Layer)> {
+    let desc = D3D11_TEXTURE2D_DESC { Width: w, Height: h, MipLevels: 1, ArraySize: 1, Format: format, SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        Usage: D3D11_USAGE_DEFAULT, BindFlags: (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32, ..Default::default() };
+    let (mut tex, mut to, mut from) = (None, None, None);
+    d.CreateTexture2D(&desc, None, Some(&mut tex))?;
+    let tex: ID3D11Texture2D = tex.ok_or(E_FAIL)?;
+    d.CreateRenderTargetView(&tex, None, Some(&mut to))?;
+    d.CreateShaderResourceView(&tex, None, Some(&mut from))?;
+    Ok((tex, Layer { to: to.ok_or(E_FAIL)?, from: from.ok_or(E_FAIL)? }))
+}
+/// Exactly the constant buffer in glow.hlsl.
+#[repr(C)]
+struct Uniforms { head: [f32; 16], colors: [[f32; 4]; 3], ripple: [f32; 4], accent: [f32; 4], bar: [f32; 4], zones: [[f32; 4]; ZONES], slots: [[f32; 4]; 5] }
+
 impl Gfx {
     pub fn new() -> Result<Self> {
         unsafe {
@@ -181,16 +199,15 @@ impl Gfx {
             let factory: ID2D1Factory1 = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
             let d2 = factory.CreateDevice(&dxgi)?.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
             d2.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-            let (vsb, psb) = (compile(s!("vs"), s!("vs_4_0"))?, compile(s!("ps"), s!("ps_4_0"))?);
-            let (mut vs, mut ps, mut cb, mut tex, mut glow) = (None, None, None, None, None);
-            d3d.CreateVertexShader(&vsb, None, Some(&mut vs))?;
-            d3d.CreatePixelShader(&psb, None, Some(&mut ps))?;
-            d3d.CreateBuffer(&D3D11_BUFFER_DESC { ByteWidth: 80, Usage: D3D11_USAGE_DEFAULT, BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32, ..Default::default() }, None, Some(&mut cb))?;
-            let desc = D3D11_TEXTURE2D_DESC { Width: W / 2, Height: H / 2, MipLevels: 1, ArraySize: 1, Format: DXGI_FORMAT_B8G8R8A8_UNORM, SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
-                Usage: D3D11_USAGE_DEFAULT, BindFlags: (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32, ..Default::default() };
-            d3d.CreateTexture2D(&desc, None, Some(&mut tex))?;
-            let glow_tex: ID3D11Texture2D = tex.ok_or(E_FAIL)?;
-            d3d.CreateRenderTargetView(&glow_tex, None, Some(&mut glow))?;
+            let (mut vs, mut cb, mut linear) = (None, None, None);
+            d3d.CreateVertexShader(&compile(s!("vs"), s!("vs_4_0"))?, None, Some(&mut vs))?;
+            let pass = |name| -> Result<ID3D11PixelShader> { let mut p = None; d3d.CreatePixelShader(&compile(name, s!("ps_4_0"))?, None, Some(&mut p))?; p.ok_or(E_FAIL.into()) };
+            let ps = [pass(s!("soft"))?, pass(s!("full"))?];
+            d3d.CreateSamplerState(&D3D11_SAMPLER_DESC { Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR, AddressU: D3D11_TEXTURE_ADDRESS_CLAMP, AddressV: D3D11_TEXTURE_ADDRESS_CLAMP, AddressW: D3D11_TEXTURE_ADDRESS_CLAMP, MaxLOD: f32::MAX, ..Default::default() }, Some(&mut linear))?;
+            d3d.CreateBuffer(&D3D11_BUFFER_DESC { ByteWidth: size_of::<Uniforms>() as u32, Usage: D3D11_USAGE_DEFAULT, BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32, ..Default::default() }, None, Some(&mut cb))?;
+            let (_, soft) = layer(&d3d, W / 2, H / 2, DXGI_FORMAT_R16G16B16A16_FLOAT)?;
+            let (_, hue) = layer(&d3d, W / 2, H / 2, DXGI_FORMAT_R16G16B16A16_FLOAT)?;
+            let (out_tex, out) = layer(&d3d, W, H, DXGI_FORMAT_B8G8R8A8_UNORM)?;
             let front = d2.CreateBitmap(D2D_SIZE_U { width: W, height: H }, None, 0, &bitmap_props(D2D1_BITMAP_OPTIONS_TARGET, D2D1_ALPHA_MODE_PREMULTIPLIED))?;
             let stops = [D2D1_GRADIENT_STOP { position: 0.0, color: color(0xffffff, 1.0) }, D2D1_GRADIENT_STOP { position: 1.0, color: color(0xffffff, 0.0) }];
             let mask = (*d2).CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)?;
@@ -210,7 +227,7 @@ impl Gfx {
             })?;
             // Not shared, so everything about the font goes away with this.
             let dw: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED)?;
-            Ok(Gfx { face: Face::load(&dw), dw, vs: vs.ok_or(E_FAIL)?, ps: ps.ok_or(E_FAIL)?, cb: cb.ok_or(E_FAIL)?, glow: glow.ok_or(E_FAIL)?, glow_tex, front, brush, mask, round, prev, next, bulb, screen,
+            Ok(Gfx { face: Face::load(&dw), dw, vs: vs.ok_or(E_FAIL)?, ps, cb: cb.ok_or(E_FAIL)?, linear: linear.ok_or(E_FAIL)?, soft, hue, digits: None, out: out.to, out_tex, front, brush, mask, round, prev, next, bulb, screen,
                 d3d, ctx, d2, factory, covers: [None, None], shown: None, words: Default::default() })
         }
     }
@@ -221,19 +238,21 @@ impl Gfx {
             let f: IDXGIFactory2 = dxgi.GetAdapter()?.GetParent()?;
             let desc = |w, h, alpha| DXGI_SWAP_CHAIN_DESC1 { Width: w, Height: h, Format: DXGI_FORMAT_B8G8R8A8_UNORM, SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 }, BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
                 BufferCount: 2, Scaling: DXGI_SCALING_STRETCH, SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, AlphaMode: alpha, ..Default::default() };
-            let glow = f.CreateSwapChainForComposition(&self.d3d, &desc(W / 2, H / 2, DXGI_ALPHA_MODE_IGNORE), None)?;
+            let glow = f.CreateSwapChainForComposition(&self.d3d, &desc(W, H, DXGI_ALPHA_MODE_IGNORE), None)?;
             let front = f.CreateSwapChainForComposition(&self.d3d, &desc(W, H, DXGI_ALPHA_MODE_PREMULTIPLIED), None)?;
             let comp: IDCompositionDesktopDevice = DCompositionCreateDevice2(&dxgi)?;
             let target = comp.CreateTargetForHwnd(hwnd, true)?;
             let (root, a, b) = (comp.CreateVisual()?, comp.CreateVisual()?, comp.CreateVisual()?);
             a.SetContent(&glow)?;
-            a.SetTransform2(&place(2.0, 2.0, 0.0, 0.0, 0.0, 0.0))?;
-            a.SetBitmapInterpolationMode(DCOMPOSITION_BITMAP_INTERPOLATION_MODE_LINEAR)?;
             b.SetContent(&front)?;
             root.AddVisual(&a, false, None)?;
             root.AddVisual(&b, true, &a)?;
             target.SetRoot(&root)?;
             comp.Commit()?;
+            // Drawn to directly. Buffer 0 is always the one that is free.
+            let mut out = None;
+            self.d3d.CreateRenderTargetView(&glow.GetBuffer::<ID3D11Texture2D>(0)?, None, Some(&mut out))?;
+            self.out = out.ok_or(E_FAIL)?;
             self.shown = Some(Shown { comp, root: root.cast()?, _target: target, glow, front });
         }
         Ok(())
@@ -256,14 +275,13 @@ impl Gfx {
         Ok(())
     }
 
-    /// Draws one frame: the glow always, the rest only when `front`.
+    /// Draws one frame: the light and the clock always, the rest only when `front`.
     pub fn draw(&mut self, s: &Scene, now: f64, front: bool, vsync: bool) -> Result<()> {
         unsafe {
-            self.draw_glow(s);
+            if self.digits.is_none() { self.digits = Some(self.make_digits()?); }
+            self.draw_light(s, now);
             if front { self.draw_front(s, now)?; }
             let Some(w) = &self.shown else { return Ok(()) };
-            let back: ID3D11Texture2D = w.glow.GetBuffer(0)?;
-            self.ctx.CopyResource(&back, &self.glow_tex);
             if front {
                 let back: ID3D11Texture2D = w.front.GetBuffer(0)?;
                 let tex: ID3D11Texture2D = self.front.GetSurface()?.cast()?;
@@ -273,19 +291,69 @@ impl Gfx {
             w.glow.Present(vsync as u32, DXGI_PRESENT(0)).ok()
         }
     }
-    unsafe fn draw_glow(&self, s: &Scene) {
-        let c = &s.colors;
-        let data: [f32; 20] = [s.t, s.l, s.level, s.music, c[0][0], c[0][1], c[0][2], 0.0, c[1][0], c[1][1], c[1][2], 0.0, c[2][0], c[2][1], c[2][2], 0.0, s.ripple[0], s.ripple[1], s.ripple[2], 0.0];
+    unsafe fn draw_light(&self, s: &Scene, now: f64) {
+        let four = |c: [f32; 3]| [c[0], c[1], c[2], 0.0];
+        let (place, size) = s.digits();
+        let (rise, seen) = s.entrance(now, 6, 0.22);
+        let (h, k) = (s.held.at(now), s.accent());
+        let u = Uniforms {
+            head: [s.t, s.l, s.level, s.music, s.rgb, s.bass, s.mid, s.high, 1.0 - (1.0 - s.grown).powi(3), s.sheen, size, s.volume, s.glow, 0.0, 0.0, 0.0],
+            colors: s.colors.map(four), ripple: four(s.ripple), accent: [k[0], k[1], k[2], (0.62 + 0.33 * h.clamp(0.0, 1.0)) * seen], bar: [1.0 + 0.015 * h, 1.0 + 0.1 * h, rise * 92.0, 0.0],
+            zones: s.zones.map(four), slots: place,
+        };
         let x = &self.ctx;
-        x.UpdateSubresource(&self.cb, 0, None, data.as_ptr() as _, 0, 0);
-        x.OMSetRenderTargets(Some(&[Some(self.glow.clone())]), None);
-        x.RSSetViewports(Some(&[D3D11_VIEWPORT { Width: W as f32 / 2.0, Height: H as f32 / 2.0, MaxDepth: 1.0, ..Default::default() }]));
+        x.UpdateSubresource(&self.cb, 0, None, &u as *const _ as _, 0, 0);
         x.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         x.VSSetShader(&self.vs, None);
-        x.PSSetShader(&self.ps, None);
         x.PSSetConstantBuffers(0, Some(&[Some(self.cb.clone())]));
-        x.Draw(3, 0);
+        x.PSSetSamplers(0, Some(&[Some(self.linear.clone())]));
+        let pass = |i: usize, w: u32, h: u32, to: &[Option<ID3D11RenderTargetView>], from: &[Option<ID3D11ShaderResourceView>]| {
+            x.OMSetRenderTargets(Some(to), None);
+            x.PSSetShaderResources(0, Some(from));
+            x.RSSetViewports(Some(&[D3D11_VIEWPORT { Width: w as f32, Height: h as f32, MaxDepth: 1.0, ..Default::default() }]));
+            x.PSSetShader(&self.ps[i], None);
+            x.Draw(3, 0);
+            x.PSSetShaderResources(0, Some(&[None, None, None]));
+        };
+        let from = |l: &Layer| Some(l.from.clone());
+        pass(0, W / 2, H / 2, &[Some(self.soft.to.clone()), Some(self.hue.to.clone())], &[]);
+        pass(1, W, H, &[Some(self.out.clone())], &[from(&self.soft), from(&self.hue), self.digits.clone()]);
         x.OMSetRenderTargets(None, None);
+    }
+    /// The digits as distances.
+    unsafe fn make_digits(&self) -> Result<ID3D11ShaderResourceView> {
+        let n = digits::CHARS.len();
+        let (w, h) = ((n * digits::CW) as u32, digits::CH as u32);
+        let size = D2D_SIZE_U { width: w, height: h };
+        let d = &self.d2;
+        let all = d.CreateBitmap(size, None, 0, &bitmap_props(D2D1_BITMAP_OPTIONS_TARGET, D2D1_ALPHA_MODE_PREMULTIPLIED))?;
+        d.SetTarget(&all);
+        d.BeginDraw();
+        d.SetTransform(&place(1.0, 1.0, 0.0, 0.0, 0.0, 0.0));
+        d.Clear(None);
+        for (i, c) in digits::CHARS.chars().enumerate() {
+            let (l, m) = self.layout(&c.to_string(), 512.0, 700, 1000.0)?;
+            let mut line = [DWRITE_LINE_METRICS::default()];
+            l.GetLineMetrics(Some(&mut line), &mut 0)?;
+            let base = if c == ':' { 398.0 } else { 426.0 }; // the colon sits a little higher
+            d.DrawTextLayout(v2((i * digits::CW + digits::CW / 2) as f32 - m.width / 2.0, base - line[0].baseline), &l, self.ink((0xffffff, 1.0)), D2D1_DRAW_TEXT_OPTIONS_NONE);
+        }
+        let drawn = d.EndDraw(None, None);
+        d.SetTarget(None);
+        drawn?;
+        let cpu = d.CreateBitmap(size, None, 0, &bitmap_props(D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1_ALPHA_MODE_PREMULTIPLIED))?;
+        cpu.CopyFromBitmap(None, &all, None)?;
+        let m = cpu.Map(D2D1_MAP_OPTIONS_READ)?;
+        let cover: Vec<u8> = std::slice::from_raw_parts(m.bits, (m.pitch * h) as usize).chunks_exact(m.pitch as usize).flat_map(|r| r[..w as usize * 4].chunks_exact(4).map(|p| p[3])).collect();
+        cpu.Unmap()?;
+        let px = digits::atlas(&cover);
+        let desc = D3D11_TEXTURE2D_DESC { Width: w, Height: h, MipLevels: 1, ArraySize: 1, Format: DXGI_FORMAT_R16_UNORM, SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Usage: D3D11_USAGE_IMMUTABLE, BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32, ..Default::default() };
+        let (mut tex, mut view) = (None, None);
+        self.d3d.CreateTexture2D(&desc, Some(&D3D11_SUBRESOURCE_DATA { pSysMem: px.as_ptr() as _, SysMemPitch: w * 2, SysMemSlicePitch: 0 }), Some(&mut tex))?;
+        let tex: ID3D11Texture2D = tex.ok_or(E_FAIL)?;
+        self.d3d.CreateShaderResourceView(&tex, None, Some(&mut view))?;
+        view.ok_or(E_FAIL.into())
     }
     unsafe fn draw_front(&self, s: &Scene, now: f64) -> Result<()> {
         let d = &self.d2;
@@ -293,7 +361,8 @@ impl Gfx {
         d.BeginDraw();
         d.SetTransform(&place(1.0, 1.0, 0.0, 0.0, 0.0, 0.0));
         d.Clear(None);
-        if s.sweeping() || s.dark() { self.clock(s, now, (0x14532c, 1.0), (0x2c3b34, 1.0), false)?; }
+        let (rise, seen) = s.entrance(now, 3, 0.22);
+        if s.dark() || s.sweeping() && seen >= 1.0 { self.text(&s.date, 40.0, 600, 60.0, 372.0, 860.0, 48.0, 0.0, (0x333d39, 1.0))?; }
         if !s.dark() {
             if s.sweeping() {
                 // The light's edge: everything lit is cut off around the lamp.
@@ -302,7 +371,8 @@ impl Gfx {
                 d.PushLayer(&D2D1_LAYER_PARAMETERS1 { contentBounds: D2D_RECT_F { left: 0.0, top: 0.0, right: W as f32, bottom: H as f32 }, maskAntialiasMode: D2D1_ANTIALIAS_MODE_ALIASED, maskTransform: place(1.0, 1.0, 0.0, 0.0, 0.0, 0.0),
                     opacity: 1.0, opacityBrush: std::mem::ManuallyDrop::new(Some(g.cast()?)), ..Default::default() }, None);
             }
-            self.clock(s, now, (0x1ed760, 1.0), (0xa9beb4, 1.0), true)?;
+            d.SetTransform(&place(1.0, 1.0, 0.0, 0.0, 0.0, rise * 48.0));
+            self.text(&s.date, 40.0, 600, 60.0, 372.0, 860.0, 48.0, 0.0, (0xc3ceca, seen))?;
             self.music(s, now)?;
             if s.sweeping() { d.PopLayer(); }
         }
@@ -331,11 +401,6 @@ impl Gfx {
         let t: Vec<u16> = text.encode_utf16().collect();
         let l = self.dw.CreateTextLayout(&t, &f, width, 1000.0)?;
         let all = DWRITE_TEXT_RANGE { startPosition: 0, length: t.len() as u32 };
-        if text.bytes().all(|b| b.is_ascii_digit()) {
-            let same = self.dw.CreateTypography()?;
-            same.AddFontFeature(DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, parameter: 1 })?;
-            l.SetTypography(&same, all)?;
-        }
         // Only the song title is set a little tighter.
         if size == 46.0 { l.cast::<IDWriteTextLayout1>()?.SetCharacterSpacing(0.0, size * -0.015, 0.0, all)?; }
         l.SetTrimming(&DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, ..Default::default() }, &self.dw.CreateEllipsisTrimmingSign(&f)?)?;
@@ -353,28 +418,6 @@ impl Gfx {
         self.d2.DrawTextLayout(v2(x + (width - m.width.min(width)) * side, y + (line - m.height) / 2.0), &l, self.ink(c), D2D1_DRAW_TEXT_OPTIONS_NONE);
         Ok(())
     }
-    unsafe fn clock(&self, s: &Scene, now: f64, c: Rgb, date: Rgb, lit: bool) -> Result<()> {
-        const SIZE: f32 = 318.0;
-        let mut x = 52.0;
-        for (i, ch) in s.clock.chars().enumerate() {
-            let colon = ch == ':';
-            let weight = if colon { 600 } else { 800 };
-            // Every digit gets the width of a 0, so nothing shifts when the time changes.
-            let w = self.layout(if colon { ":" } else { "0" }, SIZE, weight, 1000.0)?.1.widthIncludingTrailingWhitespace;
-            if colon { x += SIZE * 0.01; }
-            let (rise, seen) = if lit { s.entrance(now, i, 0.26) } else { (0.0, 1.0) };
-            let (new, old) = if colon { ([0.0, 1.0, 1.0], None) } else { s.digit(now, i) };
-            for (k, [dy, scale, op]) in [(ch, Some(new)), (*s.clock_old.as_bytes().get(i).unwrap_or(&b' ') as char, old)].into_iter().filter_map(|(k, v)| v.map(|v| (k, v))) {
-                self.d2.SetTransform(&place(scale, scale, x + w / 2.0, 38.0 + SIZE / 2.0, 0.0, (dy + rise) * SIZE));
-                self.text(&k.to_string(), SIZE, weight, x - 20.0, 38.0 - if colon { SIZE * 0.07 } else { 0.0 }, w + 40.0, SIZE, 0.5, (c.0, c.1 * op * seen * if colon { 0.7 } else { 1.0 }))?;
-            }
-            x += w - SIZE * 0.045 + if colon { SIZE * 0.01 } else { 0.0 };
-        }
-        let (rise, seen) = if lit { s.entrance(now, 3, 0.22) } else { (0.0, 1.0) };
-        self.d2.SetTransform(&place(1.0, 1.0, 0.0, 0.0, 0.0, rise * 48.0));
-        self.text(&s.date, 40.0, 600, 64.0, 374.0, 860.0, 48.0, 0.0, (date.0, date.1 * seen))
-    }
-
     // ── Music ──
     unsafe fn cover(&self, which: usize, r: Rect, dull: f32, op: f32) {
         let Some(pair) = &self.covers[which] else { return };
@@ -417,9 +460,7 @@ impl Gfx {
         let h = s.held.at(now);
         d.SetTransform(&place(1.0 + 0.015 * h, 1.0 + 0.1 * h, 1270.0, 396.0, 0.0, rise * 92.0));
         d.FillRoundedRectangle(&rounded(VOLUME, 34.0), self.ink((0xffffff, 0.078 * seen)));
-        d.PushAxisAlignedClip(&rect(Rect { w: VOLUME.w * s.volume, ..VOLUME }), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-        d.FillRoundedRectangle(&rounded(VOLUME, 34.0), self.ink((0x1ed760, (0.62 + 0.33 * h.clamp(0.0, 1.0)) * seen)));
-        d.PopAxisAlignedClip();
+        // Its fill is below, with the light, because its colour moves with the music.
         for (off, c) in [(2.0, (0, 0.35 * seen)), (0.0, (0xffffff, seen))] {
             self.text("Volume", 34.0, 700, 990.0, 350.0 + off, 300.0, 92.0, 0.0, c)?;
             self.text(&format!("{}", (s.volume * 100.0).round()), 34.0, 700, 1250.0, 350.0 + off, 300.0, 92.0, 1.0, c)?;
@@ -488,7 +529,7 @@ impl Gfx {
             let d = &self.d2;
             let size = D2D_SIZE_U { width: W, height: H };
             let all = d.CreateBitmap(size, None, 0, &bitmap_props(D2D1_BITMAP_OPTIONS_TARGET, D2D1_ALPHA_MODE_IGNORE))?;
-            let surface: IDXGISurface = self.glow_tex.cast()?;
+            let surface: IDXGISurface = self.out_tex.cast()?;
             let glow = d.CreateBitmapFromDxgiSurface(&surface, Some(&bitmap_props(D2D1_BITMAP_OPTIONS_NONE, D2D1_ALPHA_MODE_IGNORE)))?;
             d.SetTarget(&all);
             d.BeginDraw();

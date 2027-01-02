@@ -4,7 +4,7 @@
 //! the uiAccess build. Hidden, it holds no graphics device and no window.
 //!
 //! It takes touch and mouse only. The PIN page is on a desktop it cannot reach.
-use crate::audio::Audio;
+use crate::audio::{from_peak, Audio, Listener};
 use crate::gfx::{Cover, Gfx};
 use crate::scene::*;
 use crate::night::{self, Night};
@@ -31,16 +31,17 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 const WM_FEED: u32 = WM_APP + 1;
 const WM_VOLUME: u32 = WM_APP + 2;
+const WM_SPEAKERS: u32 = WM_APP + 3;
 const DISPLAY_STATE: GUID = GUID::from_u128(0x6fe69556_704a_47a0_8f24_c28d936fda47); // GUID_CONSOLE_DISPLAY_STATE
 const FADE_MS: f32 = 260.0;
 /// How long the server gets to agree with a tap before its state wins again.
 const SWITCH_HOLD: f64 = 2000.0;
 const PLAY_HOLD: f64 = 2500.0;
 
-enum Ev { Pointer(i32, i32), Pressed, Down(u32, f32, f32), Move(u32, f32, f32), Up(u32, f32, f32, bool), Volume, Locked(bool), Desktop, Display, Screen(bool), Resume, Settings, Quit }
-enum Feed { State(State), Art { cover: Option<Cover>, open: bool }, Sound(Audio), Connected, Lost }
+enum Ev { Speakers, Pointer(i32, i32), Pressed, Down(u32, f32, f32), Move(u32, f32, f32), Up(u32, f32, f32, bool), Volume, Locked(bool), Desktop, Display, Screen(bool), Resume, Settings, Quit }
+enum Feed { State(State), Art { cover: Option<Cover>, open: bool }, Sound(Audio), Listening(Option<Listener>), Room(Option<Zones>), Connected, Lost }
 #[derive(Clone, Default, PartialEq, Debug)]
-pub struct State { pub open: bool, pub show: bool, pub closable: bool, pub resident: bool, pub off_after: f64, pub dark_after: f64, pub blackout: bool, pub lights: bool, pub screens: bool, pub playing: bool, pub title: String, pub artist: String }
+pub struct State { pub open: bool, pub show: bool, pub closable: bool, pub resident: bool, pub off_after: f64, pub dark_after: f64, pub blackout: bool, pub lights: bool, pub screens: bool, pub playing: bool, pub title: String, pub artist: String, pub glow: bool, pub tint: Option<[f32; 3]> }
 
 static INBOX: Mutex<VecDeque<Feed>> = Mutex::new(VecDeque::new());
 thread_local!(static EVENTS: RefCell<VecDeque<Ev>> = RefCell::new(VecDeque::new()));
@@ -50,9 +51,21 @@ fn parse(line: &str) -> Option<Feed> {
     let v: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
     if let Some(art) = v.get("art") { // Decoded here, on the thread that reads the stream, so drawing never waits for it.
         return Some(Feed::Art { cover: Cover::decode(&base64(art.as_str()?)?).ok(), open: v.get("open").and_then(|x| x.as_bool()) != Some(false) }); }
+    if let Some(room) = v.get("room") { return Some(Feed::Room(room.as_str().and_then(zones))); }
     let (b, t) = (|k: &str| v.get(k).and_then(|x| x.as_bool()), |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string());
     Some(Feed::State(State { open: b("open") != Some(false), show: b("show")?, closable: b("closable") == Some(true), resident: b("resident") == Some(true), off_after: v.get("offAfter").and_then(|x| x.as_f64()).unwrap_or(0.0), dark_after: v.get("darkAfter").and_then(|x| x.as_f64()).unwrap_or(0.0), blackout: b("blackout") == Some(true),
-        lights: b("lights") != Some(false), screens: b("screens") != Some(false), playing: b("playing") == Some(true), title: t("title"), artist: t("artist") }))
+        lights: b("lights") != Some(false), screens: b("screens") != Some(false), playing: b("playing") == Some(true), title: t("title"), artist: t("artist"), glow: b("glow") == Some(true), tint: t("tint").strip_prefix('#').and_then(rgb) }))
+}
+fn rgb(s: &str) -> Option<[f32; 3]> {
+    if s.len() != 6 || !s.bytes().all(|b| b.is_ascii_hexdigit()) { return None; }
+    Some(std::array::from_fn(|k| u8::from_str_radix(&s[k * 2..][..2], 16).unwrap_or(0) as f32 / 255.0))
+}
+/// Eight colours as 48 hex digits.
+fn zones(s: &str) -> Option<Zones> {
+    if s.len() != ZONES * 6 || !s.is_ascii() { return None; }
+    let mut out = [[0.0; 3]; ZONES];
+    for (i, o) in out.iter_mut().enumerate() { *o = rgb(&s[i * 6..][..6])?; }
+    Some(out)
 }
 fn base64(s: &str) -> Option<Vec<u8>> {
     let (mut out, mut acc, mut bits) = (Vec::with_capacity(s.len() * 3 / 4), 0u32, 0);
@@ -113,7 +126,7 @@ const LOOK_AGAIN: f64 = 5000.0;
 struct App {
     start: Instant, night: Night, scene: Scene, gfx: Option<Gfx>, win: Option<HWND>, controller: HWND, fade: Tr, leaving: bool, covered: bool,
     feed: State, locked: bool, secure: bool, settled: bool, ui_access: bool, screen_on: bool, power: HANDLE, holding_power: bool, locked_at: f64, off: bool,
-    cover: Cover, audio: Option<Audio>, out: Option<Sender<String>>, finger: Option<(u32, f32)>, dir: f32, switch_hold: f64, play_hold: f64,
+    cover: Cover, audio: Option<Audio>, listener: Option<Listener>, listen_at: f64, out: Option<Sender<String>>, finger: Option<(u32, f32)>, dir: f32, switch_hold: f64, play_hold: f64,
     last: f64, minute: f64, fails: u32, retry: f64, demo: bool, drawn: u32, fronts: u32, quit: bool, frame: f64, must_draw: bool,
     // For XENON_IDLE_STATS: touches, actions, late frames, the longest gap, time shown.
     touches: u32, acts: u32, late: u32, worst: f64, opened: f64, flowing: bool, rate: f64, busy: bool, steps: [f64; 4], slow: Vec<String>,
@@ -128,12 +141,12 @@ impl App {
             // A fixed time, except when the digit roll itself is measured.
             let roll = std::env::args().any(|a| a == "rolling");
             self.minute = now + if roll { 900.0 } else { 1e9 };
-            self.scene.set_clock(now, if self.scene.clock == "9:59" && roll { "9:48" } else { "9:59" }, &date_line(0, 3, 1, 1));
+            self.scene.set_clock(if self.scene.clock == "9:59" && roll { "9:48" } else { "9:59" }, &date_line(0, 3, 1, 1));
             return;
         }
         let (c, d, next) = clock();
         self.minute = now + next;
-        self.scene.set_clock(now, &c, &d);
+        self.scene.set_clock(&c, &d);
     }
     fn act(&mut self, now: f64, a: Act) {
         if let Act::Screens(true) = a { self.night.wake(now); } // also when only the timer made them dark
@@ -183,6 +196,7 @@ impl App {
                 if t.title != self.scene.track.title { self.scene.set_track(now, t, self.dir); self.dir = 1.0; } else { self.scene.set_track(now, t, 0.0); }
                 // Blackout went on or off, here or anywhere else.
                 if self.locked && s.blackout != self.feed.blackout { if s.blackout { self.night.cover(night::FADE); } else { self.night.wake(now); } }
+                self.scene.set_look(s.glow, s.tint);
                 self.feed = s;
                 if !self.feed.show && !self.feed.resident && self.win.is_none() { self.quit = true; } // called off before it opened
                 self.listen(); // also follows a change of speakers
@@ -192,8 +206,12 @@ impl App {
                 if let Some(v) = a.volume() { if !self.scene.holding() { self.scene.set_volume(v); } }
                 self.audio = Some(a);
             }
-            Feed::Connected => { self.night.repeat(); self.tell(serde_json::json!({ "cmd": "locked", "on": self.locked })); }
+            Feed::Listening(l) => if self.hears() { self.listener = l; },
+            Feed::Room(z) => self.scene.set_room(z),
+            Feed::Connected => { self.covered = false; self.night.repeat(); self.tell(serde_json::json!({ "cmd": "locked", "on": self.locked })); }
             Feed::Lost => {
+                self.scene.set_room(None);
+                self.scene.set_look(false, None);
                 self.feed = State { resident: self.feed.resident, lights: true, screens: true, ..Default::default() };
                 self.scene.set_track(now, Track { title: "Nothing playing".into(), ..self.scene.track.clone() }, 1.0);
                 if !self.feed.resident { self.quit = self.win.is_none(); }
@@ -204,7 +222,25 @@ impl App {
     fn listen(&mut self) {
         if self.win.is_none() || self.demo && !self.busy { return; }
         let c = self.controller.0 as isize;
-        std::thread::spawn(move || { let c = HWND(c as *mut _); if let Ok(a) = Audio::open(c, WM_VOLUME) { wake(c, Feed::Sound(a)); } });
+        std::thread::spawn(move || { let c = HWND(c as *mut _); if let Ok(a) = Audio::open(c, WM_VOLUME, WM_SPEAKERS) { wake(c, Feed::Sound(a)); } });
+    }
+
+    /// Whether the sound is listened to: only while the panel shows music playing.
+    fn hears(&self) -> bool { self.win.is_some() && self.screen_on && !self.demo && self.scene.playing }
+    /// How loud each part of the sound is now.
+    fn sound(&mut self, now: f64, dt: f32) -> Bands {
+        if self.demo { return crate::images::beat(now); }
+        match self.listener.as_mut().map(|l| l.bands(now, dt)) {
+            Some(Ok(b)) => return b,
+            Some(Err(_)) => { self.listener = None; self.listen_at = now + 500.0; }
+            None if now >= self.listen_at => {
+                self.listen_at = now + 5000.0; // tried again while another program has the speakers to itself
+                let c = self.controller.0 as isize;
+                std::thread::spawn(move || wake(HWND(c as *mut _), Feed::Listening(Listener::open().ok())));
+            }
+            None => {}
+        }
+        from_peak(self.audio.as_ref().and_then(|a| a.peak()).unwrap_or(0.0).powf(0.7))
     }
 
     // ── Window and graphics ──
@@ -258,6 +294,7 @@ impl App {
         }
         self.gfx = None;
         self.audio = None;
+        self.listener = None;
         self.finger = None;
         if let Some(h) = self.win.take() { unsafe { let _ = DestroyWindow(h); } }
         self.leaving = false;
@@ -289,6 +326,7 @@ impl App {
                 if !cancelled && x0 < 900.0 && x < 900.0 && self.scene.lights && self.feed.closable && !self.locked { self.feed.show = false; self.tell(serde_json::json!({ "cmd": "close" })); }
                 if let Some(a) = self.scene.up(now, x, y, cancelled) { self.act(now, a); }
             },
+            Ev::Speakers => { self.listener = None; self.listen_at = now; self.listen(); }
             Ev::Volume => if let Some(v) = self.audio.as_ref().and_then(|a| a.volume()) { if !self.scene.holding() { self.scene.set_volume(v); } },
             Ev::Locked(on) => {
                 self.locked = on;
@@ -352,6 +390,7 @@ impl App {
         if let Some(on) = tell { self.tell(serde_json::json!({ "cmd": "dark", "on": on })); }
         if self.win.is_none() { return if want { (self.retry - now).clamp(50.0, wait) } else { wait }; }
         self.reconcile(now);
+        if !self.hears() && self.listener.take().is_some() { self.listen_at = 0.0; }
         for t in [self.switch_hold, self.play_hold] { if t > now { wait = wait.min(t - now); } }
         if self.leaving && !self.fade.moving(now) { self.close(); return 0.0; }
         // Nobody can see it. But a wiped picture is replaced now, not when the display wakes.
@@ -381,10 +420,10 @@ impl App {
         self.rate = gap;
         self.steps = [0.0; 4];
         self.last = now;
-        let peak = if self.demo { 0.5 } else { self.audio.as_ref().and_then(|a| a.peak()).unwrap_or(0.0).powf(0.7) };
+        let heard = if self.scene.playing { self.sound(now, dt) } else { [0.0; BANDS] };
         let t3 = self.now();
         self.steps[2] = t3 - now;
-        self.scene.step(now, dt, peak);
+        self.scene.step(now, dt, &heard);
         let front = self.scene.take_dirty(now);
         let g = self.gfx.as_mut().unwrap();
         let drew = g.draw(&self.scene, now, front, gap == 0.0).and_then(|_| if fading { g.set_opacity(self.fade.at(now)) } else { Ok(()) });
@@ -465,6 +504,7 @@ unsafe extern "system" fn black(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESUL
 unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match m {
         WM_VOLUME => push(Ev::Volume),
+        WM_SPEAKERS => push(Ev::Speakers),
         WM_DISPLAYCHANGE | WM_DPICHANGED => push(Ev::Display),
         WM_SETTINGCHANGE | WM_TIMECHANGE => push(Ev::Settings),
         WM_WTSSESSION_CHANGE => match w.0 as u32 { WTS_SESSION_LOCK => push(Ev::Locked(true)), WTS_SESSION_UNLOCK => push(Ev::Locked(false)), _ => {} },
@@ -502,7 +542,7 @@ pub fn run(args: &[String]) -> Result<()> {
 
         let mut app = App { start: Instant::now(), night: Night::new(), scene: Scene::new(calm()), gfx: None, win: None, controller: c, fade: Tr::new(0.0), leaving: false, covered: false,
             feed: State::default(), locked: is_locked(), secure: on_secure_desktop(), settled: false, ui_access: has_ui_access(), screen_on: true, power, holding_power: false, locked_at: 0.0, off: false,
-            cover: Cover::from_colors(&REST), audio: None, out: None, finger: None, dir: 1.0, switch_hold: 0.0, play_hold: 0.0,
+            cover: Cover::from_colors(&REST), audio: None, listener: None, listen_at: 0.0, out: None, finger: None, dir: 1.0, switch_hold: 0.0, play_hold: 0.0,
             last: 0.0, minute: 0.0, fails: 0, retry: 0.0, demo: demo.is_some(), drawn: 0, fronts: 0, quit: false, frame: 16.0, must_draw: false,
             touches: 0, acts: 0, late: 0, worst: 0.0, opened: 0.0, flowing: false, rate: 0.0, busy: demo.as_deref() == Some("busy"), steps: [0.0; 4], slow: vec![] };
         app.scene.track.colors = REST;
@@ -510,8 +550,9 @@ pub fn run(args: &[String]) -> Result<()> {
         if app.demo { app.locked = false; app.secure = false; }
         let mut stop = f64::MAX;
         if let Some(kind) = &demo {
-            let s = State { show: true, closable: true, lights: kind != "dark", screens: true, playing: kind != "still" && kind != "rolling", title: "Sample song".into(), artist: "Sample artist".into(), ..Default::default() };
+            let s = State { show: true, closable: true, lights: kind != "dark", screens: true, playing: kind != "still" && kind != "rolling" && kind != "room", title: "Sample song".into(), artist: "Sample artist".into(), ..Default::default() };
             INBOX.lock().unwrap().push_back(Feed::State(s));
+            if kind == "room" { INBOX.lock().unwrap().push_back(Feed::Room(zones("ff425eff4a52c53594c5388ef67c34f27d37de8c45cd8f50"))); }
             stop = args.last().and_then(|a| a.parse::<f64>().ok()).unwrap_or(20.0) * 1000.0;
         } else { app.out = Some(threads(c)); }
 
@@ -584,6 +625,11 @@ mod tests {
         assert_eq!(base64("!"), None);
         let Some(Feed::State(s)) = parse(r#" {"show":true,"lights":false,"playing":true,"title":"A","offAfter":5}"#) else { panic!() };
         assert!(s.show && !s.lights && s.screens && s.playing && !s.closable && s.title == "A" && s.off_after == 5.0);
+        let Some(Feed::Room(Some(z))) = parse(&format!(r#"{{"room":"{}"}}"#, "ff0080".repeat(8))) else { panic!() };
+        assert!(z[7][0] == 1.0 && z[0][1] == 0.0);
+        for bad in ["null", "\"\"", "\"zz\"", "\"ff0080\"", "5"] { assert!(matches!(parse(&format!(r#"{{"room":{bad}}}"#)), Some(Feed::Room(None)))); }
+        let Some(Feed::State(s)) = parse(r##"{"show":true,"glow":true,"tint":"#00ff00"}"##) else { panic!() };
+        assert!(s.glow && s.tint == Some([0.0, 1.0, 0.0]));
         assert!(parse("{}").is_none() && parse("nonsense").is_none());
     }
     #[test]

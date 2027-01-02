@@ -16,6 +16,7 @@
 //! xenon-blackout-probe.log in the temp folder instead of the monitor.
 #![windows_subsystem = "windows"]
 mod audio;
+mod digits;
 mod gfx;
 mod idle;
 mod images;
