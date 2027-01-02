@@ -139,13 +139,18 @@ if (Test-Path -LiteralPath $serverPath) {
       else { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue; Ok "stopped server (PID $($_.ProcessId))" }
     }
 }
-foreach ($p in @('xenon-native', 'Xenon', 'xenon-helper', 'xenon-blackout', 'PresentMon')) {
+foreach ($p in @('xenon-native', 'Xenon', 'xenon-helper', 'xenon-blackout', 'xenon-idle', 'PresentMon')) {
   Get-Process -Name $p -ErrorAction SilentlyContinue | ForEach-Object {
     if ($DryRun) { Info "$tag would stop process: $p (PID $($_.Id))" }
     else { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue; Ok "stopped process: $p" }
   }
 }
 Start-Sleep -Milliseconds 800   # let the helper/exe release their files
+$lockScreen = Join-Path $PSScriptRoot '..\apps\blackout\lock-screen\uninstall.ps1'
+if ((Test-Path (Join-Path $env:ProgramFiles 'Xenon Idle Mode')) -and (Test-Path $lockScreen)) {
+  if ($DryRun) { Info "$tag would remove the lock-screen program and its certificate" }
+  else { & $lockScreen -Elevated; Ok 'removed the lock-screen program and its certificate' }
+}
 
 # ── 2) scheduled tasks + legacy service + shortcut ───────────────────────────
 Step 'Removing startup tasks & legacy service'

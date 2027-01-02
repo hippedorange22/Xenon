@@ -20,6 +20,7 @@ yarn-error.log*
 # (Cargo.lock and src-tauri/icons/ ARE committed once generated.)
 apps/native/src-tauri/target/
 apps/blackout/target/
+apps/blackout/out/
 apps/native/src-tauri/gen/
 
 # OS

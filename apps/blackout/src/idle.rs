@@ -37,7 +37,7 @@ const SWITCH_HOLD: f64 = 2000.0;
 const PLAY_HOLD: f64 = 2500.0;
 
 enum Ev { Down(u32, f32, f32), Move(u32, f32, f32), Up(u32, f32, f32, bool), Volume, Locked(bool), Desktop, Display, Screen(bool), Resume, Settings, Quit }
-enum Feed { State(State), Art { bytes: Vec<u8>, open: bool }, Connected, Lost }
+enum Feed { State(State), Art { cover: Option<Cover>, open: bool }, Sound(Audio), Connected, Lost }
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct State { pub open: bool, pub show: bool, pub closable: bool, pub resident: bool, pub off_after: f64, pub lights: bool, pub screens: bool, pub playing: bool, pub title: String, pub artist: String }
 
@@ -47,7 +47,8 @@ fn push(e: Ev) { EVENTS.with(|q| q.borrow_mut().push_back(e)); }
 
 fn parse(line: &str) -> Option<Feed> {
     let v: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
-    if let Some(art) = v.get("art") { return Some(Feed::Art { bytes: base64(art.as_str()?)?, open: v.get("open").and_then(|x| x.as_bool()) != Some(false) }); }
+    if let Some(art) = v.get("art") { // Decoded here, on the thread that reads the stream, so drawing never waits for it.
+        return Some(Feed::Art { cover: Cover::decode(&base64(art.as_str()?)?).ok(), open: v.get("open").and_then(|x| x.as_bool()) != Some(false) }); }
     let (b, t) = (|k: &str| v.get(k).and_then(|x| x.as_bool()), |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string());
     Some(Feed::State(State { open: b("open") != Some(false), show: b("show")?, closable: b("closable") == Some(true), resident: b("resident") == Some(true), off_after: v.get("offAfter").and_then(|x| x.as_f64()).unwrap_or(0.0),
         lights: b("lights") != Some(false), screens: b("screens") != Some(false), playing: b("playing") == Some(true), title: t("title"), artist: t("artist") }))
@@ -77,7 +78,7 @@ fn date_line(weekday: usize, day: u16, month: usize, hour: u16) -> String {
 fn allowed(f: Feed, locked: bool) -> Feed {
     match f {
         Feed::State(s) if locked && s.open => Feed::State(State { title: generic(&s).into(), artist: String::new(), ..s }),
-        Feed::Art { open: true, .. } if locked => Feed::Art { bytes: vec![], open: false },
+        Feed::Art { open: true, .. } if locked => Feed::Art { cover: None, open: false },
         f => f,
     }
 }
@@ -96,6 +97,8 @@ struct App {
     feed: State, locked: bool, secure: bool, ui_access: bool, screen_on: bool, power: HANDLE, holding_power: bool, locked_at: f64, off: bool,
     cover: Cover, audio: Option<Audio>, out: Option<Sender<String>>, finger: Option<(u32, f32)>, dir: f32, switch_hold: f64, play_hold: f64,
     last: f64, minute: f64, fails: u32, retry: f64, demo: bool, drawn: u32, fronts: u32, quit: bool, frame: f64, must_draw: bool,
+    // For XENON_IDLE_STATS: touches, actions, late frames, the longest gap, time shown.
+    touches: u32, acts: u32, late: u32, worst: f64, opened: f64, flowing: bool, rate: f64, busy: bool, steps: [f64; 4], slow: Vec<String>,
 }
 impl App {
     fn now(&self) -> f64 { self.start.elapsed().as_secs_f64() * 1000.0 }
@@ -115,6 +118,7 @@ impl App {
         self.scene.set_clock(now, &c, &d);
     }
     fn act(&mut self, now: f64, a: Act) {
+        self.acts += 1;
         match a {
             Act::Volume(v) => { if let Some(x) = self.audio.as_ref().filter(|_| !self.demo) { x.set_volume(v); } return; }
             Act::Play => { self.play_hold = now + PLAY_HOLD; self.tell(serde_json::json!({ "cmd": "playpause" })); }
@@ -145,10 +149,11 @@ impl App {
     }
     fn on_feed(&mut self, now: f64, f: Feed) {
         match allowed(f, self.locked) {
-            Feed::Art { bytes, .. } => {
-                self.cover = Cover::decode(&bytes).unwrap_or_else(|_| Cover::from_colors(&REST));
+            Feed::Art { cover, .. } => {
+                let colors = cover.as_ref().map_or(REST, |c| c.colors());
+                self.cover = cover.unwrap_or_else(|| Cover::from_colors(&REST));
                 if let Some(g) = &mut self.gfx { if g.set_cover(&self.cover).is_err() { self.lost(now); } }
-                let t = Track { colors: if bytes.is_empty() { REST } else { self.cover.colors() }, ..self.scene.track.clone() };
+                let t = Track { colors, ..self.scene.track.clone() };
                 self.scene.set_track(now, t, self.dir);
             }
             Feed::State(s) => {
@@ -159,6 +164,11 @@ impl App {
                 if !self.feed.show && !self.feed.resident && self.win.is_none() { self.quit = true; } // called off before it opened
                 self.listen(); // also follows a change of speakers
             }
+            Feed::Sound(a) => {
+                if self.win.is_none() { return; }
+                if let Some(v) = a.volume() { if !self.scene.holding() { self.scene.set_volume(v); } }
+                self.audio = Some(a);
+            }
             Feed::Connected => self.tell(serde_json::json!({ "cmd": "locked", "on": self.locked })),
             Feed::Lost => {
                 self.feed = State { resident: self.feed.resident, lights: true, screens: true, ..Default::default() };
@@ -167,13 +177,15 @@ impl App {
             }
         }
     }
+    /// Opens the speakers on another thread: some drivers take their time.
     fn listen(&mut self) {
-        if self.win.is_none() || self.demo { return; }
-        self.audio = Audio::open(self.controller, WM_VOLUME).ok();
-        if let Some(v) = self.audio.as_ref().and_then(|a| a.volume()) { if !self.scene.holding() { self.scene.set_volume(v); } }
+        if self.win.is_none() || self.demo && !self.busy { return; }
+        let c = self.controller.0 as isize;
+        std::thread::spawn(move || { let c = HWND(c as *mut _); if let Ok(a) = Audio::open(c, WM_VOLUME) { wake(c, Feed::Sound(a)); } });
     }
 
     // ── Window and graphics ──
+    /// Everything slow happens first, unseen. The entrance starts once it is ready.
     fn open(&mut self, now: f64) {
         let Some(r) = self.place() else { return };
         unsafe {
@@ -184,15 +196,20 @@ impl App {
             self.frame = 1000.0 / refresh_rate(&r) as f64 - 1.0;
             self.scene.calm = calm();
             self.scene.start_lit(now); // the dark is always reached by draining
-            self.switch_hold = now + FADE_MS as f64;
             self.minute = 0.0;
             self.tick_clock(now);
             self.listen();
             self.fade = Tr::new(0.0);
+            self.restore(now);
+            // One complete picture at opacity 0 loads the font, the shaders and the glyphs.
+            let ready = self.gfx.as_mut().is_some_and(|g| g.draw(&self.scene, now, true, false).is_ok());
+            if !ready { if self.gfx.is_some() { self.lost(now); } self.close(); return; }
+            let now = self.now();
+            self.opened = now;
+            self.switch_hold = now + FADE_MS as f64;
+            self.scene.redraw();
             self.fade.go(now, 1.0, if self.scene.calm { 1.0 } else { FADE_MS }, 0.0, Ease::Out3);
             if self.feed.closable || self.locked { self.scene.arrive(now); }
-            self.restore(now);
-            if self.gfx.is_none() { self.close(); return; }
             let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
             let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
@@ -212,6 +229,10 @@ impl App {
     }
     fn lost(&mut self, now: f64) { self.gfx = None; self.fails += 1; self.retry = now + 500.0 * self.fails as f64; }
     fn close(&mut self) {
+        if let (Some(f), true) = (std::env::var_os("XENON_IDLE_STATS"), self.win.is_some()) {
+            let _ = std::fs::write(f, format!("shown {:.1} s, touches {}, actions {}, frames {}, with foreground {}, late {}, longest gap {:.0} ms, display interval {:.1} ms\n{}",
+                (self.now() - self.opened) / 1000.0, self.touches, self.acts, self.drawn, self.fronts, self.late, self.worst, self.frame + 1.0, self.slow.join("\n")));
+        }
         self.gfx = None;
         self.audio = None;
         self.finger = None;
@@ -232,6 +253,7 @@ impl App {
         match e {
             Ev::Down(id, x, y) => if self.finger.is_none() && !self.leaving {
                 self.finger = Some((id, x));
+                self.touches += 1;
                 if let Some(a) = self.scene.down(now, x, y) { self.act(now, a); }
             },
             Ev::Move(id, x, y) => if self.finger.is_some_and(|f| f.0 == id) { if let Some(a) = self.scene.drag(x, y) { self.act(now, a); } },
@@ -268,14 +290,21 @@ impl App {
         let now = self.now();
         // Windows first: a lock must be known before anything from the server is taken in.
         while let Some(e) = EVENTS.with(|q| q.borrow_mut().pop_front()) { self.event(now, e); }
+        let t1 = self.now();
         loop { let Some(f) = INBOX.lock().unwrap().pop_front() else { break }; self.on_feed(now, f); }
+        let t2 = self.now();
+        self.steps[0] += t1 - now;
+        self.steps[1] += t2 - t1;
         let mut wait = 3_600_000.0f64;
         if self.locked && self.feed.off_after > 0.0 && !self.off {
             let left = self.locked_at + self.feed.off_after * 60_000.0 - now;
             if left <= 0.0 { self.off = true; } else { wait = wait.min(left); }
         }
         let want = wanted(&self.feed, self.locked, self.secure, self.ui_access, self.off);
-        if want && self.win.is_none() && now >= self.retry { self.open(now); }
+        if want && self.win.is_none() && now >= self.retry {
+            self.open(now);
+            if self.win.is_some() { self.leaving = false; return 0.0; } // the time has moved on
+        }
         if self.win.is_some() && want == self.leaving {
             self.leaving = !want;
             self.fade.go(now, if want { 1.0 } else { 0.0 }, if self.scene.calm { 1.0 } else { FADE_MS }, 0.0, Ease::Out3);
@@ -297,17 +326,29 @@ impl App {
         wait = wait.min(self.minute - now);
 
         let fading = self.fade.moving(now) || (self.fade.to == 1.0 && !self.covered);
-        let Some(gap) = (if self.must_draw || fading || self.scene.holding() && self.last + self.frame < now { Some(0.0) } else { self.scene.next_frame(now) }) else { return wait };
+        let Some(gap) = (if self.must_draw || fading || self.scene.holding() && self.last + self.frame < now { Some(0.0) } else { self.scene.next_frame(now) }) else { self.flowing = false; return wait };
         let due = if gap <= 100.0 { self.last + gap.max(self.frame) - now } else { gap };
         if due > 1.0 { return wait.min(due); }
         let since = now - self.last;
         let dt = if since > 200.0 { 0.016 } else { since as f32 / 1000.0 };
+        // Against the slower of the rates before and after a change: waiting for the old one is not late.
+        if self.flowing && since > gap.max(self.rate).max(self.frame) * 1.5 + 3.0 {
+            self.late += 1;
+            self.worst = self.worst.max(since);
+            if self.slow.len() < 40 { self.slow.push(format!("at {:.0}: {since:.0} ms (touch {:.0}, feed {:.0}, sound {:.0}, draw {:.0})", now - self.opened, self.steps[0], self.steps[1], self.steps[2], self.steps[3])); }
+        }
+        self.flowing = gap <= 100.0;
+        self.rate = gap;
+        self.steps = [0.0; 4];
         self.last = now;
         let peak = if self.demo { 0.5 } else { self.audio.as_ref().and_then(|a| a.peak()).unwrap_or(0.0).powf(0.7) };
+        let t3 = self.now();
+        self.steps[2] = t3 - now;
         self.scene.step(now, dt, peak);
         let front = self.scene.take_dirty(now);
         let g = self.gfx.as_mut().unwrap();
         let drew = g.draw(&self.scene, now, front, gap == 0.0).and_then(|_| if fading { g.set_opacity(self.fade.at(now)) } else { Ok(()) });
+        self.steps[3] = self.now() - t3;
         if drew.is_err() { self.lost(now); return 0.0; }
         self.fails = 0;
         self.must_draw = false;
@@ -411,7 +452,8 @@ pub fn run(args: &[String]) -> Result<()> {
         let mut app = App { start: Instant::now(), scene: Scene::new(calm()), gfx: None, win: None, controller: c, fade: Tr::new(0.0), leaving: false, covered: false,
             feed: State::default(), locked: is_locked(), secure: on_secure_desktop(), ui_access: has_ui_access(), screen_on: true, power, holding_power: false, locked_at: 0.0, off: false,
             cover: Cover::from_colors(&REST), audio: None, out: None, finger: None, dir: 1.0, switch_hold: 0.0, play_hold: 0.0,
-            last: 0.0, minute: 0.0, fails: 0, retry: 0.0, demo: demo.is_some(), drawn: 0, fronts: 0, quit: false, frame: 16.0, must_draw: false };
+            last: 0.0, minute: 0.0, fails: 0, retry: 0.0, demo: demo.is_some(), drawn: 0, fronts: 0, quit: false, frame: 16.0, must_draw: false,
+            touches: 0, acts: 0, late: 0, worst: 0.0, opened: 0.0, flowing: false, rate: 0.0, busy: demo.as_deref() == Some("busy"), steps: [0.0; 4], slow: vec![] };
         app.scene.track.colors = REST;
         if app.demo { app.locked = false; app.secure = false; }
         let mut stop = f64::MAX;
@@ -420,6 +462,10 @@ pub fn run(args: &[String]) -> Result<()> {
             INBOX.lock().unwrap().push_back(Feed::State(s));
             stop = args.last().and_then(|a| a.parse::<f64>().ok()).unwrap_or(20.0) * 1000.0;
         } else { app.out = Some(threads(c)); }
+
+        // "busy": a new song with a cover every 1.5 s, from the file in XENON_IDLE_COVER.
+        let art = std::env::var_os("XENON_IDLE_COVER").and_then(|f| std::fs::read(f).ok()).unwrap_or_default();
+        let (mut next, mut song) = (1500.0, 0);
 
         let mut m = MSG::default();
         let mut mark = None;
@@ -432,6 +478,15 @@ pub fn run(args: &[String]) -> Result<()> {
             if demo.is_some() && now > 6000.0 && mark.is_none() { mark = Some((app.drawn, app.fronts)); }
             if now >= stop { break; }
             wait = wait.min(stop - now);
+            if app.busy {
+                if now >= next {
+                    next += 1500.0;
+                    song += 1;
+                    wake(c, Feed::Art { cover: Cover::decode(&art).ok(), open: true });
+                    wake(c, Feed::State(State { title: format!("Sample song {song}"), ..app.feed.clone() }));
+                }
+                wait = wait.min(next - now);
+            }
             if wait <= 0.0 { continue; }
             SetWaitableTimer(timer, &-((wait * 10_000.0) as i64), 0, None, None, false)?;
             MsgWaitForMultipleObjectsEx(Some(&[timer]), INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
@@ -445,12 +500,13 @@ pub fn run(args: &[String]) -> Result<()> {
     }
     Ok(())
 }
+fn wake(c: HWND, f: Feed) { INBOX.lock().unwrap().push_back(f); unsafe { let _ = PostMessageW(Some(c), WM_FEED, WPARAM(0), LPARAM(0)); } }
 fn threads(c: HWND) -> Sender<String> {
     let (tx, rx) = channel::<String>();
     let c = c.0 as isize;
     std::thread::spawn(move || for body in rx { let _ = send("/idle/command", &body); });
     std::thread::spawn(move || {
-        let wake = |f: Feed| { INBOX.lock().unwrap().push_back(f); unsafe { let _ = PostMessageW(Some(HWND(c as *mut _)), WM_FEED, WPARAM(0), LPARAM(0)); } };
+        let wake = |f: Feed| wake(HWND(c as *mut _), f);
         let (mut alive, mut told) = (Instant::now(), false);
         loop {
             let mut first = true;
@@ -487,8 +543,8 @@ mod tests {
         assert_eq!(out.title, "Private");
         let Feed::State(out) = allowed(Feed::State(State { open: false, ..s }), true) else { panic!() };
         assert_eq!(out.title, "Private"); // the server let this one through: a song
-        let Feed::Art { bytes, .. } = allowed(Feed::Art { bytes: vec![1], open: true }, true) else { panic!() };
-        assert!(bytes.is_empty());
+        let Feed::Art { cover, .. } = allowed(Feed::Art { cover: Some(Cover::from_colors(&REST)), open: true }, true) else { panic!() };
+        assert!(cover.is_none());
         // Not marked at all counts as unfiltered.
         let Some(Feed::State(out)) = parse(r#"{"show":true,"title":"x"}"#) else { panic!() };
         assert!(out.open);

@@ -116,6 +116,14 @@ A **Tauri 2** kiosk shell (Rust in `src-tauri/`). The only bundled page is `spla
 
 **PowerShell collectors** (`server/*.ps1`): `cpu-temp`, `gpu`, `media`, `network`, `windows`, `foreground`, `performance`, `perf-priority`, plus `install.ps1` / `uninstall.ps1`.
 
+### Blackout, Lights out and Idle mode (`apps/blackout/`)
+
+A small Rust program, built with `cargo build --release` there and copied to `server/helper/xenon-blackout.exe`. `server/ambient.js` runs it for the black windows and brightness, and `server/idle.js` runs it again with `--idle` for the panel on the 1920x480 display.
+
+- The panel gets only the fields listed in `publicState` (`server/idle.js`). Titles and covers of anything but music are left out unless the panel has reported an unlocked session.
+- `--idle-images <dir>` draws sample pictures. `--idle-demo <playing|dark|still|rolling|busy> <seconds>` runs it off screen, and `XENON_IDLE_STATS=<file>` writes frame counts and every late frame.
+- Showing it above the lock screen needs a signed build in Program Files: `lock-screen/prepare.ps1` builds and signs it, `install.ps1` installs or updates it (`-Check` only lists the changes), `uninstall.ps1` removes it. Once installed, the panel also shows while the PC is locked; `{"lockPanel": false}` in `server/data/idle.json` turns that off, and `offAfterMinutes` limits how long it stays on.
+
 ### Xenon Helper (`helper/`)
 
 Optional native companion process (C#, .NET 10, self-contained single-file trimmed exe ~11MB — end users need no runtime). It replaces persistent PowerShell hosts where that is possible:

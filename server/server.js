@@ -359,6 +359,10 @@ const MEDIA_SCRIPT = path.join(__dirname, 'media.ps1');
 const HELPER_EXE = path.join(__dirname, 'helper', 'xenon-helper.exe');
 // Black windows for the other monitors (built from apps/blackout).
 const BLACKOUT_EXE = path.join(__dirname, 'helper', 'xenon-blackout.exe');
+// The signed variant that may draw above the lock screen, see apps/blackout/lock-screen.
+// It takes no arguments and talks to the default port only.
+const LOCK_SCREEN_EXE = path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Xenon Idle Mode', 'xenon-idle.exe');
+const hasLockScreen = () => PORT === DEFAULT_PORT && !BLACKOUT_PROBE.length && fs.existsSync(LOCK_SCREEN_EXE);
 const CPU_TEMP_SCRIPT = path.join(__dirname, 'cpu-temp.ps1');
 const GPU_SCRIPT = path.join(__dirname, 'gpu.ps1');
 const NETWORK_SCRIPT = path.join(__dirname, 'network.ps1');
@@ -8390,14 +8394,19 @@ const idle = createIdle({
   ambientView: () => ambient.view(),
   media: (action) => mediaAction(action),
   ambient: (name, mode) => ambient.change(name, mode),
-  startHelper: async () => {
-    if (!fs.existsSync(BLACKOUT_EXE)) return;
-    const child = spawn(BLACKOUT_EXE, ['--idle', '--port', String(PORT)], { stdio: 'ignore', windowsHide: true, detached: true });
+  startHelper: async (attempt) => {
+    // Windows refuses to start it directly, and this server may run as administrator,
+    // which the panel must not. Handing it to Explorer solves both.
+    const signed = attempt <= 2 && hasLockScreen();
+    if (!signed && !fs.existsSync(BLACKOUT_EXE)) return;
+    const child = signed
+      ? spawn(path.join(process.env.SystemRoot || 'C:\\Windows', 'explorer.exe'), [LOCK_SCREEN_EXE], { stdio: 'ignore', detached: true })
+      : spawn(BLACKOUT_EXE, ['--idle', '--port', String(PORT)], { stdio: 'ignore', windowsHide: true, detached: true });
     child.on('error', (e) => console.error('Idle mode failed to start:', e.message));
     child.unref();
   },
   onCovered: (covered) => broadcastSSE('idle_covered', { covered }),
-}, (() => { try { return JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'idle.json'), 'utf8')); } catch { return {}; } })());
+}, { lockPanel: hasLockScreen(), ...(() => { try { return JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'idle.json'), 'utf8')); } catch { return {}; } })() });
 
 async function scanSignalRgbEffects() {
   const localAppData = process.env.LOCALAPPDATA;

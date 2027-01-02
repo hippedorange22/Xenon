@@ -29,12 +29,12 @@ test('a browser shows its title only while YouTube Music is certain', () => {
   assert.equal(publicState({ ...VIDEO, source: 'NotSpotify.exe' }, AMBIENT, OWN).title, 'Playing');
 });
 
-function rig(settings) {
+function rig(settings, retryMs) {
   const log = [];
   const box = { media: SPOTIFY, ambient: { ...AMBIENT } };
   const idle = createIdle({
     getMedia: async () => box.media, ambientView: () => box.ambient, media: async (a) => log.push(a),
-    ambient: async (n, m) => log.push(`${n} ${m}`), startHelper: async () => log.push('start'), onCovered: (c) => log.push(`covered ${c}`),
+    ambient: async (n, m) => log.push(`${n} ${m}`), startHelper: async (n) => log.push(n > 1 ? `start ${n}` : 'start'), retryMs, onCovered: (c) => log.push(`covered ${c}`),
   }, settings);
   const attach = () => {
     const req = new EventEmitter(), got = [];
@@ -94,6 +94,25 @@ test('the panel starts for Idle mode and for Lights out, and only then', async (
   assert.deepEqual(other.log, ['start']);
   const lock = rig({ lockPanel: true }); lock.idle.ensure();
   assert.deepEqual(lock.log, ['start']);
+});
+
+test('a panel that never connects is tried again, and a resident one comes back', async () => {
+  const real = Date.now;
+  let skew = 0;
+  Date.now = () => real() + skew;
+  const wait = async () => { skew += 5000; await new Promise((r) => setTimeout(r, 25)); };
+  try {
+    const { idle, log, attach } = rig({ lockPanel: true }, 10);
+    idle.ensure(); await wait(); await wait();
+    assert.equal(log[1], 'start 2');
+    const a = attach();
+    const n = log.length;
+    await wait();
+    assert.equal(log.length, n);            // connected: nothing more is started
+    a.req.emit('close'); await wait();
+    assert.equal(log[n + 1] || log[n], 'start');
+    attach();
+  } finally { Date.now = real; }
 });
 
 test('the panel gets the cover first, then only what changed', async () => {

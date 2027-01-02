@@ -20,7 +20,35 @@ use windows_numerics::{Matrix3x2, Vector2};
 pub const W: u32 = 1920;
 pub const H: u32 = 480;
 pub const ART: usize = 264; // the cover, at twice its size on screen
-const FONT: PCWSTR = w!("Segoe UI Variable Display");
+/// Inter, built in and never installed. If Windows cannot load it, its own font is used.
+static INTER: &[u8] = include_bytes!("../fonts/InterVariable.ttf");
+struct Face { family: HSTRING, from: Option<IDWriteFontCollection1> }
+impl Face {
+    fn load(dw: &IDWriteFactory) -> Self {
+        unsafe { Face::inter(dw) }.unwrap_or_else(|_| Face { family: h!("Segoe UI Variable Display").clone(), from: None })
+    }
+    unsafe fn inter(dw: &IDWriteFactory) -> Result<Self> {
+        let f: IDWriteFactory5 = dw.cast()?;
+        let memory = f.CreateInMemoryFontFileLoader()?;
+        f.RegisterFontFileLoader(&memory)?;
+        let made = (|| {
+            let file = memory.CreateInMemoryFontFileReference(&f, INTER.as_ptr() as _, INTER.len() as u32, None)?;
+            let set = f.CreateFontSetBuilder()?;
+            set.AddFontFile(&file)?;
+            let from = f.CreateFontCollectionFromFontSet(&set.CreateFontSet()?)?;
+            // Windows names the family itself ("Inter Variable Text"), so take what it gives.
+            let mut name = [0u16; 64];
+            from.GetFontFamily(0)?.GetFamilyNames()?.GetString(0, &mut name)?;
+            let end = name.iter().position(|c| *c == 0).unwrap_or(0);
+            let family = HSTRING::from_wide(&name[..end]);
+            if !family.to_string_lossy().starts_with("Inter") { return Err(E_FAIL.into()); }
+            Ok(Face { family, from: Some(from) })
+        })();
+        // Kept registered while in use: the glyphs are read from it as they are needed.
+        if made.is_err() { let _ = f.UnregisterFontFileLoader(&memory); }
+        made
+    }
+}
 const LAMP: Vector2 = Vector2 { X: 1804.0, Y: 338.0 };
 type Rgb = (u32, f32);
 type Words = std::cell::RefCell<std::collections::HashMap<(String, u32, i32, u32), (IDWriteTextLayout, DWRITE_TEXT_METRICS)>>;
@@ -98,7 +126,7 @@ impl Cover {
 
 struct Shown { comp: IDCompositionDesktopDevice, root: IDCompositionVisual3, _target: IDCompositionTarget, glow: IDXGISwapChain1, front: IDXGISwapChain1 }
 pub struct Gfx {
-    d3d: ID3D11Device, ctx: ID3D11DeviceContext, d2: ID2D1DeviceContext, factory: ID2D1Factory1, dw: IDWriteFactory,
+    d3d: ID3D11Device, ctx: ID3D11DeviceContext, d2: ID2D1DeviceContext, factory: ID2D1Factory1, dw: IDWriteFactory, face: Face,
     vs: ID3D11VertexShader, ps: ID3D11PixelShader, cb: ID3D11Buffer, glow: ID3D11RenderTargetView, glow_tex: ID3D11Texture2D, front: ID2D1Bitmap1,
     brush: ID2D1SolidColorBrush, mask: ID2D1GradientStopCollection, round: ID2D1StrokeStyle, prev: ID2D1PathGeometry, next: ID2D1PathGeometry, bulb: ID2D1PathGeometry, screen: ID2D1PathGeometry,
     covers: [Option<[ID2D1Bitmap1; 2]>; 2], shown: Option<Shown>,
@@ -180,8 +208,10 @@ impl Gfx {
                 s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: v2(17.7, 12.4), point2: v2(16.7, 14.0), point3: v2(15.2, 15.0) });
                 s.EndFigure(D2D1_FIGURE_END_CLOSED);
             })?;
-            Ok(Gfx { vs: vs.ok_or(E_FAIL)?, ps: ps.ok_or(E_FAIL)?, cb: cb.ok_or(E_FAIL)?, glow: glow.ok_or(E_FAIL)?, glow_tex, front, brush, mask, round, prev, next, bulb, screen,
-                dw: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?, d3d, ctx, d2, factory, covers: [None, None], shown: None, words: Default::default() })
+            // Not shared, so everything about the font goes away with this.
+            let dw: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED)?;
+            Ok(Gfx { face: Face::load(&dw), dw, vs: vs.ok_or(E_FAIL)?, ps: ps.ok_or(E_FAIL)?, cb: cb.ok_or(E_FAIL)?, glow: glow.ok_or(E_FAIL)?, glow_tex, front, brush, mask, round, prev, next, bulb, screen,
+                d3d, ctx, d2, factory, covers: [None, None], shown: None, words: Default::default() })
         }
     }
     /// Shows the picture in a window. Without this it only draws to memory.
@@ -296,10 +326,18 @@ impl Gfx {
     unsafe fn layout(&self, text: &str, size: f32, weight: i32, width: f32) -> Result<(IDWriteTextLayout, DWRITE_TEXT_METRICS)> {
         let key = (text.to_string(), size as u32, weight, width as u32);
         if let Some(hit) = self.words.borrow().get(&key) { return Ok(hit.clone()); }
-        let f = self.dw.CreateTextFormat(FONT, None, DWRITE_FONT_WEIGHT(weight), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!("en-GB"))?;
+        let f = self.dw.CreateTextFormat(&self.face.family, self.face.from.as_ref().map(|c| c.cast::<IDWriteFontCollection>()).transpose()?.as_ref(), DWRITE_FONT_WEIGHT(weight), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!("en-GB"))?;
         f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
         let t: Vec<u16> = text.encode_utf16().collect();
         let l = self.dw.CreateTextLayout(&t, &f, width, 1000.0)?;
+        let all = DWRITE_TEXT_RANGE { startPosition: 0, length: t.len() as u32 };
+        if text.bytes().all(|b| b.is_ascii_digit()) {
+            let same = self.dw.CreateTypography()?;
+            same.AddFontFeature(DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, parameter: 1 })?;
+            l.SetTypography(&same, all)?;
+        }
+        // Only the song title is set a little tighter.
+        if size == 46.0 { l.cast::<IDWriteTextLayout1>()?.SetCharacterSpacing(0.0, size * -0.015, 0.0, all)?; }
         l.SetTrimming(&DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, ..Default::default() }, &self.dw.CreateEllipsisTrimmingSign(&f)?)?;
         let mut m = DWRITE_TEXT_METRICS::default();
         l.GetMetrics(&mut m)?;
@@ -479,6 +517,24 @@ impl Gfx {
             frame.Commit()?;
             enc.Commit()?;
             cpu.Unmap()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn inter_loads_from_memory() {
+        unsafe {
+            let dw: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED).unwrap();
+            let face = Face::inter(&dw).unwrap();
+            let from = face.from.unwrap();
+            for i in 0..from.GetFontFamilyCount() { let f = from.GetFontFamily(i).unwrap(); let mut n = [0u16; 64]; f.GetFamilyNames().unwrap().GetString(0, &mut n).unwrap(); println!("{i} {} {}", String::from_utf16_lossy(&n).trim_end_matches('\0'), f.GetFontCount()); }
+            println!("using {}", face.family);
+            let family = from.GetFontFamily(0).unwrap();
+            let heaviest = family.GetFirstMatchingFont(DWRITE_FONT_WEIGHT(800), DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL).unwrap();
+            assert_eq!(heaviest.GetWeight(), DWRITE_FONT_WEIGHT(800));
         }
     }
 }

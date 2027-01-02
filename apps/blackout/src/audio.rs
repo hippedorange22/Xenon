@@ -31,4 +31,6 @@ impl Audio {
     pub fn volume(&self) -> Option<f32> { unsafe { self.volume.GetMasterVolumeLevelScalar().ok() } }
     pub fn set_volume(&self, v: f32) { unsafe { let _ = self.volume.SetMasterVolumeLevelScalar(v.clamp(0.0, 1.0), std::ptr::null()); } }
 }
+// The program runs in the multithreaded apartment, where these may be used from any thread.
+unsafe impl Send for Audio {}
 impl Drop for Audio { fn drop(&mut self) { unsafe { let _ = self.volume.UnregisterControlChangeNotify(&self.callback); } } }

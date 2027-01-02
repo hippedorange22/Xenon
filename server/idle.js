@@ -40,7 +40,8 @@ function publicArt(media, open = false) {
 
 const COMMANDS = new Set(['playpause', 'next', 'previous', 'lights', 'screens', 'close', 'covered', 'locked']);
 
-// deps: { getMedia(), ambientView(), media(action), ambient(name, mode), startHelper(), onCovered(bool) }
+// deps: { getMedia(), ambientView(), media(action), ambient(name, mode), startHelper(attempt), onCovered(bool), retryMs? }
+// `attempt` counts the starts since a panel last connected.
 function createIdle(deps, settings = {}) {
   const own = { on: false, resident: settings.lockPanel === true, offAfter: Math.min(1440, Math.max(0, Math.round(Number(settings.offAfterMinutes) || 0))) };
   const clients = new Set();
@@ -48,6 +49,8 @@ function createIdle(deps, settings = {}) {
   let lastArt = null;
   let poll = null;
   let starting = 0;
+  let tries = 0;
+  let retry = null;
   let unlocked = false;
 
   const send = (res, obj) => { try { res.write(`data: ${JSON.stringify(obj)}\n\n`); } catch { clients.delete(res); } };
@@ -62,10 +65,22 @@ function createIdle(deps, settings = {}) {
   }
   const wanted = () => own.resident || own.on || deps.ambientView().lightsOut !== 'off';
   function ensure() {
-    if (wanted() && !clients.size && Date.now() - starting > 4000) { starting = Date.now(); Promise.resolve(deps.startHelper()).catch(() => {}); }
+    if (wanted() && !clients.size && Date.now() - starting > 4000) {
+      starting = Date.now();
+      Promise.resolve(deps.startHelper(++tries)).catch(() => {});
+      again();
+    }
     refresh().catch(() => {});
   }
+  // A start can fail without a word, and a resident panel can die. Gives up after five.
+  function again() {
+    clearTimeout(retry);
+    if (tries >= 5) return;
+    retry = setTimeout(ensure, deps.retryMs || 6000);
+    if (retry.unref) retry.unref();
+  }
   function change(mode) {
+    tries = 0;
     own.on = mode === 'toggle' ? !own.on : mode === 'on';
     ensure();
     return { ok: true, on: own.on };
@@ -74,6 +89,8 @@ function createIdle(deps, settings = {}) {
     res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive' });
     clients.add(res);
     starting = 0;
+    tries = 0;
+    clearTimeout(retry);
     unlocked = false;
     lastState = ''; lastArt = null;   // a new panel gets everything
     refresh().catch(() => {});
@@ -85,6 +102,7 @@ function createIdle(deps, settings = {}) {
       clearInterval(poll); poll = null;
       deps.onCovered(false);
       if (!own.resident) own.on = false;
+      if (wanted()) again();
     });
   }
   async function command(body) {

@@ -361,7 +361,9 @@ fn main() -> Result<()> {
     if let Some(i) = args.iter().position(|a| a == "--idle-images") { return images::images(args.get(i + 1).map_or(".", |s| s)); }
     PROBE.store(args.iter().any(|a| a == "--probe"), Relaxed);
     if let Some(p) = args.iter().position(|a| a == "--port").and_then(|i| args.get(i + 1)).and_then(|p| p.parse().ok()) { PORT.store(p, Relaxed); }
-    if args.iter().any(|a| a == "--idle" || a == "--idle-demo") { return idle::run(&args); }
+    // The installed lock-screen variant is started by Explorer, without arguments.
+    let signed = args.len() == 1 && std::env::current_exe().is_ok_and(|p| p.file_stem().is_some_and(|n| n == "xenon-idle"));
+    if signed || args.iter().any(|a| a == "--idle" || a == "--idle-demo") { return idle::run(&args); }
     unsafe {
         let restore = args.iter().position(|a| a == "--restore").map(|i| args[i + 1..].iter().filter_map(|a| parse_level(a)).collect::<Levels>());
         // One copy at a time, whichever server started it: that is what keeps two
