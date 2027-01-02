@@ -37,9 +37,9 @@ const SWITCH_HOLD: f64 = 2000.0;
 const PLAY_HOLD: f64 = 2500.0;
 
 enum Ev { Down(u32, f32, f32), Move(u32, f32, f32), Up(u32, f32, f32, bool), Volume, Locked(bool), Desktop, Display, Screen(bool), Resume, Settings, Quit }
-enum Feed { State(State), Art(Vec<u8>), Lost }
+enum Feed { State(State), Art { bytes: Vec<u8>, open: bool }, Connected, Lost }
 #[derive(Clone, Default, PartialEq, Debug)]
-pub struct State { pub show: bool, pub closable: bool, pub resident: bool, pub off_after: f64, pub lights: bool, pub screens: bool, pub playing: bool, pub title: String, pub artist: String }
+pub struct State { pub open: bool, pub show: bool, pub closable: bool, pub resident: bool, pub off_after: f64, pub lights: bool, pub screens: bool, pub playing: bool, pub title: String, pub artist: String }
 
 static INBOX: Mutex<VecDeque<Feed>> = Mutex::new(VecDeque::new());
 thread_local!(static EVENTS: RefCell<VecDeque<Ev>> = RefCell::new(VecDeque::new()));
@@ -47,9 +47,9 @@ fn push(e: Ev) { EVENTS.with(|q| q.borrow_mut().push_back(e)); }
 
 fn parse(line: &str) -> Option<Feed> {
     let v: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
-    if let Some(art) = v.get("art") { return Some(Feed::Art(base64(art.as_str()?)?)); }
+    if let Some(art) = v.get("art") { return Some(Feed::Art { bytes: base64(art.as_str()?)?, open: v.get("open").and_then(|x| x.as_bool()) != Some(false) }); }
     let (b, t) = (|k: &str| v.get(k).and_then(|x| x.as_bool()), |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string());
-    Some(Feed::State(State { show: b("show")?, closable: b("closable") == Some(true), resident: b("resident") == Some(true), off_after: v.get("offAfter").and_then(|x| x.as_f64()).unwrap_or(0.0),
+    Some(Feed::State(State { open: b("open") != Some(false), show: b("show")?, closable: b("closable") == Some(true), resident: b("resident") == Some(true), off_after: v.get("offAfter").and_then(|x| x.as_f64()).unwrap_or(0.0),
         lights: b("lights") != Some(false), screens: b("screens") != Some(false), playing: b("playing") == Some(true), title: t("title"), artist: t("artist") }))
 }
 fn base64(s: &str) -> Option<Vec<u8>> {
@@ -72,6 +72,17 @@ fn date_line(weekday: usize, day: u16, month: usize, hour: u16) -> String {
     format!("{} {day} {}, {}", D[weekday % 7], M[(month + 11) % 12], if hour < 12 { "morning" } else if hour < 17 { "afternoon" } else { "evening" })
 }
 
+/// On a locked PC only what the server filtered may be shown. Anything else can still be
+/// on its way when it locks, so it is cut down here too.
+fn allowed(f: Feed, locked: bool) -> Feed {
+    match f {
+        Feed::State(s) if locked && s.open => Feed::State(State { title: generic(&s).into(), artist: String::new(), ..s }),
+        Feed::Art { open: true, .. } if locked => Feed::Art { bytes: vec![], open: false },
+        f => f,
+    }
+}
+fn generic(s: &State) -> &'static str { if s.playing { "Playing" } else if s.title.is_empty() { "" } else { "Paused" } }
+
 /// Whether the panel belongs on screen.
 fn wanted(feed: &State, locked: bool, secure: bool, ui_access: bool, off: bool) -> bool {
     // Without uiAccess the lock screen would cover it, so there is nothing to draw.
@@ -84,7 +95,7 @@ struct App {
     start: Instant, scene: Scene, gfx: Option<Gfx>, win: Option<HWND>, controller: HWND, fade: Tr, leaving: bool, covered: bool,
     feed: State, locked: bool, secure: bool, ui_access: bool, screen_on: bool, power: HANDLE, holding_power: bool, locked_at: f64, off: bool,
     cover: Cover, audio: Option<Audio>, out: Option<Sender<String>>, finger: Option<(u32, f32)>, dir: f32, switch_hold: f64, play_hold: f64,
-    last: f64, minute: f64, fails: u32, retry: f64, demo: bool, drawn: u32, fronts: u32, quit: bool, frame: f64,
+    last: f64, minute: f64, fails: u32, retry: f64, demo: bool, drawn: u32, fronts: u32, quit: bool, frame: f64, must_draw: bool,
 }
 impl App {
     fn now(&self) -> f64 { self.start.elapsed().as_secs_f64() * 1000.0 }
@@ -121,9 +132,20 @@ impl App {
         }
         if now >= self.play_hold && self.feed.playing != self.scene.playing { self.scene.set_playing(now, self.feed.playing); }
     }
+    /// Forgets the song: words, cover (also the one sliding out) and its colours.
+    fn wipe(&mut self) {
+        self.feed.title = generic(&self.feed).into();
+        self.feed.artist.clear();
+        let title = if self.feed.title.is_empty() { "Nothing playing".into() } else { self.feed.title.clone() };
+        self.scene.wipe(Track { title, artist: String::new(), colors: REST });
+        self.cover = Cover::from_colors(&REST);
+        let ok = self.gfx.as_mut().map(|g| { g.forget(); g.set_cover(&self.cover) });
+        if let Some(Err(_)) = ok { self.gfx = None; } // made again without the old cover
+        self.must_draw = true;
+    }
     fn on_feed(&mut self, now: f64, f: Feed) {
-        match f {
-            Feed::Art(bytes) => {
+        match allowed(f, self.locked) {
+            Feed::Art { bytes, .. } => {
                 self.cover = Cover::decode(&bytes).unwrap_or_else(|_| Cover::from_colors(&REST));
                 if let Some(g) = &mut self.gfx { if g.set_cover(&self.cover).is_err() { self.lost(now); } }
                 let t = Track { colors: if bytes.is_empty() { REST } else { self.cover.colors() }, ..self.scene.track.clone() };
@@ -137,6 +159,7 @@ impl App {
                 if !self.feed.show && !self.feed.resident && self.win.is_none() { self.quit = true; } // called off before it opened
                 self.listen(); // also follows a change of speakers
             }
+            Feed::Connected => self.tell(serde_json::json!({ "cmd": "locked", "on": self.locked })),
             Feed::Lost => {
                 self.feed = State { resident: self.feed.resident, lights: true, screens: true, ..Default::default() };
                 self.scene.set_track(now, Track { title: "Nothing playing".into(), ..self.scene.track.clone() }, 1.0);
@@ -219,7 +242,13 @@ impl App {
                 if let Some(a) = self.scene.up(now, x, y, cancelled) { self.act(now, a); }
             },
             Ev::Volume => if let Some(v) = self.audio.as_ref().and_then(|a| a.volume()) { if !self.scene.holding() { self.scene.set_volume(v); } },
-            Ev::Locked(on) => { self.locked = on; self.locked_at = now; self.off = false; if on { self.secure = on_secure_desktop(); } }
+            Ev::Locked(on) => {
+                self.locked = on;
+                self.locked_at = now;
+                self.off = false;
+                if on { self.secure = on_secure_desktop(); self.wipe(); }
+                self.tell(serde_json::json!({ "cmd": "locked", "on": on }));
+            }
             Ev::Desktop => self.secure = on_secure_desktop(),
             Ev::Display => if let Some(h) = self.win {
                 match self.place() {
@@ -237,8 +266,9 @@ impl App {
     /// Runs everything that is due. Returns how long nothing needs doing, in ms.
     fn turn(&mut self) -> f64 {
         let now = self.now();
-        loop { let Some(f) = INBOX.lock().unwrap().pop_front() else { break }; self.on_feed(now, f); }
+        // Windows first: a lock must be known before anything from the server is taken in.
         while let Some(e) = EVENTS.with(|q| q.borrow_mut().pop_front()) { self.event(now, e); }
+        loop { let Some(f) = INBOX.lock().unwrap().pop_front() else { break }; self.on_feed(now, f); }
         let mut wait = 3_600_000.0f64;
         if self.locked && self.feed.off_after > 0.0 && !self.off {
             let left = self.locked_at + self.feed.off_after * 60_000.0 - now;
@@ -255,7 +285,8 @@ impl App {
         self.reconcile(now);
         for t in [self.switch_hold, self.play_hold] { if t > now { wait = wait.min(t - now); } }
         if self.leaving && !self.fade.moving(now) { self.close(); return 0.0; }
-        if !self.screen_on { return wait; } // nobody can see it
+        // Nobody can see it. But a wiped picture is replaced now, not when the display wakes.
+        if !self.screen_on && !self.must_draw { return wait; }
         if self.gfx.is_none() {
             if self.fails > 6 { self.close(); return 0.0; }
             if now < self.retry { return wait.min(self.retry - now); }
@@ -266,7 +297,7 @@ impl App {
         wait = wait.min(self.minute - now);
 
         let fading = self.fade.moving(now) || (self.fade.to == 1.0 && !self.covered);
-        let Some(gap) = (if fading || self.scene.holding() && self.last + self.frame < now { Some(0.0) } else { self.scene.next_frame(now) }) else { return wait };
+        let Some(gap) = (if self.must_draw || fading || self.scene.holding() && self.last + self.frame < now { Some(0.0) } else { self.scene.next_frame(now) }) else { return wait };
         let due = if gap <= 100.0 { self.last + gap.max(self.frame) - now } else { gap };
         if due > 1.0 { return wait.min(due); }
         let since = now - self.last;
@@ -279,6 +310,7 @@ impl App {
         let drew = g.draw(&self.scene, now, front, gap == 0.0).and_then(|_| if fading { g.set_opacity(self.fade.at(now)) } else { Ok(()) });
         if drew.is_err() { self.lost(now); return 0.0; }
         self.fails = 0;
+        self.must_draw = false;
         self.drawn += 1;
         self.fronts += front as u32;
         if self.fade.to == 1.0 && !self.fade.moving(now) && !self.covered { self.covered = true; self.tell(serde_json::json!({ "cmd": "covered", "on": true })); }
@@ -379,7 +411,7 @@ pub fn run(args: &[String]) -> Result<()> {
         let mut app = App { start: Instant::now(), scene: Scene::new(calm()), gfx: None, win: None, controller: c, fade: Tr::new(0.0), leaving: false, covered: false,
             feed: State::default(), locked: is_locked(), secure: on_secure_desktop(), ui_access: has_ui_access(), screen_on: true, power, holding_power: false, locked_at: 0.0, off: false,
             cover: Cover::from_colors(&REST), audio: None, out: None, finger: None, dir: 1.0, switch_hold: 0.0, play_hold: 0.0,
-            last: 0.0, minute: 0.0, fails: 0, retry: 0.0, demo: demo.is_some(), drawn: 0, fronts: 0, quit: false, frame: 16.0 };
+            last: 0.0, minute: 0.0, fails: 0, retry: 0.0, demo: demo.is_some(), drawn: 0, fronts: 0, quit: false, frame: 16.0, must_draw: false };
         app.scene.track.colors = REST;
         if app.demo { app.locked = false; app.secure = false; }
         let mut stop = f64::MAX;
@@ -421,7 +453,12 @@ fn threads(c: HWND) -> Sender<String> {
         let wake = |f: Feed| { INBOX.lock().unwrap().push_back(f); unsafe { let _ = PostMessageW(Some(HWND(c as *mut _)), WM_FEED, WPARAM(0), LPARAM(0)); } };
         let (mut alive, mut told) = (Instant::now(), false);
         loop {
-            let _ = follow("/idle/stream", &mut alive, |line| if let Some(f) = parse(line) { told = false; wake(f); });
+            let mut first = true;
+            let _ = follow("/idle/stream", &mut alive, |line| if let Some(f) = parse(line) {
+                told = false;
+                if std::mem::take(&mut first) { wake(Feed::Connected); }
+                wake(f);
+            });
             if alive.elapsed() > SERVER_LOST && !told { told = true; wake(Feed::Lost); }
             std::thread::sleep(Duration::from_secs(1));
         }
@@ -440,6 +477,21 @@ mod tests {
         let Some(Feed::State(s)) = parse(r#" {"show":true,"lights":false,"playing":true,"title":"A","offAfter":5}"#) else { panic!() };
         assert!(s.show && !s.lights && s.screens && s.playing && !s.closable && s.title == "A" && s.off_after == 5.0);
         assert!(parse("{}").is_none() && parse("nonsense").is_none());
+    }
+    #[test]
+    fn a_locked_panel_takes_only_filtered_words() {
+        let s = State { open: true, playing: true, title: "Private".into(), artist: "Someone".into(), ..Default::default() };
+        let Feed::State(out) = allowed(Feed::State(s.clone()), true) else { panic!() };
+        assert_eq!((out.title.as_str(), out.artist.as_str()), ("Playing", ""));
+        let Feed::State(out) = allowed(Feed::State(s.clone()), false) else { panic!() };
+        assert_eq!(out.title, "Private");
+        let Feed::State(out) = allowed(Feed::State(State { open: false, ..s }), true) else { panic!() };
+        assert_eq!(out.title, "Private"); // the server let this one through: a song
+        let Feed::Art { bytes, .. } = allowed(Feed::Art { bytes: vec![1], open: true }, true) else { panic!() };
+        assert!(bytes.is_empty());
+        // Not marked at all counts as unfiltered.
+        let Some(Feed::State(out)) = parse(r#"{"show":true,"title":"x"}"#) else { panic!() };
+        assert!(out.open);
     }
     #[test]
     fn when_it_shows() {

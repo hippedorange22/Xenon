@@ -107,6 +107,13 @@ impl Scene {
         let v = v.clamp(0.0, 1.0);
         if (v - self.volume).abs() > 0.0005 { self.volume = v; self.dirty = true; }
     }
+    /// Replaces the song at once, with nothing of the old one left to slide or fade out.
+    pub fn wipe(&mut self, track: Track) {
+        self.colors = track.colors;
+        self.track = track;
+        self.swap = None;
+        self.dirty = true;
+    }
     /// Makes the next frame draw everything.
     pub fn redraw(&mut self) { self.dirty = true; }
     pub fn holding(&self) -> bool { self.drag.is_some() }
@@ -332,6 +339,18 @@ mod tests {
         assert_eq!(s.up(50.0, 1000.0, 100.0, false), None);
         s.down(60.0, 1000.0, 250.0);
         assert_eq!(s.up(70.0, 1000.0, 250.0, true), None);
+    }
+    #[test]
+    fn a_wipe_leaves_nothing_of_the_song() {
+        let mut s = Scene::new(false);
+        let song = |t: &str| Track { title: t.into(), artist: t.into(), colors: [[0.9; 3]; 3] };
+        s.set_track(0.0, song("Private one"), 1.0);
+        s.set_track(10.0, song("Private two"), 1.0);
+        assert!(s.swap.is_some());
+        s.take_dirty(5000.0);
+        s.wipe(Track { title: "Playing".into(), ..Default::default() });
+        assert!(s.swap.is_none() && s.track.title == "Playing" && s.track.artist.is_empty() && s.colors == [[0.0; 3]; 3]);
+        assert!(s.take_dirty(5000.0)); // drawn again straight away
     }
     #[test]
     fn only_changed_digits_roll() {

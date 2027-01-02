@@ -12,7 +12,7 @@ const SPOTIFY = { active: true, source: 'Spotify.exe', playbackStatus: 'Playing'
 const VIDEO = { ...SPOTIFY, source: 'Chrome', title: 'SECRET video', artist: 'SECRET channel' };
 
 test('the feed is exactly the allow-list, whatever the payload holds', () => {
-  assert.deepEqual(Object.keys(publicState(SPOTIFY, AMBIENT, OWN)).sort(), ['artist', 'closable', 'lights', 'offAfter', 'playing', 'resident', 'screens', 'show', 'title']);
+  assert.deepEqual(Object.keys(publicState(SPOTIFY, AMBIENT, OWN)).sort(), ['artist', 'closable', 'lights', 'offAfter', 'open', 'playing', 'resident', 'screens', 'show', 'title']);
   for (const m of [SPOTIFY, VIDEO, { ...VIDEO, source: '' }, { ...VIDEO, active: false }, null]) {
     assert.ok(!JSON.stringify([publicState(m, AMBIENT, OWN), publicArt(m)]).includes('SECRET'));
   }
@@ -43,6 +43,38 @@ function rig(settings) {
   };
   return { idle, log, box, attach, tick: () => new Promise((r) => setTimeout(r, 5)) };
 }
+
+test('unlocked, any source shows its title; locking filters it again', async () => {
+  const { idle, box, attach, tick } = rig();
+  box.media = VIDEO;
+  const a = attach(); await tick();
+  const last = () => a.got.filter((g) => 'title' in g).pop();
+  const art = () => a.got.filter((g) => 'art' in g).pop();
+  assert.deepEqual([last().title, last().artist, last().open, art().art], ['Playing', '', false, '']);   // not told yet: filtered
+  await idle.command({ cmd: 'locked', on: false }); await tick();
+  assert.deepEqual([last().title, last().artist, last().open, art()], ['SECRET video', 'SECRET channel', true, { art: 'QUJD', open: true }]);
+  const before = a.got.length;
+  await idle.command({ cmd: 'locked', on: true }); await tick();
+  assert.deepEqual([last().title, last().artist, last().open, art().art], ['Playing', '', false, '']);
+  assert.ok(a.got.length > before && !JSON.stringify(a.got.slice(before)).includes('SECRET'));
+  for (const on of [undefined, null, 0, 'false']) { await idle.command({ cmd: 'locked', on }); await tick(); assert.equal(last().open, false); }
+});
+
+test('a lock during a slow media read is respected, and a new panel starts filtered', async () => {
+  const { idle, box, attach, tick } = rig();
+  box.media = VIDEO;
+  const a = attach(); await tick();
+  await idle.command({ cmd: 'locked', on: false }); await tick();
+  const from = a.got.length;
+  const slow = idle.refresh();
+  await idle.command({ cmd: 'locked', on: true });
+  await slow; await tick();
+  assert.ok(!JSON.stringify(a.got.slice(from)).includes('SECRET'));
+  await idle.command({ cmd: 'locked', on: false }); await tick();
+  a.req.emit('close');
+  const b = attach(); await tick();
+  assert.ok(!JSON.stringify(b.got).includes('SECRET'));
+});
 
 test('only the listed commands do anything', async () => {
   const { idle, log } = rig();

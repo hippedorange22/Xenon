@@ -213,6 +213,11 @@ impl Gfx {
         let Some(w) = &self.shown else { return Ok(()) };
         unsafe { w.root.SetOpacity2(v.clamp(0.0, 1.0))?; w.comp.Commit() }
     }
+    /// Drops both covers and all laid-out words.
+    pub fn forget(&mut self) {
+        self.covers = [None, None];
+        self.words.borrow_mut().clear();
+    }
     /// Makes `c` the current cover and keeps the one before for the slide.
     pub fn set_cover(&mut self, c: &Cover) -> Result<()> {
         let make = |px: &Vec<u8>| unsafe { self.d2.CreateBitmap(D2D_SIZE_U { width: ART as u32, height: ART as u32 }, Some(px.as_ptr() as _), (ART * 4) as u32, &bitmap_props(D2D1_BITMAP_OPTIONS_NONE, D2D1_ALPHA_MODE_PREMULTIPLIED)) };
