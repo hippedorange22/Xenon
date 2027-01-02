@@ -12,6 +12,9 @@
 //! transparent, click-through windows and no hotkey; brightness writes go to
 //! xenon-blackout-probe.log in the temp folder instead of the monitor.
 #![windows_subsystem = "windows"]
+mod gfx;
+mod idle;
+mod scene;
 use std::cell::RefCell;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -348,6 +351,7 @@ unsafe extern "system" fn controller_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM)
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
+    if let Some(i) = args.iter().position(|a| a == "--idle-images") { return idle::images(args.get(i + 1).map_or(".", |s| s)); }
     PROBE.store(args.iter().any(|a| a == "--probe"), Relaxed);
     if let Some(p) = args.iter().position(|a| a == "--port").and_then(|i| args.get(i + 1)).and_then(|p| p.parse().ok()) { PORT.store(p, Relaxed); }
     unsafe {
